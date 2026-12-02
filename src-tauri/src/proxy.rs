@@ -205,6 +205,24 @@ pub fn get_effective_system_proxy() -> Option<String> {
     }
 }
 
+/// Android's platform selector applies network-specific PAC and exclusion lists per URL.
+pub(crate) fn system_proxy_rule() -> Result<Option<reqwest::Proxy>, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(Some(reqwest::Proxy::custom(|url| {
+            if is_private_or_tailscale_url(url.as_str()) { return None; }
+            crate::mobile_bridge::android_string("proxyFor", url.as_str()).ok()
+                .filter(|address| !address.is_empty())
+        })))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        get_effective_system_proxy().map(|address| {
+            reqwest::Proxy::all(normalize_proxy_scheme(&address)).map_err(|_| "系统代理地址无效".to_owned())
+        }).transpose()
+    }
+}
+
 /// 判断主机名或 IP 是否属于私有网络、本地环回或 Tailscale 网络。
 ///
 /// 匹配规则：

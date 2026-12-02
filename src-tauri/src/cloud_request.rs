@@ -12,6 +12,54 @@ pub(crate) use cookies::{cookie_headers, with_cookie_pair};
 #[path = "cloud_request/request.rs"]
 mod request;
 pub(crate) use request::CloudRequest;
+#[cfg(any(test, target_os = "android"))]
+#[path = "cloud_request/account_step.rs"]
+mod account_step;
+#[cfg(target_os = "android")]
+pub(crate) use account_step::share_account_step;
+
+pub(crate) async fn share_with_account<T, C, R>(
+    credential: impl FnOnce() -> C,
+    resolve: impl Fn(Option<String>) -> R,
+) -> Result<T, String>
+where
+    C: Future<Output = Option<String>>,
+    R: Future<Output = Result<T, String>>,
+{
+    let reason = match resolve(None).await {
+        Err(reason) if share_requires_account(&reason) => reason,
+        result => return result,
+    };
+    let result = match credential().await {
+        Some(value) if !value.trim().is_empty() => resolve(Some(value)).await,
+        _ => Err(reason),
+    };
+    result.map_err(public_account_error)
+}
+
+fn public_account_error(error: String) -> String {
+    match error.strip_prefix("LANZOU_SESSION_REQUIRED: ") {
+        Some(message) => message.to_owned(),
+        None => error,
+    }
+}
+
+fn share_requires_account(reason: &str) -> bool {
+    reason.starts_with("LANZOU_SESSION_REQUIRED:") || [
+        "网盘接口返回 HTTP 401，",
+        "网盘接口返回 HTTP 403，",
+        "百度网盘要求登录后下载",
+        "需要登录凭证",
+        "百度网盘触发了安全验证或登录拦截",
+        "百度网盘免登录直链校验未通过",
+        "夸克网盘要求登录",
+        "123 云盘分享要求登录或付费权限",
+        "仅限登录或付费用户下载",
+        "小红书原帖要求访问权限",
+    ]
+    .iter()
+    .any(|message| reason.contains(message))
+}
 
 #[derive(Clone)]
 pub struct CloudRequestContext {

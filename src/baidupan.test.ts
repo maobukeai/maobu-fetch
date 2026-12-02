@@ -6,6 +6,7 @@
  */
 
 import { isBaiduUrl, parseBaiduUrl } from "./services/baidupan";
+import { baiduEnterpriseSharePage } from "./services/share-url";
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
   if (actual !== expected) {
@@ -64,3 +65,20 @@ if (res4) {
   assertEqual(res4.passCode, "q9w8", "从多行文本中提取 passCode");
 }
 console.log("✔ parseBaiduUrl 测试通过");
+
+const enterprise = "https://pan.baidu.com/apaas/share?surl=Partner_Files-1&pwd=test";
+assertEqual(baiduEnterpriseSharePage(enterprise), enterprise, "企业分享保留官方链接及访问参数");
+assertEqual(parseBaiduUrl(enterprise), null, "企业分享不进入个人版接口");
+for (const invalid of [
+  "http://pan.baidu.com/apaas/share?surl=demo",
+  "https://pan.baidu.com.evil.invalid/apaas/share?surl=demo",
+  "https://pan.baidu.com:8443/apaas/share?surl=demo",
+  "https://@pan.baidu.com/apaas/share?surl=demo",
+  "https://yun.baidu.com/apaas/share?surl=demo",
+  "https://pan.baidu.com/apaas/share?surl=demo&surl=other",
+  "https://pan.baidu.com/apaas/share?surl=hi%2Fthere",
+  "https://pan.baidu.com/apaas/share?pwd=test",
+  "https://pan.baidu.com/apaas/1.0/share/download?surl=demo",
+]) {
+  assertEqual(baiduEnterpriseSharePage(invalid), undefined, "只接入百度官方企业分享页");
+}

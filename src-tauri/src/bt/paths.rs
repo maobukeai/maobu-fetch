@@ -174,14 +174,22 @@ pub async fn task_content_path(
 ) -> Result<PathBuf, String> {
     let root = validate_output(task).await?;
     let meta = task.bt_meta.as_ref().ok_or("BT 任务缺少文件清单")?;
-    let requested = match relative.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(path) if meta.owned_files.iter().any(|owned| owned == path) => path,
-        Some(_) => return Err("该文件不属于当前 BT 任务，已拒绝打开".into()),
-        None if meta.owned_files.len() == 1 => &meta.owned_files[0],
-        None if meta.owned_files.is_empty() => {
+    let requested = match relative {
+        Some(path) if !path.is_empty() && meta.owned_files.iter().any(|owned| owned == path) => {
+            path
+        }
+        Some(path) if !path.trim().is_empty() => {
+            let trimmed = path.trim();
+            if !meta.owned_files.iter().any(|owned| owned == trimmed) {
+                return Err("该文件不属于当前 BT 任务，已拒绝打开".into());
+            }
+            trimmed
+        }
+        _ if meta.owned_files.len() == 1 => &meta.owned_files[0],
+        _ if meta.owned_files.is_empty() => {
             return Err("BT_METADATA_PENDING: 文件清单尚待获取".into())
         }
-        None => return Ok(root),
+        _ => return Ok(root),
     };
     validate_file_layout(&root, &[requested.to_owned()]).await?;
     let file = tokio::fs::canonicalize(root.join(relative_path(requested)?))
@@ -358,6 +366,30 @@ mod tests {
             assert!(relative_path(path).is_err(), "{path}");
         }
         assert!(relative_path("folder/video.mp4").is_ok());
+    }
+
+    #[tokio::test]
+    async fn exact_owned_filename_wins_over_trimmed_compatibility_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut task = bt_task_for_test();
+        task.destination = temp.path().to_string_lossy().into_owned();
+        prepare_task_output(&mut task).await.unwrap();
+        let output = task_output_folder(&task).await.unwrap();
+        let files = [
+            (" movie.mp4", "selected"),
+            ("movie.mp4", "sibling"),
+            ("\u{2003}", "whitespace"),
+        ];
+        task.bt_meta.as_mut().unwrap().owned_files =
+            files.iter().map(|(name, _)| (*name).into()).collect();
+        for (name, bytes) in files {
+            tokio::fs::write(output.join(name), bytes).await.unwrap();
+            let file = task_content_path(&task, Some(name)).await.unwrap();
+            assert_eq!(tokio::fs::read(file).await.unwrap(), bytes.as_bytes());
+        }
+        let legacy = task_content_path(&task, Some(" movie.mp4 ")).await.unwrap();
+        assert_eq!(tokio::fs::read(legacy).await.unwrap(), b"sibling");
+        assert_eq!(task_content_path(&task, Some(" ")).await.unwrap(), output);
     }
 
     #[tokio::test]

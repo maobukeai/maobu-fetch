@@ -49,9 +49,7 @@ import type {
   ExtensionCompatibilityResult,
   ExtensionUpdateResult,
   FileAssocInfo,
-  PairingInfo,
   PlatformCompatibility,
-  ToolStatus,
   UpdateCheckResult,
   UpdateDownloadResult,
   UpdateProgressPayload,
@@ -79,6 +77,7 @@ import {
   SETTINGS_NAV_GROUPS,
   SETTINGS_SECTION_META,
   countDirtySettings,
+  mergeSettingsDraft,
   filterSettingsSections,
 } from "./settings-fusion";
 import {
@@ -92,6 +91,7 @@ import {
 import { RetryPolicyEditor } from "../details/RetryPolicyEditor";
 import { CategoryRulesPanel } from "./CategoryRulesPanel";
 import { FilenameCleanupPanel } from "./FilenameCleanupPanel";
+import { useSettingsServices } from "./useSettingsServices";
 import { MediaCredentialsPanel } from "./MediaCredentialsPanel";
 import {
   MediaPathSettings,
@@ -145,6 +145,15 @@ export function SettingsPage({
   useLocale();
   const appWindow = useMemo(() => (isDesktop() ? getCurrentWindow() : null), []);
   const [draft, setDraft] = useState(value);
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [baseline, setBaseline] = useState(value);
+  if (baseline !== value) {
+    setBaseline(value);
+    setDraft(mergeSettingsDraft(draft, baseline, value));
+  }
+  const savedRef = useRef(value);
+  savedRef.current = value;
   const [section, setSection] = useState<SettingsSection>("general");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeAnchor, setActiveAnchor] = useState<string | null>(
@@ -153,8 +162,10 @@ export function SettingsPage({
   const [flashingAnchor, setFlashingAnchor] = useState<string | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const flashTimerRef = useRef<number | null>(null);
-  const [pair, setPair] = useState<PairingInfo>();
-  const [tools, setTools] = useState<ToolStatus>();
+  const { pair, setPair, tools, setTools, serviceError, retryService } = useSettingsServices(section, notify);
+  const servicePlaceholder = serviceError
+    ? <div role="alert">{serviceError} <button onClick={retryService}>{t("common.retry")}</button></div>
+    : <LoaderCircle className="spin" />;
   const [ytUpdate, setYtUpdate] = useState<YtDlpUpdateInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
@@ -170,19 +181,18 @@ export function SettingsPage({
   const [extUpdateError, setExtUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
-    void api
-      .subscribeUpdateProgress((payload) => {
-        if (payload.kind === "app") setAppUpdateProgress(payload);
-        else setExtUpdateProgress(payload);
-      })
-      .then((item) => {
-        unlisten = item;
-      });
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, []);
+    void api.subscribeUpdateProgress(payload => {
+      if (disposed) return;
+      if (payload.kind === "app") setAppUpdateProgress(payload);
+      else setExtUpdateProgress(payload);
+    }).then(stop => {
+      if (disposed) stop?.();
+      else unlisten = stop;
+    }).catch(() => { if (!disposed) notify("无法接收更新下载进度，请重新打开设置", "error"); });
+    return () => { disposed = true; unlisten?.(); };
+  }, [notify]);
 
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   useEffect(() => {
@@ -234,9 +244,9 @@ export function SettingsPage({
     if (!trimmed) {
       setExtResult({
         compatible: false,
-        app_version: appInfo?.version || "0.10.16",
+        app_version: appInfo?.version || "0.10.30",
         extension_version: "未输入",
-        message: "请先在左侧输入框填写扩展版本号（如 0.10.16，可在浏览器扩展管理页查看）",
+        message: "请先在左侧输入框填写扩展版本号（如 0.10.30，可在浏览器扩展管理页查看）",
       });
       notify("请先填写扩展版本号", "error");
       return;
@@ -304,15 +314,20 @@ export function SettingsPage({
     }
   };
 
-  const exportTasks = async () => {
+  const exportTasks = async (portable = false) => {
     try {
       const path = await savePath({
-        defaultPath: "maobu-tasks.json",
+        defaultPath: portable ? "maobu-portable-tasks.json" : "maobu-tasks.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) return;
-      const count = await api.exportTasks(path);
-      notify(`已安全导出 ${count} 个任务`);
+      if (portable) {
+        const result = await api.exportPortableTasks(path);
+        notify(t("settings.advPortableExportResult", { exported: result.task_count, skipped: result.skipped_tasks }));
+      } else {
+        const count = await api.exportTasks(path);
+        notify(`已安全导出 ${count} 个任务`);
+      }
     } catch (error) {
       notify(String(error), "error");
     }
@@ -331,8 +346,14 @@ export function SettingsPage({
         title: "选择导入任务的下载目录",
       });
       if (typeof destination !== "string") return;
-      const tasks = await api.importTasks(path, destination);
-      notify(`已导入 ${tasks.length} 个任务，均保持暂停`);
+      const result = await api.importTaskFile(path, destination);
+      if (result.skipped_tasks || result.failed_tasks) {
+        notify(t("settings.advTaskImportReport", {
+          imported: result.task_count, skipped: result.skipped_tasks, failed: result.failed_tasks,
+        }), result.failed_tasks > 0 ? "error" : undefined);
+      } else {
+        notify(t("settings.advTaskImportResult", { count: result.task_count }));
+      }
     } catch (error) {
       notify(String(error), "error");
     }
@@ -404,7 +425,7 @@ export function SettingsPage({
 
   useEffect(() => {
     if (!appWindow) return;
-    void Promise.all([appWindow.outerSize(), appWindow.scaleFactor()]).then(
+    void Promise.all([appWindow.innerSize(), appWindow.scaleFactor()]).then(
       ([size, factor]) => {
         originalSize.current = {
           width: Math.round(size.width / factor),
@@ -416,15 +437,15 @@ export function SettingsPage({
     return () => {
       const currentDraft = draftRef.current;
       const hasChangedSize =
-        currentDraft.window_width !== value.window_width ||
-        currentDraft.window_height !== value.window_height;
+        currentDraft.window_width !== savedRef.current.window_width ||
+        currentDraft.window_height !== savedRef.current.window_height;
       if (!hasSaved.current && hasChangedSize && originalSize.current) {
         void appWindow.setSize(
           new LogicalSize(originalSize.current.width, originalSize.current.height)
         );
       }
     };
-  }, [appWindow, value.window_width, value.window_height]);
+  }, [appWindow]);
 
   const applyTemporarySize = (w: number, h: number) => {
     if (appWindow) {
@@ -479,18 +500,6 @@ export function SettingsPage({
   }, [section, cacheSizeBytes, handleInspectCache]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    if (section === "browser") void api.pairing().then(setPair);
-    if (section === "media") {
-      void api.toolStatus().then(setTools);
-      void api.subscribeMediaTools(setTools).then((value) => {
-        unlisten = value;
-      });
-    }
-    return () => unlisten?.();
-  }, [section]);
-
-  useEffect(() => {
     const applyDraftColorScheme = () => {
       const dark = usesDarkTheme(draft.color_scheme);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -533,7 +542,7 @@ export function SettingsPage({
 
   useEffect(() => {
     return () => {
-      const finalSettings = hasSaved.current ? draftRef.current : value;
+      const finalSettings = hasSaved.current ? draftRef.current : savedRef.current;
       setLocale(finalSettings.language || "zh-CN");
       const dark = usesDarkTheme(finalSettings.color_scheme);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -550,9 +559,12 @@ export function SettingsPage({
         document.documentElement.style.zoom = "";
       }
     };
-  }, [value]);
+  }, []);
 
   const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
     try {
       await api.saveSettings(draft);
       hasSaved.current = true;
@@ -561,6 +573,9 @@ export function SettingsPage({
       onClose();
     } catch (error) {
       notify(String(error), "error");
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -573,10 +588,14 @@ export function SettingsPage({
     }
   };
 
-  const handleRevertDraft = useCallback(() => {
+  const handleRevertDraft = () => {
+    if (originalSize.current && (draft.window_width !== value.window_width || draft.window_height !== value.window_height)) {
+      applyTemporarySize(originalSize.current.width, originalSize.current.height);
+    }
+    setLocale(value.language || "zh-CN");
     setDraft(value);
     notify(t("settings.changesReverted"));
-  }, [value, notify]);
+  };
 
   const dirtyCount = useMemo(
     () =>
@@ -683,7 +702,7 @@ export function SettingsPage({
       : `${draft.connections_per_download}x · ${t("settings.badgeUnlimited")}`;
 
   return (
-    <div className="settings-page">
+    <div className="settings-page" aria-busy={isSaving} inert={isSaving || undefined}>
       <aside className="nav-pane">
         <div className="settings-brand-row" data-tauri-drag-region>
           <div className="brand" data-tauri-drag-region>
@@ -876,10 +895,12 @@ export function SettingsPage({
                 badge={
                   draft.completion_notice_mode === "system"
                     ? t("settings.completionNoticeSystem")
-                    : draft.completion_notice_seconds === 0
+                    : (draft.completion_notice_seconds ?? 180) === 0
                     ? t("settings.noticeManualClose")
+                    : (draft.completion_notice_seconds ?? 180) === 180
+                    ? t("format.minutes", { n: 3 })
                     : t("format.seconds", {
-                        n: draft.completion_notice_seconds ?? 30,
+                        n: draft.completion_notice_seconds ?? 180,
                       })
                 }
                 flashing={flashingAnchor === "general-notifications"}
@@ -905,9 +926,10 @@ export function SettingsPage({
                     <SettingRow label={t("settings.completionNoticeDuration")}>
                       <Select<number>
                         ariaLabel={t("settings.completionNoticeDuration")}
-                        value={draft.completion_notice_seconds ?? 30}
+                        value={draft.completion_notice_seconds ?? 180}
                         options={[
                           ...[15, 30, 60].map((value) => ({ value, label: t("format.seconds", { n: value }) })),
+                          { value: 180, label: t("format.minutes", { n: 3 }) },
                           { value: 0, label: t("settings.noticeManualClose") },
                         ]}
                         onChange={(seconds) => set("completion_notice_seconds", seconds)}
@@ -1396,8 +1418,9 @@ export function SettingsPage({
                       <button
                         className="copy-code-btn"
                         onClick={() => {
-                          void navigator.clipboard.writeText(pair.code);
-                          notify(t("settings.browserPairCopied"));
+                          void navigator.clipboard.writeText(pair.code)
+                            .then(() => notify(t("settings.browserPairCopied")))
+                            .catch(() => notify("复制失败，请手动复制配对码", "error"));
                         }}
                         title={t("settings.browserCopyTitle")}
                       >
@@ -1415,7 +1438,7 @@ export function SettingsPage({
                     <div className="maintenance">
                       <button
                         onClick={() =>
-                          void api.rotatePairing().then(setPair)
+                          void api.rotatePairing().then(setPair).catch(() => notify("配对码刷新失败，请重试", "error"))
                         }
                       >
                         {t("settings.browserRotate")}
@@ -1425,7 +1448,8 @@ export function SettingsPage({
                           onClick={() =>
                             void api
                               .revokePairing()
-                              .then(() => api.pairing().then(setPair))
+                              .then(() => api.pairing()).then(setPair)
+                              .catch(() => notify("无法确认撤销结果，请重新读取配对状态", "error"))
                           }
                         >
                           {t("settings.browserRevoke")}
@@ -1434,7 +1458,7 @@ export function SettingsPage({
                     </div>
                   </div>
                 ) : (
-                  <LoaderCircle className="spin" />
+                  servicePlaceholder
                 )}
               </SettingsGroup>
             </>
@@ -1457,7 +1481,7 @@ export function SettingsPage({
                     ytUpdate={ytUpdate}
                   />
                 ) : (
-                  <LoaderCircle className="spin" />
+                  servicePlaceholder
                 )}
                 <MediaPathSettings
                   value={draft}
@@ -1697,9 +1721,12 @@ export function SettingsPage({
                 anchorId="advanced-migration"
                 flashing={flashingAnchor === "advanced-migration"}
               >
-                <div className="maintenance">
+                <div className="maintenance task-migration-actions">
                   <button onClick={() => void exportTasks()}>
                     {t("settings.advExportTasks")}
+                  </button>
+                  <button onClick={() => void exportTasks(true)}>
+                    {t("settings.advExportPortableTasks")}
                   </button>
                   <button onClick={() => void importTasks()}>
                     {t("settings.advImportTasks")}
@@ -1761,7 +1788,7 @@ export function SettingsPage({
                           .clearHistory(false)
                           .then(() =>
                             notify(t("settings.advClearedCancelled"))
-                          )
+                          ).catch(error => notify(String(error), "error"))
                       }
                     >
                       {t("settings.advClearCancelled")}
@@ -1772,7 +1799,7 @@ export function SettingsPage({
                           .clearHistory(true)
                           .then(() =>
                             notify(t("settings.advHistoryCleared"))
-                          )
+                          ).catch(error => notify(String(error), "error"))
                       }
                     >
                       {t("settings.advClearFinished")}
@@ -3034,6 +3061,7 @@ export function SettingsPage({
         </div>
         <SettingsFloatingFooter
           dirtyCount={dirtyCount}
+          saving={isSaving}
           onRevert={handleRevertDraft}
           onCancel={onClose}
           onSave={() => void save()}

@@ -42,7 +42,7 @@ export function PikPakPicker({
       onVerifyPassCode={onVerifyPassCode}
       verifyingPassCode={verifyingPassCode}
       passCodeError={passCodeError}
-      tipText="💡 PikPak 支持免会员高速直链下载与视频流提取。"
+      tipText="原文件能否下载取决于 PikPak 的分享权限。"
     />
   );
 }

@@ -76,7 +76,21 @@ async fn atomic_rename(candidate: &Path, target: &Path, overwrite: bool) -> std:
     Ok(())
 }
 
-#[cfg(not(windows))]
+// Android 的 emulated storage 通常禁用硬链接。使用内核不替换式重命名，
+// 保留目标不存在检查与发布的一次性语义（Android 8 以上使用 Linux 3.18+）。
+#[cfg(target_os = "android")]
+async fn atomic_rename(candidate: &Path, target: &Path, overwrite: bool) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    if overwrite { return fs::rename(candidate, target).await; }
+    let source = CString::new(candidate.as_os_str().as_bytes())?;
+    let target = CString::new(target.as_os_str().as_bytes())?;
+    // syscall avoids a link-time dependency on bionic's API-30 renameat2 wrapper.
+    let result = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source.as_ptr(),
+        libc::AT_FDCWD, target.as_ptr(), 1u32) };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 async fn atomic_rename(candidate: &Path, target: &Path, overwrite: bool) -> std::io::Result<()> {
     if overwrite { return fs::rename(candidate, target).await; }
     fs::hard_link(candidate, target).await?;

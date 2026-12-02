@@ -92,6 +92,7 @@ pub(super) fn parse_collection(
                 .get("duration")
                 .and_then(Value::as_f64)
                 .filter(|duration| duration.is_finite() && *duration >= 0.0),
+            current: entry["current"].as_bool() == Some(true),
         });
     }
     Ok(Some(MediaProbeResult {

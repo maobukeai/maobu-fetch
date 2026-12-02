@@ -11,13 +11,41 @@ mod received;
 mod upload;
 
 pub(super) async fn run(app: &AppHandle) {
+    scheduled_limit_restores_after_immediate_save(app).await;
     let selected = std::env::var("MAOBU_TEST_BT_RATE_KIND").ok();
+    if selected.as_deref() == Some("scheduled") {
+        return;
+    }
     if selected.as_deref() != Some("upload") {
         mixed::run(app).await;
     }
     if selected.as_deref() != Some("mixed") {
         upload::run(app).await;
     }
+}
+
+async fn scheduled_limit_restores_after_immediate_save(app: &AppHandle) {
+    let harness = Harness::new(app, None).await;
+    let manager = &harness.manager;
+    let mut settings = manager.settings().await;
+    settings.speed_limit_kbps = 64;
+    manager.save_settings(settings.clone()).await.unwrap();
+    manager.rebalance_bandwidth_if_limit_changed().await.unwrap();
+    assert_eq!(manager.bandwidth_scheduler.current_limit(), 64 * 1024);
+
+    settings.scheduled_limit = Some(crate::models::ScheduledSpeedLimit {
+        enabled: true,
+        start_minutes: 0,
+        end_minutes: 1439,
+        limit_kbps: 2,
+    });
+    manager.save_settings(settings).await.unwrap();
+    assert_eq!(manager.bandwidth_scheduler.current_limit(), 2 * 1024);
+
+    // 构造下一次轮询落到时段外的同一生效值，不等待或改动系统时间。
+    manager.settings.write().await.scheduled_limit = None;
+    manager.rebalance_bandwidth_if_limit_changed().await.unwrap();
+    assert_eq!(manager.bandwidth_scheduler.current_limit(), 64 * 1024);
 }
 
 async fn add_bt(harness: &Harness, torrent: &LocalTorrent, limit: u64) -> DownloadTask {

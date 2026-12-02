@@ -3,8 +3,12 @@ use super::DownloadTask;
 use reqwest::{header::CONTENT_TYPE, Response};
 use std::path::Path;
 
+#[cfg(not(target_os = "android"))]
 const HTML_FILE_ERROR: &str = "MEDIA_PROBE_ERROR:蓝奏云将响应标记为 HTML 网页，与所选文件类型不符，可能是中间页或验证页。已停止下载，未发布完成文件；已有文件和分片已保留。请在浏览器打开分享，再通过猫步下载器扩展接管真正的文件下载。";
+#[cfg(target_os = "android")]
+const HTML_FILE_ERROR: &str = "MEDIA_PROBE_ERROR:蓝奏云返回了网页。已停止下载并保留已有分片。请回到官方分享页重新选择文件下载。";
 const BAIDU_FILE_ERROR: &str = "MEDIA_PROBE_ERROR:百度网盘返回的响应无法确认是文件。已保留临时文件，请回到分享页重新下载。";
+const TELEGRAM_FILE_ERROR: &str = "MEDIA_PROBE_ERROR: Telegram 返回的响应无法确认为附件。已保留临时文件，请重新解析原消息。";
 
 pub(super) fn is_baidu_browser_download(task: &DownloadTask) -> bool {
     task.source == "browser"
@@ -96,11 +100,17 @@ pub(super) enum ResponsePolicy {
     Default,
     LanzouBinary,
     BaiduBrowser,
+    TelegramFile,
+    QuarkFile,
 }
 
 impl ResponsePolicy {
     pub(super) fn for_task(task: &DownloadTask) -> Self {
-        if is_baidu_browser_download(task) {
+        if task.source == "telegram" {
+            Self::TelegramFile
+        } else if super::cloud_refresh::quark_details(task).is_some() {
+            Self::QuarkFile
+        } else if is_baidu_browser_download(task) {
             Self::BaiduBrowser
         } else if requires_binary(task) {
             Self::LanzouBinary
@@ -112,6 +122,18 @@ impl ResponsePolicy {
     pub(super) fn validate(self, response: &Response) -> Result<(), String> {
         match self {
             Self::LanzouBinary => validate_binary_response(true, response),
+            Self::QuarkFile if matches!(response.status().as_u16(), 401 | 403 | 404 | 410 | 412) => {
+                Err(format!("{}夸克下载地址返回 HTTP {}", super::CLOUD_LINK_DEAD_PREFIX, response.status().as_u16()))
+            }
+            Self::TelegramFile if response.status().is_success() => {
+                let mime = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok());
+                if crate::media_platforms::telegram::media(response.url())
+                    && mime.is_some_and(crate::media_platforms::telegram::download_mime)
+                {
+                    return Ok(());
+                }
+                Err(TELEGRAM_FILE_ERROR.into())
+            }
             Self::BaiduBrowser if response.status().is_success() => {
                 let mime = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok());
                 if mime.is_some_and(crate::baidupan::is_browser_download_content_type) {
@@ -149,6 +171,7 @@ fn validate_binary_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::ResponseBuilderExt;
 
     fn task(source: &str, name: &str) -> DownloadTask {
         let mut task = super::super::tests::test_task(
@@ -168,6 +191,39 @@ mod tests {
             .body(reqwest::Body::from("<html>intermediate page</html>"))
             .unwrap()
             .into()
+    }
+
+    #[test]
+    fn expiry_status_only_requests_refresh_for_selected_quark_files() {
+        let mut task = task("quark", "file.zip");
+        let denied = response(412, None);
+        assert!(validate_response(&task, &denied).is_ok());
+        task.cloud_refresh = Some(crate::models::CloudRefreshMeta {
+            platform: "quark".into(),
+            quark: Some(Default::default()),
+            ..Default::default()
+        });
+        assert!(validate_response(&task, &denied).unwrap_err().starts_with(super::super::CLOUD_LINK_DEAD_PREFIX));
+        assert!(validate_response(&task, &response(429, None)).is_ok());
+        assert!(validate_response(&task, &response(500, None)).is_ok());
+    }
+
+    #[test]
+    fn telegram_attachment_policy_requires_first_party_mp4_even_for_range_responses() {
+        let response = |url: &str, mime: &str| -> Response {
+            axum::http::Response::builder()
+                .status(206)
+                .header(CONTENT_TYPE, mime)
+                .url(url::Url::parse(url).unwrap())
+                .body(reqwest::Body::from("fixture"))
+                .unwrap()
+                .into()
+        };
+        let task = task("telegram", "original.mp4");
+        let official = "https://cdn4.telesco.pe/file/original.mp4?token=fixture";
+        assert!(validate_response(&task, &response(official, "video/mp4")).is_ok());
+        assert!(validate_response(&task, &response(official, "text/html")).is_err());
+        assert!(validate_response(&task, &response("https://untrusted.invalid/file.mp4", "video/mp4")).is_err());
     }
 
     #[test]

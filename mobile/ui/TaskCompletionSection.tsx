@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react";
+import { call, message } from "./bridge";
+import { useTaskDetailText } from "./task-detail-text";
+
+type CompletionAction = "none" | "open" | "export";
+
+export function TaskCompletionSection({ id, busy, onSave }: {
+  id: string;
+  busy: boolean;
+  onSave: (action: CompletionAction) => Promise<boolean>;
+}) {
+  const detailText = useTaskDetailText();
+  const [saved, setSaved] = useState<CompletionAction>();
+  const [draft, setDraft] = useState<CompletionAction>("none");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    call<CompletionAction>("task_completion_action_get", { id }).then(action => {
+      if (cancelled) return;
+      const value = action === "open" || action === "export" ? action : "none";
+      setSaved(value);
+      setDraft(value);
+    }).catch(cause => { if (!cancelled) setError(message(cause)); });
+    return () => { cancelled = true; };
+  }, [id]);
+
+  return <details><summary>{detailText("completion.title")}</summary>
+    {error ? <p role="alert" className="error">{error}</p> : <label className="field">{detailText("completion.afterTask")}
+      <select aria-label={detailText("completion.aria")} value={draft} disabled={busy || saved === undefined}
+        onChange={event => setDraft(event.target.value as CompletionAction)}>
+        <option value="none">{detailText("completion.none")}</option>
+        <option value="open">{detailText("completion.preview")}</option>
+        <option value="export">{detailText("completion.export")}</option>
+      </select>
+      <small>{detailText("completion.autoSaveHint")}</small>
+    </label>}
+    <div className="tools"><button type="button" disabled={busy || saved === undefined || draft === saved}
+      onClick={async () => { if (await onSave(draft)) setSaved(draft); }}>{detailText("completion.save")}</button></div>
+  </details>;
+}

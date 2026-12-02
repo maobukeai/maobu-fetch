@@ -2,67 +2,37 @@
 use super::BtEngine;
 use crate::models::{AppSettings, DownloadTask};
 use librqbit::Session;
+use std::sync::atomic::Ordering;
 
 impl BtEngine {
-    pub fn apply_ratelimits(session: &Session, settings: &AppSettings) {
-        let dl_bps = if settings.speed_limit_kbps > 0 {
-            let bytes_per_sec = settings.speed_limit_kbps.saturating_mul(1024);
-            std::num::NonZeroU32::new(bytes_per_sec.min(u32::MAX as u64) as u32)
-        } else {
-            None
-        };
-        let ul_bps = if settings.bt_upload_limit_kbps > 0 {
-            let bytes_per_sec = settings.bt_upload_limit_kbps.saturating_mul(1024);
-            std::num::NonZeroU32::new(bytes_per_sec.min(u32::MAX as u64) as u32)
-        } else {
-            None
-        };
-        session.ratelimits.set_download_bps(dl_bps);
-        session.ratelimits.set_upload_bps(ul_bps);
-    }
-
     pub(super) fn apply_session_limits(&self, session: &Session, settings: &AppSettings) {
-        Self::apply_ratelimits(session, settings);
-        let budget = self
-            .download_budget
-            .load(std::sync::atomic::Ordering::Relaxed);
-        if budget > 0 {
-            let configured = settings.speed_limit_kbps.saturating_mul(1024);
-            session
-                .ratelimits
-                .set_download_bps(as_bps(if configured == 0 {
-                    budget
-                } else {
-                    budget.min(configured)
-                }));
-        }
-        let upload_budget = self
-            .upload_budget
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let configured_upload = session
-            .ratelimits
-            .get_upload_bps()
-            .map(|b| b.get() as u64)
-            .unwrap_or(0);
-        let global_upload = settings.speed_limit_kbps.saturating_mul(1024);
-        let upload = [configured_upload, global_upload, upload_budget]
-            .into_iter()
-            .filter(|value| *value > 0)
-            .min()
-            .unwrap_or(0);
+        let shared = self.shared_budget_active.load(Ordering::Acquire);
+        let budget = self.download_budget.load(Ordering::Relaxed);
+        let configured = settings.speed_limit_kbps.saturating_mul(1024);
+        let download = if shared {
+            // 共享调度器已算入当前分时规则，显式的 0 表示不限速。
+            budget
+        } else {
+            lower_positive_limit([configured, budget])
+        };
+        let upload_budget = self.upload_budget.load(Ordering::Relaxed);
+        let configured_upload = settings.bt_upload_limit_kbps.saturating_mul(1024);
+        let global_upload = if shared { 0 } else { configured };
+        let upload = lower_positive_limit([configured_upload, global_upload, upload_budget]);
+        session.ratelimits.set_download_bps(as_bps(download));
         session.ratelimits.set_upload_bps(as_bps(upload));
     }
 
     pub async fn set_global_download_budget(&self, bytes_per_second: u64) -> Result<(), String> {
         self.download_budget
-            .store(bytes_per_second, std::sync::atomic::Ordering::Relaxed);
+            .store(bytes_per_second, Ordering::Relaxed);
         self.refresh_budget().await;
         Ok(())
     }
 
     pub async fn set_global_upload_budget(&self, bytes_per_second: u64) -> Result<(), String> {
         self.upload_budget
-            .store(bytes_per_second, std::sync::atomic::Ordering::Relaxed);
+            .store(bytes_per_second, Ordering::Relaxed);
         self.refresh_budget().await;
         Ok(())
     }
@@ -73,9 +43,10 @@ impl BtEngine {
         upload_bps: u64,
     ) -> Result<(), String> {
         self.download_budget
-            .store(download_bps, std::sync::atomic::Ordering::Relaxed);
+            .store(download_bps, Ordering::Relaxed);
         self.upload_budget
-            .store(upload_bps, std::sync::atomic::Ordering::Relaxed);
+            .store(upload_bps, Ordering::Relaxed);
+        self.shared_budget_active.store(true, Ordering::Release);
         self.refresh_budget().await;
         Ok(())
     }
@@ -145,6 +116,10 @@ impl BtEngine {
         }
         Ok(())
     }
+}
+
+fn lower_positive_limit<const N: usize>(limits: [u64; N]) -> u64 {
+    limits.into_iter().filter(|value| *value > 0).min().unwrap_or(0)
 }
 
 pub(super) fn as_bps(bytes_per_second: u64) -> Option<std::num::NonZeroU32> {

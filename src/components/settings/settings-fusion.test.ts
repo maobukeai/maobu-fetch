@@ -2,6 +2,7 @@ import {
   SETTINGS_NAV_GROUPS,
   SETTINGS_SECTION_META,
   countDirtySettings,
+  mergeSettingsDraft,
   filterSettingsSections,
   matchesSearchQuery,
   type SettingsSectionId,
@@ -132,3 +133,8 @@ assert.equal(matchesSearchQuery("acrylic", "磨砂玻璃", "Windows Acrylic"), t
 assert.equal(matchesSearchQuery("代理", "磨砂玻璃"), false);
 
 console.log("Passed 4 / 4 settings-fusion tests.");
+
+const previous = { connections: 4, pinned: true, policy: { retries: 2 } };
+const edited = { ...previous, connections: 8, policy: { retries: 2 } };
+const external = { ...previous, pinned: false, policy: { retries: 3 } };
+assert.deepEqual(mergeSettingsDraft(edited, previous, external), { ...external, connections: 8 });

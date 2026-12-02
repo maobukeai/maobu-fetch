@@ -328,11 +328,7 @@ export const DEFAULT_SHORTCUTS: ShortcutKeys = {
   delete_file: "Ctrl+D",
 };
 
-export const MIN_PRIORITY = -1000;
-export const MAX_PRIORITY = 1000;
-export const PRIORITY_STEP = 10;
-export const clampPriority = (value: number): number =>
-  Math.max(MIN_PRIORITY, Math.min(MAX_PRIORITY, value));
+export { MIN_PRIORITY, MAX_PRIORITY, PRIORITY_STEP, clampPriority } from "./priority";
 
 export function minutesToHHMM(minutes: number): string {
   const clamped = Math.min(1439, Math.max(0, Math.floor(minutes)));

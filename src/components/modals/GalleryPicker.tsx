@@ -27,8 +27,8 @@ export function GalleryPicker({
     else next.add(id);
     onChange(next);
   };
-  const selectAll = () =>
-    onChange(new Set(imageItems.map((item) => item.id)));
+  const toggleAll = () =>
+    onChange(new Set(allSelected ? [] : imageItems.map((item) => item.id)));
   const invert = () => {
     const next = new Set<string>();
     for (const item of imageItems) {
@@ -124,8 +124,7 @@ export function GalleryPicker({
             <button
               type="button"
               className="input-button compact"
-              onClick={selectAll}
-              disabled={allSelected}
+              onClick={toggleAll}
               style={{
                 padding: "0 6px",
                 fontSize: "11px",
@@ -179,6 +178,16 @@ export function GalleryPicker({
           return (
             <div
               key={item.id}
+              role="checkbox"
+              tabIndex={0}
+              aria-checked={selected}
+              aria-label={`图片 ${index + 1}`}
+              onKeyDown={event => {
+                if (event.key === " " || event.key === "Enter") {
+                  event.preventDefault();
+                  toggle(item.id);
+                }
+              }}
               onMouseDown={(e) => handleMouseDownItem(e, item.id)}
               onMouseEnter={() => handleMouseEnterItem(item.id)}
               title={item.label || `图片 ${index + 1}`}

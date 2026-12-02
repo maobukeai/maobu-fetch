@@ -55,6 +55,7 @@ impl DownloadManager {
 
 pub async fn public_samples(app: &AppHandle) {
     let harness = Harness::new(app, Some(240)).await;
+    let managed_deno = stage_verified_deno(&harness.data).await;
     assert!(
         app.manage(harness.manager.clone()),
         "public audit must register its own isolated manager for production media workers"
@@ -62,8 +63,37 @@ pub async fn public_samples(app: &AppHandle) {
     let result = crate::media::public_samples::run(app, &harness.manager, &harness.output).await;
     harness.manager.shutdown_bt().await.unwrap();
     let result = result.expect("public sample audit setup must be valid");
+    if let Some(executable) = managed_deno {
+        assert!(executable.parent().unwrap().join("cache").is_dir());
+        eprintln!("PUBLIC_SAMPLE_RUNTIME managed-deno-2.9.8");
+    }
     eprintln!("PUBLIC_SAMPLE_BATCH {}", result);
     assert!(result["results"].as_array().unwrap().iter().all(|row|row["passed"]==true),"Some public sites did not pass; inspect each recorded outcome instead of claiming all passed");
+}
+
+async fn stage_verified_deno(data_dir: &Path) -> Option<PathBuf> {
+    let executable = PathBuf::from(std::env::var_os("MAOBU_TEST_MANAGED_DENO")?);
+    let (length, hash) = match std::env::consts::ARCH {
+        "x86_64" => (
+            98_081_568,
+            "924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266",
+        ),
+        "aarch64" => (
+            89_512_224,
+            "40d161bc35657cc7432a2e3832290922939cd63fddd29f66db2261d291e42478",
+        ),
+        _ => panic!("managed Deno test needs a supported Windows target"),
+    };
+    assert_eq!(fs::metadata(&executable).await.unwrap().len(), length);
+    assert_eq!(sha256_file(&executable).await.unwrap(), hash);
+    let directory = data_dir.join("tools").join("deno-2.9.8");
+    fs::create_dir_all(&directory).await.unwrap();
+    let destination = directory.join("deno.exe");
+    fs::copy(executable, &destination).await.unwrap();
+    let resolved = crate::media_tools::resolve_managed_deno(data_dir)
+        .expect("verified managed runtime can be resolved in isolated app data");
+    assert_eq!(resolved, destination.canonicalize().unwrap());
+    Some(resolved)
 }
 
 pub async fn bilibili_sample(app: &AppHandle) {

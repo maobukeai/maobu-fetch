@@ -2,6 +2,10 @@ use super::super::*;
 use super::{fixture::Mode, lifecycle_cases::*, recovery_cases::*, transfer_cases::*};
 
 pub async fn run(app: AppHandle) {
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("quark-refresh") {
+        super::quark_refresh_case::run(&app).await;
+        return;
+    }
     if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref()==Ok("cloud-content") {
         super::cloud_content_cases::run(&app).await; return;
     }
@@ -13,6 +17,14 @@ pub async fn run(app: AppHandle) {
     }
     if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref()==Ok("public-samples") {
         super::site_cases::public_samples(&app).await; return;
+    }
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("telegram-attachments") {
+        super::telegram_case::run(&app).await;
+        return;
+    }
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("telegram-authorized-file") {
+        super::telegram_authorized_case::run(&app).await;
+        return;
     }
     if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref()==Ok("recording-flow") {
         super::recording_cases::run(&app).await; return;
@@ -71,8 +83,10 @@ pub async fn run(app: AppHandle) {
         timeout_silent_connection(&app, mode).await;
     }
     rapid_pause_resume(&app).await;
+    retry_and_replace_url_preserve_user_selection(&app).await;
     reopen_and_resume(&app).await;
     changed_etag_preserves_data(&app).await;
+    Box::pin(super::quark_refresh_case::run(&app)).await;
     completed_temporary_recovers_without_416(&app).await;
     publication_failure_preserves_all_shards(&app).await;
     network_wait_obeys_total_deadline(&app).await;

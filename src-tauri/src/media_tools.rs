@@ -19,17 +19,22 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod deno;
+
+pub(crate) use deno::{deno_cache_directory, resolve_managed_deno};
+
 const DIRECTORY: &str = "2026.07.04-ffmpeg-8.1.2";
-const YT_VERSION: &str = "2026.07.04";
+const LEGACY_YT_VERSION: &str = "2026.07.04";
+const YT_VERSION: &str = "2026.11.23";
 const FF_VERSION: &str = "8.1.2 essentials";
-const YT_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.07.04/yt-dlp.exe";
-const YT_HASH: &str = "52fe3c26dcf71fbdc85b528589020bb0b8e383155cfa81b64dd447bbe35e24b8";
+const YT_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe";
+const YT_HASH: &str = "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c";
 const FF_URL: &str =
     "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip";
 const FF_HASH: &str = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec";
-const YT_DOWNLOAD_BYTES: u64 = 18_226_085;
+const YT_DOWNLOAD_BYTES: u64 = 23_627_865;
 const FF_DOWNLOAD_BYTES: u64 = 109_728_040;
-const YT_INSTALL_BYTES: u64 = 18_226_085;
+const YT_INSTALL_BYTES: u64 = YT_DOWNLOAD_BYTES;
 const FF_INSTALL_BYTES: u64 = 199 * 1024 * 1024;
 /// GitHub Releases API（yt-dlp 官方仓库最新 release）。
 const YT_RELEASES_LATEST_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
@@ -121,7 +126,7 @@ impl MediaTools {
         // 已安装组件的更新/重装由 update_yt_dlp_latest 走在线最新版本。
         let yt_spec = match component {
             ToolComponent::YtDlp => Some(pinned_yt_dlp_spec()),
-            ToolComponent::Ffmpeg => None,
+            ToolComponent::Ffmpeg | ToolComponent::Deno => None,
             ToolComponent::Aria2 => return Ok(()),
         };
         self.spawn_install(app, settings, component, yt_spec).await
@@ -195,6 +200,7 @@ impl MediaTools {
             ToolComponent::Ffmpeg => {
                 ensure_space(&app, component)?;
             }
+            ToolComponent::Deno => deno::ensure_install_space(&app)?,
             ToolComponent::Aria2 => {}
         }
         let token = CancellationToken::new();
@@ -253,19 +259,24 @@ impl MediaTools {
         settings: &AppSettings,
         component: ToolComponent,
     ) -> Result<(), String> {
-        if self.cancellation.lock().await.is_some() {
+        let installation = self.cancellation.lock().await;
+        if installation.is_some() {
             return Err("请先取消正在进行的安装".into());
         }
-        let directory = tools_directory(app)?;
-        for name in component_files(component) {
-            let path = directory.join(name);
-            if path.exists() {
-                tokio::fs::remove_file(path)
-                    .await
-                    .map_err(|error| error.to_string())?;
+        if component == ToolComponent::Deno {
+            deno::uninstall(&crate::portable::resolve_data_dir(app)).await?;
+        } else {
+            let directory = tools_directory(app)?;
+            for name in component_files(component) {
+                let path = directory.join(name);
+                if path.exists() {
+                    tokio::fs::remove_file(path)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
             }
+            cleanup_staging(app, component).await;
         }
-        cleanup_staging(app, component).await;
         self.finish_operation(app, settings).await;
         Ok(())
     }
@@ -284,6 +295,7 @@ impl MediaTools {
                 self.install_yt_dlp(app, settings, token, &spec).await
             }
             ToolComponent::Ffmpeg => self.install_ffmpeg(app, settings, token).await,
+            ToolComponent::Deno => self.install_deno(app, settings, token).await,
             ToolComponent::Aria2 => Ok(()),
         }
     }
@@ -797,6 +809,12 @@ fn status_from_disk(app: &AppHandle, settings: &AppSettings) -> ToolStatus {
         ffmpeg_source: "missing".into(),
         yt_dlp_resolved_path: None,
         ffmpeg_resolved_path: None,
+        deno_available: false,
+        deno_version: deno::VERSION.into(),
+        deno_download_bytes: deno::download_bytes(),
+        deno_install_bytes: deno::install_bytes(),
+        deno_installed_bytes: 0,
+        deno_resolved_path: None,
         aria2_available: false,
         aria2_version: String::new(),
         aria2_download_bytes: 0,
@@ -836,15 +854,18 @@ fn refresh_disk_fields(app: &AppHandle, settings: &AppSettings, status: &mut Too
     status.ffmpeg_installed_bytes = ffmpeg
         .map(|tools| file_size(Some(tools.ffmpeg)) + file_size(Some(tools.ffprobe)))
         .unwrap_or(0);
+    let deno = resolve_managed_deno(&crate::portable::resolve_data_dir(app));
+    status.deno_available = deno.is_some();
+    status.deno_installed_bytes = deno.as_ref().map_or(0, |_| deno::install_bytes());
+    status.deno_resolved_path = deno.map(|path| path.to_string_lossy().into_owned());
     status.installed_bytes = status
         .yt_dlp_installed_bytes
-        .saturating_add(status.ffmpeg_installed_bytes);
-    // yt-dlp 版本优先取安装时写入的记录文件；缺失（旧版安装或外部组件）
-    // 时回退编译期内置版本，保持与历史行为一致。
-    status.yt_dlp_version = yt_dlp
-        .as_ref()
-        .and_then(|tool| read_version_marker(&tool.path))
-        .unwrap_or_else(|| YT_VERSION.into());
+        .saturating_add(status.ffmpeg_installed_bytes)
+        .saturating_add(status.deno_installed_bytes);
+    status.yt_dlp_version = match yt_dlp.as_ref() {
+        Some(tool) => recorded_yt_version(&tool.path),
+        None => YT_VERSION.into(),
+    };
     // BT 引擎：已全面升级为纯 Rust 原生内置引擎（librqbit），始终就绪开箱即用。
     status.aria2_available = true;
     status.aria2_source = "builtin".into();
@@ -864,6 +885,7 @@ fn component_available(status: &ToolStatus, component: ToolComponent) -> bool {
     match component {
         ToolComponent::YtDlp => status.yt_dlp_available,
         ToolComponent::Ffmpeg => status.ffmpeg_available,
+        ToolComponent::Deno => status.deno_available,
         ToolComponent::Aria2 => status.aria2_available,
     }
 }
@@ -872,6 +894,7 @@ fn component_download_bytes(component: ToolComponent) -> u64 {
     match component {
         ToolComponent::YtDlp => YT_DOWNLOAD_BYTES,
         ToolComponent::Ffmpeg => FF_DOWNLOAD_BYTES,
+        ToolComponent::Deno => deno::download_bytes(),
         ToolComponent::Aria2 => 0,
     }
 }
@@ -880,7 +903,7 @@ fn component_files(component: ToolComponent) -> &'static [&'static str] {
     match component {
         ToolComponent::YtDlp => &["yt-dlp.exe"],
         ToolComponent::Ffmpeg => &["ffmpeg.exe", "ffprobe.exe"],
-        ToolComponent::Aria2 => &[],
+        ToolComponent::Deno | ToolComponent::Aria2 => &[],
     }
 }
 
@@ -888,6 +911,7 @@ fn ensure_space(app: &AppHandle, component: ToolComponent) -> Result<(), String>
     let (download_bytes, install_bytes, label) = match component {
         ToolComponent::YtDlp => (YT_DOWNLOAD_BYTES, YT_INSTALL_BYTES, " yt-dlp "),
         ToolComponent::Ffmpeg => (FF_DOWNLOAD_BYTES, FF_INSTALL_BYTES, " FFmpeg "),
+        ToolComponent::Deno => return deno::ensure_install_space(app),
         ToolComponent::Aria2 => (0, 0, " aria2 "),
     };
     ensure_space_bytes(app, download_bytes, install_bytes, label)
@@ -902,8 +926,18 @@ fn ensure_space_bytes(
 ) -> Result<(), String> {
     let root = tools_root(app)?;
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    ensure_space_at(&root, download_bytes, install_bytes, label)
+}
+
+fn ensure_space_at(
+    root: &Path,
+    download_bytes: u64,
+    install_bytes: u64,
+    label: &str,
+) -> Result<(), String> {
     let required = download_bytes + install_bytes + 32 * 1024 * 1024;
-    let available = fs2::available_space(&root).map_err(|error| error.to_string())?;
+    let available =
+        fs2::available_space(root).map_err(|error| format!("无法检查媒体组件可用空间：{error}"))?;
     if available < required {
         Err(format!(
             "MEDIA_TOOLS_NO_SPACE: 安装{}至少需要 {} MB 可用空间",
@@ -930,6 +964,7 @@ fn staging_directory(app: &AppHandle, component: ToolComponent) -> Result<PathBu
     let name = match component {
         ToolComponent::YtDlp => ".yt-dlp.installing",
         ToolComponent::Ffmpeg => ".ffmpeg.installing",
+        ToolComponent::Deno => return Err("Deno 使用独立的组件暂存目录".into()),
         ToolComponent::Aria2 => ".aria2.installing",
     };
     Ok(tools_root(app)?.join(name))
@@ -1109,7 +1144,7 @@ async fn fetch_latest_yt_dlp_spec(settings: &AppSettings) -> Result<YtDlpInstall
 /// yt-dlp 下载暂存文件名：内置固定版本沿用历史名称以保留断点续传兼容；
 /// 其他版本带版本号，避免把不同版本的半成品拼接（AGENTS.md §3 精神）。
 fn yt_dlp_staging_download_name(version: &str) -> String {
-    if version == YT_VERSION {
+    if version == LEGACY_YT_VERSION {
         "yt-dlp.exe.download".to_string()
     } else {
         format!("yt-dlp.exe.{version}.download")
@@ -1134,11 +1169,14 @@ fn read_version_marker(executable: &Path) -> Option<String> {
     is_plausible_version(version).then(|| version.to_owned())
 }
 
-/// 获取已安装 yt-dlp 的真实版本：优先版本记录文件，缺失时回退内置版本。
+fn recorded_yt_version(path: &Path) -> String {
+    read_version_marker(path).unwrap_or_else(|| "未知版本".into())
+}
+
 fn installed_yt_dlp_version(app: &AppHandle, settings: &AppSettings) -> String {
     resolve_yt_dlp(app, settings)
-        .and_then(|path| read_version_marker(&path))
-        .unwrap_or_else(|| YT_VERSION.into())
+        .map(|path| recorded_yt_version(&path))
+        .unwrap_or_else(|| "未安装".into())
 }
 
 fn get_fallback_urls(original_url: &str) -> Vec<String> {
@@ -1168,7 +1206,7 @@ where
 
     for (index, candidate_url) in candidates.iter().enumerate() {
         check_cancelled(token)?;
-        let download_result = download(client, candidate_url, path, token, progress).await;
+        let download_result = download(client, candidate_url, path, token, None, progress).await;
         match download_result {
             Ok(received) => return Ok(received),
             Err(err) => {
@@ -1191,27 +1229,51 @@ async fn download<F, Fut>(
     url: &str,
     path: &Path,
     token: &CancellationToken,
+    expected_length: Option<u64>,
     progress: F,
 ) -> Result<u64, String>
 where
     F: Fn(u64) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let existing = tokio::fs::metadata(path)
+    let mut existing = tokio::fs::metadata(path)
         .await
         .map(|metadata| metadata.len())
         .unwrap_or(0);
+    check_cancelled(token)?;
+    if let Some(expected) = expected_length {
+        if existing == expected {
+            return Ok(existing);
+        }
+        if existing > expected {
+            existing = 0;
+        }
+    }
     let mut request = client.get(url);
+    if expected_length.is_some() {
+        request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
+    }
     if existing > 0 {
         request = request.header("Range", format!("bytes={existing}-"));
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("MEDIA_TOOLS_NETWORK: {error}"))?;
-    let append = existing > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let response = tokio::select! {
+        biased;
+        _ = token.cancelled() => return Err("已取消安装".into()),
+        response = request.send() => response.map_err(|error| {
+            format!("MEDIA_TOOLS_NETWORK: {}", error.without_url())
+        })?,
+    };
     if !response.status().is_success() {
+        if expected_length.is_some()
+            && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+        {
+            return Err("MEDIA_TOOLS_ARCHIVE: 组件断点无效，请重试".into());
+        }
         return Err(format!("MEDIA_TOOLS_NETWORK: HTTP {}", response.status()));
+    }
+    let append = existing > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    if let Some(expected) = expected_length {
+        validate_pinned_asset_response(&response, existing, expected)?;
     }
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
@@ -1223,9 +1285,18 @@ where
         .map_err(|error| error.to_string())?;
     let mut received = if append { existing } else { 0 };
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        check_cancelled(token)?;
-        let chunk = chunk.map_err(|error| format!("MEDIA_TOOLS_NETWORK: {error}"))?;
+    loop {
+        let chunk = tokio::select! {
+            biased;
+            _ = token.cancelled() => return Err("已取消安装".into()),
+            chunk = stream.next() => chunk,
+        };
+        let Some(chunk) = chunk else { break };
+        let chunk =
+            chunk.map_err(|error| format!("MEDIA_TOOLS_NETWORK: {}", error.without_url()))?;
+        if expected_length.is_some_and(|expected| chunk.len() as u64 > expected - received) {
+            return Err("MEDIA_TOOLS_ARCHIVE: 官方组件下载长度异常，请重试".into());
+        }
         file.write_all(&chunk)
             .await
             .map_err(|error| error.to_string())?;
@@ -1233,7 +1304,40 @@ where
         progress(received).await;
     }
     file.flush().await.map_err(|error| error.to_string())?;
+    if expected_length.is_some_and(|expected| received < expected) {
+        return Err("MEDIA_TOOLS_NETWORK: 组件下载中断，重试可从断点继续".into());
+    }
     Ok(received)
+}
+
+fn validate_pinned_asset_response(
+    response: &reqwest::Response,
+    existing: u64,
+    expected: u64,
+) -> Result<(), String> {
+    use reqwest::{header::CONTENT_RANGE, StatusCode};
+
+    let restarts_download = response.status() == StatusCode::OK;
+    let continues_download = response.status() == StatusCode::PARTIAL_CONTENT
+        && existing > 0
+        && response
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|value| crate::manager::parse_content_range_value(value.to_str().ok()?))
+            == Some((existing, expected - 1, expected));
+    let length_matches = response.content_length().is_none_or(|length| {
+        let remaining = if continues_download {
+            expected - existing
+        } else {
+            expected
+        };
+        length == remaining
+    });
+    if length_matches && (restarts_download || continues_download) {
+        Ok(())
+    } else {
+        Err("MEDIA_TOOLS_ARCHIVE: 官方组件响应与固定包规格不符，请重试".into())
+    }
 }
 
 async fn verify(path: &Path, expected: &str) -> Result<(), String> {
@@ -1638,8 +1742,12 @@ mod tests {
     fn yt_dlp_staging_download_name_keeps_legacy_name_for_pinned() {
         // 内置固定版本沿用历史文件名，保留旧断点续传兼容。
         assert_eq!(
-            yt_dlp_staging_download_name(YT_VERSION),
+            yt_dlp_staging_download_name(LEGACY_YT_VERSION),
             "yt-dlp.exe.download"
+        );
+        assert_eq!(
+            yt_dlp_staging_download_name(YT_VERSION),
+            "yt-dlp.exe.2026.11.23.download"
         );
         // 其他版本带版本号，避免不同版本半成品拼接。
         assert_eq!(

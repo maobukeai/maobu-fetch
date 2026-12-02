@@ -6,7 +6,8 @@ import path from "node:path";
 import puppeteer from "puppeteer-core";
 import { createAuditServer } from "./ui-server.mjs";
 import { mediaUiFixture } from "./media-ui-fixture.mjs";
-import { checkDouyinSubmit } from "./media-submit-checks.mjs";
+import { checkBilibiliCollectionSubmit, checkCloudOfficialFallback, checkDouyinSubmit, checkGallerySubmit, checkPan123PassCode, checkQuarkIncompleteSelection, checkSourceSelection, checkTelegramSubmit, checkWeiboSubmit, checkXSpaceSubmit } from "./media-submit-checks.mjs";
+import { checkFxEmbed } from "./fxembed-ui-checks.mjs";
 
 const output = await mkdtemp(path.join(tmpdir(), "maobu-media-ui-"));
 const server = await createAuditServer(output);
@@ -29,15 +30,41 @@ const contrast = (foreground,background) => {
 };
 try {
   await server.listen();
-  browser = await puppeteer.launch({ headless:true, executablePath:[
+  browser = await puppeteer.launch({ headless:true, pipe:true, timeout:120000,
+    args:["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"], executablePath:[
+    process.env.MAOBU_AUDIT_BROWSER,
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  ].find(existsSync) });
+  ].find(candidate => candidate && existsSync(candidate)) });
   const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(120000);
+  page.setDefaultTimeout(60000);
   const errors = [];
   page.on("pageerror", error => { errors.push(String(error)); console.error(String(error)); });
   const base = `http://127.0.0.1:${server.httpServer.address().port}/__media-audit.html`;
+  await checkFxEmbed(page, base, results, output);
   await checkDouyinSubmit(page, base, results);
+  await checkGallerySubmit(page, base, results);
+  await checkWeiboSubmit(page, base, results);
+  await checkTelegramSubmit(page, base, results);
+  await checkBilibiliCollectionSubmit(page, base, results);
+  await checkXSpaceSubmit(page, base, results);
+  await checkCloudOfficialFallback(page, base, results);
+  await checkPan123PassCode(page, base, results);
+  await checkQuarkIncompleteSelection(page, base, results);
+  await checkSourceSelection(page, base, results);
+  await page.goto(base + "?mode=tools");
+  const denoCard = ".media-tools-card:last-child";
+  await page.waitForSelector(denoCard + " .primary");
+  assert.match(await page.$eval(denoCard, element => element.textContent), /YouTube 下载组件（Deno）.*2\.9\.8.*下载约.*安装约/);
+  assert.equal(await page.evaluate(() => window.audit.calls.length), 0);
+  await page.click(denoCard + " .primary");
+  await page.waitForSelector(denoCard + " .danger");
+  assert.match(await page.$eval(denoCard, element => element.textContent), /应用占用.*卸载.*重新安装/);
+  await page.click(denoCard + " .danger");
+  await page.waitForFunction(selector => document.querySelector(selector + ' .primary')?.textContent === '下载并安装', {}, denoCard);
+  assert.deepEqual(await page.evaluate(() => window.audit.calls), [["install", "deno"], ["remove", "deno"]]);
+  results.push("YouTube runtime shows size and installs only on explicit action, with independent removal");
   const analyze = async () => {
     await page.waitForSelector(".new-task-form");
     await page.evaluate(() => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === "分析媒体").click());
@@ -73,6 +100,7 @@ try {
   await page.focus('[aria-label="画质偏好"]');
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await page.click(".confirm-btn");
   await page.waitForFunction(() => window.audit.calls.length === 1);
@@ -150,8 +178,11 @@ try {
     await page.screenshot({path:path.join(output,`${width}x${height}-${scale}-${theme}.png`)});
   }
   assert.deepEqual(errors,[]);
-  await writeFile(path.join(output,"results.json"),JSON.stringify({results,inputStyles,screenshots:8,passed:true},null,2));
+  await writeFile(path.join(output,"results.json"),JSON.stringify({results,inputStyles,screenshots:16,passed:true},null,2));
   console.log("Media component regression passed:",output,results);
+} catch (error) {
+  console.error("Media audit failed:", error);
+  throw error;
 } finally {
   await browser?.close();
   await server.close();

@@ -1,4 +1,4 @@
-export {};
+import { isLanzouUrl } from "./services/share-url";
 
 function assertEqual<T>(actual: T, expected: T, msg?: string) {
   if (actual !== expected) {
@@ -6,17 +6,11 @@ function assertEqual<T>(actual: T, expected: T, msg?: string) {
   }
 }
 
-function isLanzouUrl(url: string): boolean {
-  if (!url) return false;
-  const lower = url.toLowerCase();
-  return lower.includes("lanzou") || lower.includes("lanzo") || lower.includes("baidupan.com.lanzou");
-}
-
 function parseLanzouUrl(raw: string) {
   try {
     const parsed = new URL(raw);
     const host = parsed.hostname.toLowerCase();
-    if (!isLanzouUrl(host)) return null;
+    if (!isLanzouUrl(raw)) return null;
 
     const parts = parsed.pathname.split("/").filter(Boolean);
     const shareId = parts[parts.length - 1] || "";
@@ -33,6 +27,8 @@ assertEqual(isLanzouUrl("https://wwx.lanzoux.com/i123456"), true);
 assertEqual(isLanzouUrl("https://www.lanzoui.com/u/yoyodadada"), true);
 assertEqual(isLanzouUrl("https://wwe.lanzouy.com/b0xxxxxx?pwd=abcd"), true);
 assertEqual(isLanzouUrl("https://example.com/file.zip"), false);
+assertEqual(isLanzouUrl("https://example.com/lanzou/test.zip"), false);
+assertEqual(isLanzouUrl("https://lanzoux.com.example.com/test"), false);
 console.log("✔ isLanzouUrl 测试通过");
 
 console.log("▶ 测试 parseLanzouUrl...");

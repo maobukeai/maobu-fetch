@@ -1,5 +1,6 @@
 //! HTTP clients used here must have Policy::none: rebuild credentials for every actual target.
 use super::*;
+use super::request_headers::sensitive_name;
 use reqwest::{Client, Method, Request, RequestBuilder, Response, StatusCode};
 #[cfg(test)]
 #[path = "http_redirect_tests.rs"]
@@ -18,12 +19,17 @@ pub(super) async fn send(
     if template.try_clone().is_none() {
         return Err("下载请求包含不能安全重放的流式正文，无法处理重定向".into());
     }
+    let is_telegram = crate::media_platforms::telegram::media(template.url())
+        || Url::parse(source_url).is_ok_and(|url| crate::media_platforms::telegram::media(&url));
     let mut current = template.url().clone();
     let mut method = template.method().clone();
     let mut drop_body = false;
     let mut visited = HashSet::new();
     for hop in 0..=10 {
         validate_url(&current, &mut visited)?;
+        if is_telegram && !crate::media_platforms::telegram::media(&current) {
+            return Err("MEDIA_PROBE_ERROR:Telegram 下载跳转到不支持的地址，请重新解析原消息".into());
+        }
         if cancel.is_cancelled() {
             return Err("任务已暂停".into());
         }
@@ -154,20 +160,6 @@ fn prepare(
     Ok(request)
 }
 
-fn sensitive_name(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "cookie"
-            | "authorization"
-            | "proxy-authorization"
-            | "x-api-key"
-            | "x-auth-token"
-            | "x-access-token"
-            | "x-csrf-token"
-            | "x-luma-token"
-            | "x-luma-signature"
-    )
-}
 fn forbidden_header(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),

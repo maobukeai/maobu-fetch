@@ -3,15 +3,23 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
 
-const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH,
+const browserPaths = (process.env.PUPPETEER_EXECUTABLE_PATH ? [process.env.PUPPETEER_EXECUTABLE_PATH] : [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome",
-].find((path) => path && existsSync(path));
+]).filter((path) => existsSync(path));
 const sources = ["douyin-media.js", "content.js"].map((name) => readFileSync(new URL(name, import.meta.url), "utf8"));
-const browserTest = (name, run) => test(name, { skip: executablePath ? false : "未找到本地 Chromium，需设置 PUPPETEER_EXECUTABLE_PATH" }, run);
+const browserTest = (name, run) => test(name, { skip: browserPaths.length ? false : "未找到本地 Chromium，需设置 PUPPETEER_EXECUTABLE_PATH" }, run);
 let browser;
 before(async () => {
-  if (executablePath) browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-first-run", "--no-default-browser-check"] });
+  for (const executablePath of browserPaths) {
+    try {
+      browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-first-run", "--no-default-browser-check"] });
+      return;
+    } catch (error) {
+      if (executablePath === browserPaths.at(-1)) throw error;
+      console.warn(`无法启动 ${executablePath}，改用下一个已安装的浏览器验证。`);
+    }
+  }
 });
 after(async () => { await browser?.close(); });
 

@@ -2,6 +2,63 @@
 use super::*;
 use std::io::ErrorKind;
 
+pub(crate) async fn delete_http_task_files(
+    task: &DownloadTask,
+    store: &Store,
+) -> Result<(), String> {
+    if !is_safe_path_component(&task.file_name) || !Path::new(&task.destination).is_absolute() {
+        return Err("任务文件名或保存路径无效，未删除文件".into());
+    }
+    let recovered = if !matches!(task.status, TaskStatus::Completed | TaskStatus::Cancelled) {
+        task_publication::recover(task, &CancellationToken::new()).await?
+    } else {
+        None
+    };
+    let output = recovered.as_ref().unwrap_or(task);
+    let target = Path::new(&output.destination).join(&output.file_name);
+    match fs::symlink_metadata(&target).await {
+        Ok(meta) if !meta.is_file() || redirected(&meta) => {
+            return Err("目标路径不是普通文件，任务记录已保留".into());
+        }
+        Ok(meta) => {
+            let archived = store.retained_archive_output(task).await?;
+            let published = output.status == TaskStatus::Completed || archived == Some(true);
+            if published {
+                if output.total_bytes != meta.len() {
+                    return Err(
+                        "同名文件大小与任务记录不同，已保留文件，请检查后选择仅删除记录".into(),
+                    );
+                }
+                file_integrity::remove_optional_file(&target).await?;
+            } else if task.status == TaskStatus::Cancelled
+                && task.completed_at.is_some()
+                && archived.is_none()
+            {
+                // Older archives do not say whether they were completed before archiving.
+                if let Some((algorithm, hash)) = task
+                    .checksum_sha256
+                    .as_deref()
+                    .and_then(parse_expected_checksum)
+                {
+                    if !digest_file(&target, algorithm)
+                        .await?
+                        .eq_ignore_ascii_case(&hash)
+                    {
+                        return Err("同名文件校验与历史记录不符，请检查后选择仅删除记录".into());
+                    }
+                    file_integrity::remove_optional_file(&target).await?;
+                } else {
+                    return Err("无法确认归档前是否已发布该同名文件，请检查后选择仅删除记录".into());
+                }
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("检查任务文件失败：{e}")),
+    }
+    clear_task_parts(task, store).await?;
+    crate::media::cleanup_task_workspace(task).await
+}
+
 pub(crate) async fn remove_task_temp_dir_safely(
     destination: &str,
     task_id: &str,

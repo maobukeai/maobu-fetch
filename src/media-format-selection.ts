@@ -29,13 +29,17 @@ export function selectDefaultVideoFormat(formats: MediaFormat[], ffmpegAvailable
 }
 
 /** 解析成功但原片音轨未知时，保留手动确认，不将其当作解析失败或默认有声格式。 */
-export function selectInitialVideoFormat(formats: MediaFormat[], ffmpegAvailable: boolean): {
+export function selectInitialVideoFormat(formats: MediaFormat[], ffmpegAvailable: boolean, verifiedOriginal = false): {
   formatId: string;
   notice?: string;
 } {
   const hasConfirmedAudio = formats.some((format) => format.has_video && format.has_audio && !format.audio_unknown);
   if (!hasConfirmedAudio) {
     const unknownVideos = formats.filter((format) => format.has_video && format.audio_unknown);
+    if (verifiedOriginal) {
+      const original = unknownVideos.filter(f => !!f.url && !f.requires_ffmpeg).sort(quality)[0];
+      if (original) return { formatId: original.id, notice: "已选原片，来源未标明音轨" };
+    }
     if (unknownVideos.some((format) => ffmpegAvailable || !format.requires_ffmpeg)) {
       return { formatId: "", notice: "已找到原片，来源未提供音轨信息，请选择原片后下载" };
     }
@@ -55,7 +59,7 @@ export function formatTrackDescription(format: MediaFormat): string {
 
 /** 合集逐集解析时应用同一画质上限；缺少组件时只允许有声单文件。 */
 export function collectionFormatSelector(preference: string, ffmpegAvailable: boolean): string {
-  const cap = preference === "720p" ? "[height<=720]" : preference === "480p" ? "[height<=480]" : "";
+  const cap = ["720p", "480p", "360p"].includes(preference) ? `[height<=${preference.slice(0, -1)}]` : "";
   const progressive = `best${cap}[vcodec!=none][acodec!=none]`;
   return ffmpegAvailable ? `bestvideo*${cap}+bestaudio/${progressive}` : progressive;
 }

@@ -1,160 +1,154 @@
-//! 软件缓存检查与清理模块。
-//!
-//! 遵循 AGENTS.md 强约束：
-//! - 严禁删除核心任务数据库 `lumaget.db`、配置文件或按需工具（yt-dlp/ffmpeg）。
-//! - 仅清理孤立/残留分片、超过 7 天的旧日志文件及媒体探测临时缓存。
-
-use crate::models::{CacheClearResult, CacheInspectResult, TaskStatus};
+//! 软件缓存检查与清理。
+use crate::manager::orphan_cache::{self, Residue};
+use crate::models::{CacheClearResult, CacheInspectResult};
 use crate::store::Store;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// 获取所有缓存文件的路径与大小信息。
-pub async fn inspect_cache_files(
+const LOG_RETENTION_AGE: Duration = Duration::from_secs(7 * 86_400);
+
+struct CacheScan {
+    app_files: Vec<(PathBuf, u64)>,
+    download_residue: Vec<Residue>,
+}
+
+async fn scan(
     app_data_dir: &Path,
+    download_dir: &Path,
     store: &Store,
-) -> Result<Vec<(PathBuf, u64)>, String> {
-    let mut files = Vec::new();
-
-    // 1. 扫描日志目录 (app_data_dir/logs) 中所有的旧日志文件（除了当天的活动日志）
-    let logs_dir = app_data_dir.join("logs");
-    if logs_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&logs_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    // 保留当前主要活动日志文件 maobu.log，清理旧滚动日志如 maobu.log.2026-07-10 或 old 日志
-                    if name != "maobu.log" {
-                        if let Ok(metadata) = entry.metadata() {
-                            files.push((path, metadata.len()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. 扫描 app_data_dir/scratch 或 app_data_dir/tmp 媒体分析临时文件
-    for sub in &["scratch", "tmp"] {
-        let tmp_dir = app_data_dir.join(sub);
-        if tmp_dir.is_dir() {
-            if let Ok(entries) = fs::read_dir(&tmp_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Ok(meta) = entry.metadata() {
-                            files.push((path, meta.len()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. 扫描活动下载目录与 app_data_dir 中无对应活动任务的孤立 .lumaget 临时分片
+) -> Result<CacheScan, String> {
     let tasks = store.list_tasks().await?;
-    let active_temp_files: HashSet<PathBuf> = tasks
+    let registered = tasks.iter().map(|task| task.id.clone()).collect();
+    let destinations: HashSet<PathBuf> = tasks
         .iter()
-        .filter(|t| {
-            matches!(
-                t.status,
-                TaskStatus::Downloading
-                    | TaskStatus::Paused
-                    | TaskStatus::Queued
-                    | TaskStatus::Scheduled
-            )
-        })
-        .filter_map(|t| {
-            let p = PathBuf::from(&t.destination).join(&t.file_name);
-            Some(PathBuf::from(format!("{}.lumaget", p.to_string_lossy())))
-        })
+        .map(|task| Path::new(&task.destination))
+        .chain([download_dir])
+        .filter(|path| path.is_absolute())
+        .filter_map(|path| fs::canonicalize(path).ok())
         .collect();
+    let mut result = CacheScan {
+        app_files: old_log_files(app_data_dir, &destinations)?,
+        download_residue: Vec::new(),
+    };
+    for parent in destinations
+        .into_iter()
+        .chain(fs::canonicalize(app_data_dir).ok())
+        .collect::<HashSet<_>>()
+    {
+        result
+            .download_residue
+            .extend(orphan_cache::inspect(&parent, &registered)?);
+    }
+    Ok(result)
+}
 
-    // 收集所有需要检测孤立分片的搜索目录
-    let mut search_dirs: HashSet<PathBuf> = tasks
-        .iter()
-        .map(|t| PathBuf::from(&t.destination))
-        .collect();
-    search_dirs.insert(app_data_dir.to_path_buf());
-
-    for dir in search_dirs {
-        // 检测 dir/ 中的孤立 .lumaget
-        if dir.is_dir() {
-            scan_orphaned_lumaget_files(&dir, &active_temp_files, &mut files);
-        }
-        // 检测 dir/_maobu_tmp/ 中的孤立缓存
-        let maobu_tmp = dir.join("_maobu_tmp");
-        if maobu_tmp.is_dir() {
-            scan_orphaned_lumaget_files(&maobu_tmp, &active_temp_files, &mut files);
+fn old_log_files(
+    app_data_dir: &Path,
+    destinations: &HashSet<PathBuf>,
+) -> Result<Vec<(PathBuf, u64)>, String> {
+    let root =
+        fs::canonicalize(app_data_dir).map_err(|error| format!("读取应用数据目录失败：{error}"))?;
+    let directory = root.join("logs");
+    let mut files = Vec::new();
+    if destinations.contains(&directory) || !ordinary_directory(&directory) {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(&directory).map_err(|error| format!("读取应用日志失败：{error}"))?
+    {
+        let path = entry
+            .map_err(|error| format!("读取应用日志失败：{error}"))?
+            .path();
+        if let Some(bytes) = old_log_size(&path) {
+            files.push((path, bytes));
         }
     }
-
     Ok(files)
 }
 
-fn scan_orphaned_lumaget_files(
-    dir: &Path,
-    active_temp_files: &HashSet<PathBuf>,
-    files: &mut Vec<(PathBuf, u64)>,
-) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if name.ends_with(".lumaget") || name.ends_with(".part") {
-                    if !active_temp_files.contains(&path) {
-                        if let Ok(meta) = entry.metadata() {
-                            files.push((path, meta.len()));
-                        }
-                    }
-                }
-            } else if path.is_dir()
-                && path
-                    .file_name()
-                    .map_or(false, |n| n != "logs" && n != "tools")
-            {
-                // 递归扫描一层子目录（如 _maobu_tmp/[task_id]）
-                scan_orphaned_lumaget_files(&path, active_temp_files, files);
-            }
-        }
+fn ordinary_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir() && !redirected(&metadata))
+        && fs::canonicalize(path).is_ok_and(|canonical| canonical == path)
+}
+
+fn old_log_size(path: &Path) -> Option<u64> {
+    let suffix = path
+        .file_name()?
+        .to_str()?
+        .strip_prefix("maobu.log.")?
+        .as_bytes();
+    if !matches!(suffix, [_, _, _, _, b'-', _, _, b'-', _, _])
+        || !suffix
+            .iter()
+            .enumerate()
+            .all(|(index, value)| matches!(index, 4 | 7) || value.is_ascii_digit())
+    {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(path).ok()?;
+    (metadata.is_file()
+        && !redirected(&metadata)
+        && metadata.modified().ok()?.elapsed().ok()? >= LOG_RETENTION_AGE)
+        .then_some(metadata.len())
+}
+
+fn redirected(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
     }
 }
 
 /// 评估缓存大小。
 pub async fn inspect_cache(
     app_data_dir: &Path,
+    download_dir: &Path,
     store: &Store,
 ) -> Result<CacheInspectResult, String> {
-    let files = inspect_cache_files(app_data_dir, store).await?;
-    let total_bytes: u64 = files.iter().map(|(_, sz)| *sz).sum();
+    let CacheScan {
+        app_files,
+        download_residue,
+    } = scan(app_data_dir, download_dir, store).await?;
+    let total_bytes = app_files
+        .iter()
+        .map(|(_, bytes)| *bytes)
+        .chain(download_residue.iter().map(Residue::total_bytes))
+        .fold(0, u64::saturating_add);
     Ok(CacheInspectResult {
         total_bytes,
-        file_count: files.len(),
+        file_count: app_files.len()
+            + download_residue
+                .iter()
+                .map(Residue::file_count)
+                .sum::<usize>(),
     })
 }
 
 /// 执行缓存清理。
-pub async fn clear_cache(app_data_dir: &Path, store: &Store) -> Result<CacheClearResult, String> {
-    let files = inspect_cache_files(app_data_dir, store).await?;
-    let mut freed_bytes = 0u64;
-    let mut deleted_files_count = 0usize;
-
-    for (path, size) in files {
-        if path.is_file() {
-            if fs::remove_file(&path).is_ok() {
-                freed_bytes += size;
-                deleted_files_count += 1;
-            }
+pub async fn clear_cache(
+    app_data_dir: &Path,
+    download_dir: &Path,
+    store: &Store,
+) -> Result<CacheClearResult, String> {
+    let CacheScan {
+        app_files,
+        download_residue,
+    } = scan(app_data_dir, download_dir, store).await?;
+    let mut cleared = orphan_cache::clear(store, download_residue).await?;
+    for (path, size) in app_files {
+        if path.parent().is_some_and(ordinary_directory) && old_log_size(&path) == Some(size) {
+            fs::remove_file(&path).map_err(|error| format!("清理应用缓存时停止：{error}"))?;
+            cleared.freed_bytes = cleared.freed_bytes.saturating_add(size);
+            cleared.deleted_files_count += 1;
         }
     }
-
-    Ok(CacheClearResult {
-        freed_bytes,
-        deleted_files_count,
-    })
+    Ok(cleared)
 }
 
 #[cfg(test)]
@@ -162,6 +156,7 @@ mod tests {
     use super::*;
     use crate::models::{DownloadTask, TaskStatus};
     use tempfile::tempdir;
+    use uuid::Uuid;
 
     fn make_test_task(
         id: &str,
@@ -217,8 +212,27 @@ mod tests {
         }
     }
 
+    fn owned_workspace(destination: &Path, id: &str) -> PathBuf {
+        let directory = destination.join("_maobu_tmp").join(id);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("temp-layout.json"),
+            serde_json::json!({
+                "version": 1, "task_id": id, "source_name": "fixture.bin", "legacy_root": false,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            directory.join("fixture.bin.lumaget.part0.w0"),
+            b"download data",
+        )
+        .unwrap();
+        directory
+    }
+
     #[test]
-    fn inspect_and_clear_cache_deletes_old_logs_and_orphaned_files() {
+    fn inspect_and_clear_cache_deletes_old_logs_and_owned_orphaned_files() {
         let dir = tempdir().unwrap();
         let app_data_dir = dir.path().to_path_buf();
 
@@ -227,12 +241,27 @@ mod tests {
         fs::create_dir_all(&logs_dir).unwrap();
         let old_log = logs_dir.join("maobu.log.2026-07-01");
         fs::write(&old_log, "test log content").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old_log)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - LOG_RETENTION_AGE - Duration::from_secs(1))
+            .unwrap();
         let active_log = logs_dir.join("maobu.log");
         fs::write(&active_log, "active log content").unwrap();
+        let recent_log = logs_dir.join("maobu.log.2026-11-30");
+        fs::write(&recent_log, "recent log").unwrap();
+        let ordinary_output = app_data_dir.join("tmp").join("finished.pdf");
+        fs::create_dir_all(ordinary_output.parent().unwrap()).unwrap();
+        fs::write(&ordinary_output, "saved file").unwrap();
 
-        // 2. 创建孤立的 .lumaget 文件
-        let orphaned_lumaget = app_data_dir.join("orphaned.lumaget");
-        fs::write(&orphaned_lumaget, "orphaned temp data").unwrap();
+        let download_dir = app_data_dir.join("downloads");
+        let owned = owned_workspace(&download_dir, &Uuid::new_v4().to_string());
+        let unknown = owned_workspace(&download_dir, &Uuid::new_v4().to_string());
+        fs::write(unknown.join(".publication-owner"), b"unknown journal").unwrap();
+        let unowned = download_dir.join("nested").join("other-app.part");
+        fs::create_dir_all(unowned.parent().unwrap()).unwrap();
+        fs::write(&unowned, b"another application").unwrap();
 
         // 3. 打开临时 Store
         let store = Store::open(app_data_dir.clone()).unwrap();
@@ -240,22 +269,32 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             // 检查缓存
-            let inspect = inspect_cache(&app_data_dir, &store).await.unwrap();
+            let inspect = inspect_cache(&app_data_dir, &download_dir, &store)
+                .await
+                .unwrap();
             assert_eq!(inspect.file_count, 2);
             assert!(inspect.total_bytes > 0);
 
             // 清理缓存
-            let clear = clear_cache(&app_data_dir, &store).await.unwrap();
+            let clear = clear_cache(&app_data_dir, &download_dir, &store)
+                .await
+                .unwrap();
             assert_eq!(clear.deleted_files_count, 2);
             assert_eq!(clear.freed_bytes, inspect.total_bytes);
 
             // 再次检查缓存应只保留 active_log
-            let re_inspect = inspect_cache(&app_data_dir, &store).await.unwrap();
+            let re_inspect = inspect_cache(&app_data_dir, &download_dir, &store)
+                .await
+                .unwrap();
             assert_eq!(re_inspect.file_count, 0);
             assert_eq!(re_inspect.total_bytes, 0);
 
-            // 主日志仍存在
             assert!(active_log.exists());
+            assert!(recent_log.exists());
+            assert!(ordinary_output.exists());
+            assert!(!owned.exists());
+            assert!(unknown.join("fixture.bin.lumaget.part0.w0").exists());
+            assert!(unowned.exists());
         });
     }
 
@@ -268,23 +307,30 @@ mod tests {
         // 创建活动任务并记录临时分片
         let download_dir = dir.path().join("downloads");
         fs::create_dir_all(&download_dir).unwrap();
-        let active_file = download_dir.join("test.mp4.lumaget");
-        fs::write(&active_file, "active download chunk").unwrap();
+        let id = Uuid::new_v4().to_string();
+        let active_workspace = owned_workspace(&download_dir, &id);
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let task = make_test_task(
-                "task-1",
-                "test.mp4",
+                &id,
+                "fixture.bin",
                 &download_dir.to_string_lossy(),
-                TaskStatus::Downloading,
+                TaskStatus::PausedByLowDisk,
             );
+            let reviewed = orphan_cache::inspect(&download_dir, &HashSet::new()).unwrap();
             store.upsert_task(&task).await.unwrap();
 
-            let inspect = inspect_cache(&app_data_dir, &store).await.unwrap();
-            // 活动分片必须受保护，不能算入垃圾缓存
+            let inspect = inspect_cache(&app_data_dir, &download_dir, &store)
+                .await
+                .unwrap();
             assert_eq!(inspect.file_count, 0);
             assert_eq!(inspect.total_bytes, 0);
+            let clear = orphan_cache::clear(&store, reviewed).await.unwrap();
+            assert_eq!(clear.deleted_files_count, 0);
+            assert!(active_workspace
+                .join("fixture.bin.lumaget.part0.w0")
+                .exists());
         });
     }
 }

@@ -1,0 +1,12 @@
+{
+  "action": "Redownload",
+  "title": "Redownload selected tasks",
+  "count": "Selected for redownload ({count})",
+  "effect": "Redownloading clears temporary parts and starts each task from the beginning. If a finished file with the same name exists, the task’s saved rename, overwrite, or skip setting applies.",
+  "reviewedTasks": "Tasks to redownload",
+  "skipped": "Changed tasks excluded from this confirmation ({count}).",
+  "empty": "None of the reviewed tasks are still eligible. Close this dialog to review your selection.",
+  "working": "Adding tasks back to the download queue…",
+  "cancel": "Cancel",
+  "confirm": "Confirm redownload"
+}

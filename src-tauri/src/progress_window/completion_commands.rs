@@ -95,7 +95,7 @@ async fn open_task(manager: &SharedManager, id: &str, target: &str) -> Result<()
 mod tests {
     use super::{validate_target, OpenHold};
     use crate::{
-        models::{AppSettings, TaskStatus},
+        models::{AppSettings, CompletionNoticeMode, TaskStatus},
         progress_window::{state::ProgressWindowState, tests::task},
     };
     use std::time::Instant;
@@ -117,7 +117,10 @@ mod tests {
             let mut cache = state.lock().unwrap();
             cache.initialize(
                 vec![task(1, TaskStatus::Downloading)],
-                &AppSettings::default(),
+                &AppSettings {
+                    completion_notice_mode: CompletionNoticeMode::System,
+                    ..Default::default()
+                },
             );
             cache.update(&task(1, TaskStatus::Completed));
             cache

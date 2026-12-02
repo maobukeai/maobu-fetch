@@ -1,0 +1,12 @@
+.tagColorOptions { align-items: center; flex-wrap: wrap; }
+.tagColorOptions > .colorSwatch { width: 40px; height: 40px; min-height: 40px; padding: 5px; background-clip: content-box; }
+.tagColorOptions > input[type="color"] { width: 40px; height: 40px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.tagManageItem > span { min-width: 0; overflow-wrap: anywhere; }
+.tagManageItem > .iconGroup { flex-shrink: 0; }
+.tagAssign { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.tagAssign .chipBtn { max-width: 100%; }
+.tagAssign .notice, .tagAssign .error, .taskTagName { overflow-wrap: break-word; overflow-wrap: anywhere; }
+.taskTagName { min-width: 0; text-align: start; }
+.tagAssignForm { display: grid; gap: 8px; }
+.tagAssignForm .tagColorOptions { margin-bottom: 0; }
+.tagAssignForm .field input { min-height: 42px; }

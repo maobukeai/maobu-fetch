@@ -1,6 +1,26 @@
 use super::{boxes::*, *};
 use sha2::{Digest, Sha256};
 
+#[test]
+fn indexed_edits_require_one_forward_interval_and_an_optional_leading_gap() {
+    let words=[0u32,2,23,u32::MAX,0x10000,6933,2128,0x10000];
+    let encode=|data:&[u32]| {
+        let bytes:Vec<u8>=data.iter().flat_map(|i|i.to_be_bytes()).collect();
+        boxed(b"elst",&bytes).unwrap()
+    };
+    let edit=indexed_edit(&encode(&words)).unwrap();
+    assert_eq!((edit.leading,edit.duration,edit.start),(23,6933,2128));
+    for (i,value) in [(1,3),(2,0),(3,0),(4,0x20000),(5,0),(6,u32::MAX),(7,0x8000)] {
+        let mut bad=words;
+        bad[i]=value;
+        assert!(indexed_edit(&encode(&bad)).is_err());
+    }
+}
+
+tokio::task_local! {
+    pub(super) static CANCEL_MDAT_AFTER: u64;
+}
+
 pub(super) fn single_track(kind: TrackKind, id: u32, media: &[u8], absolute: bool) -> Vec<u8> {
     let mut tkhd = vec![0; 84];
     put_u32(&mut tkhd, 12, id).unwrap();
@@ -294,28 +314,11 @@ async fn cancellation_during_mdat_copy_stops_before_atomic_publication() {
         .await
         .unwrap();
     let cancel = CancellationToken::new();
-    let stopped = cancel.clone();
-    let parent = dir.path().to_owned();
-    let watcher = tokio::spawn(async move {
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            loop {
-                let mut entries = tokio::fs::read_dir(&parent).await.unwrap();
-                while let Some(entry) = entries.next_entry().await.unwrap() {
-                    if entry.file_name().to_string_lossy().contains(".merging-")
-                        && entry.metadata().await.unwrap().len() >= 512 * 1024
-                    {
-                        stopped.cancel();
-                        return;
-                    }
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-    });
-    let result = merge_fragmented_mp4_with_cancel(&video, &audio, &out, &cancel).await;
-    watcher.await.unwrap();
+    // Cancel during the real write. Directory polling can observe the temporary
+    // file too late on fast disks, or after the scheduler has already published it.
+    let result = CANCEL_MDAT_AFTER.scope(
+        512 * 1024, merge_fragmented_mp4_with_cancel(&video, &audio, &out, &cancel),
+    ).await;
     assert!(result.unwrap_err().contains("取消"));
     assert!(!out.exists());
     assert_eq!(

@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { useMobileText } from "./locale";
+import "./components/ui-primitives.css";
+
+export interface SheetProps {
+  title: string;
+  subtitle?: string;
+  close: () => void;
+  closeLabel?: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  dismissible?: boolean;
+  className?: string;
+}
+
+const EXIT_MS = 160;
+const DISMISS_DRAG_PX = 84;
+const DISMISS_VELOCITY = 0.65;
+
+export function Sheet({
+  title,
+  subtitle,
+  close,
+  closeLabel,
+  children,
+  footer,
+  dismissible = true,
+  className = "",
+}: SheetProps) {
+  const text = useMobileText();
+  const id = useId();
+  const content = useRef<HTMLElement>(null);
+  const closeTimer = useRef(0);
+  const closingRef = useRef(false);
+  const dragStartY = useRef<number | null>(null);
+  const dragStartAt = useRef(0);
+  const [entered, setEntered] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+
+  const requestClose = useCallback(() => {
+    if (!dismissible || closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    setDragY(0);
+    setDragging(false);
+    closeTimer.current = window.setTimeout(() => {
+      close();
+    }, EXIT_MS);
+  }, [close, dismissible]);
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    content.current?.focus();
+    const raf = requestAnimationFrame(() => setEntered(true));
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(closeTimer.current);
+      previous?.focus();
+    };
+  }, []);
+
+  function onHandleDown(e: PointerEvent<HTMLDivElement>) {
+    if (!dismissible || closingRef.current) return;
+    if ((e.target as HTMLElement)?.closest("button")) return;
+    dragStartY.current = e.clientY;
+    dragStartAt.current = performance.now();
+    setDragging(true);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  }
+
+  function onHandleMove(e: PointerEvent<HTMLDivElement>) {
+    if (dragStartY.current === null) return;
+    const dy = e.clientY - dragStartY.current;
+    if (dy >= 0) setDragY(dy);
+    else setDragY(Math.max(-18, dy * 0.18));
+  }
+
+  function onHandleUp(e: PointerEvent<HTMLDivElement>) {
+    if (dragStartY.current === null) return;
+    const dy = e.clientY - dragStartY.current;
+    const dt = Math.max(1, performance.now() - dragStartAt.current);
+    const velocity = dy / dt;
+    dragStartY.current = null;
+    setDragging(false);
+    if (dy > DISMISS_DRAG_PX || (dy > 28 && velocity > DISMISS_VELOCITY)) {
+      requestClose();
+    } else {
+      setDragY(0);
+    }
+  }
+
+  const state = closing ? "closing" : entered ? "open" : "entering";
+
+  return (
+    <div
+      className="veil"
+      data-state={state}
+      onMouseDown={e => { if (e.target === e.currentTarget) requestClose(); }}
+    >
+      <section
+        className={"sheet" + (dragging ? " isDragging" : "") + (className ? ` ${className}` : "")}
+        data-state={state}
+        style={dragY !== 0 ? { transform: `translate3d(0, ${Math.round(dragY)}px, 0)` } : undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        ref={content}
+        tabIndex={-1}
+        onKeyDown={e => {
+          if (e.key === "Escape") { requestClose(); return; }
+          if (e.key !== "Tab") return;
+          const nodes = Array.from(content.current!.querySelectorAll<HTMLElement>(
+            "button:not(:disabled),input:not(:disabled),textarea,select,summary,[tabindex='0']"
+          ));
+          if (!nodes.length) return;
+          const end = e.shiftKey ? nodes[0] : nodes[nodes.length - 1];
+          if (document.activeElement === end) {
+            e.preventDefault();
+            (e.shiftKey ? nodes[nodes.length - 1] : nodes[0])?.focus();
+          }
+        }}
+      >
+        <div
+          className="sheetHandleArea"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+        >
+          <span className="sheetGrabber" aria-hidden="true" />
+          <header className="sheetHead">
+            <div className="sheetTitles">
+              <h2 id={id}>{title}</h2>
+              {subtitle && <p className="sheetSubtitle">{subtitle}</p>}
+            </div>
+            <button type="button" className="icon sheetClose" aria-label={closeLabel ?? text("common.close")} disabled={!dismissible} onClick={requestClose}>
+              <X />
+            </button>
+          </header>
+        </div>
+        <div className="sheetBody">{children}</div>
+        {footer && <footer className="sheetFooter">{footer}</footer>}
+      </section>
+    </div>
+  );
+}

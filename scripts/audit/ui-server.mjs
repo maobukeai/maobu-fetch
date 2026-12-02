@@ -12,7 +12,8 @@ await new Promise(resolve => reservation.listen(0, "127.0.0.1", resolve));
 const auditPort = reservation.address().port;
 await new Promise(resolve => reservation.close(resolve));
 return await createServer({ root, cacheDir: path.join(root, "node_modules", ".cache", path.basename(output)),
-  server: { host: "127.0.0.1", port: auditPort, strictPort: true, watch: { ignored: ["**/src-tauri/target/**", "**/extension/dist/**", "**/dist/**", "**/docs/audits/**"] } }, plugins: [{
+  optimizeDeps: { entries: ["index.html"], include: ["@tauri-apps/api/mocks"] },
+  server: { host: "127.0.0.1", port: auditPort, strictPort: true, watch: null, hmr: false }, plugins: [{
   name: "local-audit-harness",
   configureServer(vite) {
     vite.middlewares.use(async (req, res, next) => {

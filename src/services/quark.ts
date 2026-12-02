@@ -8,6 +8,7 @@
  */
 
 import { api, isDesktop } from "../api";
+import type { CloudRefreshMeta } from "../types";
 
 export interface QuarkFileItem {
   id: string;
@@ -30,12 +31,72 @@ export interface QuarkShareInfo {
   file_count: number;
   folder_count: number;
   pass_code_required: boolean;
+  omitted_items?: number;
   stoken?: string;
 }
 
 export interface QuarkDirectUrlResult {
   url: string;
   headers: Record<string, string>;
+  cloudRefresh?: CloudRefreshMeta;
+}
+
+type QuarkNativeFile = Pick<QuarkFileItem, "id" | "name" | "kind" | "size" | "path"> & {
+  shareFidToken?: string;
+  mimeType?: string;
+  fileExtension?: string;
+  thumbnailUrl?: string;
+  formatType?: string;
+};
+
+export interface QuarkNativeShareInfo {
+  pwdId: string;
+  title: string;
+  files: QuarkNativeFile[];
+  totalSize: number;
+  fileCount: number;
+  folderCount: number;
+  passCodeRequired: boolean;
+  omittedItems?: number;
+  stoken?: string;
+}
+
+type QuarkRefreshInput = { passCode?: string; expectedSize?: number };
+
+export interface QuarkResolveParams {
+  pwd_id: string;
+  fid: string;
+  share_fid_token?: string;
+  stoken?: string;
+  cookie?: string;
+  allow_save?: boolean;
+  refresh?: QuarkRefreshInput;
+}
+
+function normalizeQuarkShare(share: QuarkNativeShareInfo | QuarkShareInfo): QuarkShareInfo {
+  if (!("pwdId" in share)) return share;
+  return {
+    pwd_id: share.pwdId,
+    title: share.title,
+    total_size: share.totalSize,
+    file_count: share.fileCount,
+    folder_count: share.folderCount,
+    pass_code_required: share.passCodeRequired,
+    omitted_items: share.omittedItems,
+    stoken: share.stoken,
+    files: share.files.map(file => ({
+      id: file.id,
+      name: file.name,
+      kind: file.kind,
+      size: file.size,
+      path: file.path,
+      share_fid_token: file.shareFidToken,
+      mime_type: file.mimeType,
+      file_extension: file.fileExtension,
+      thumbnail_url: file.thumbnailUrl,
+      format_type: file.formatType,
+    })),
+  };
 }
 
 export const QUARK_API_HOST = "https://drive.quark.cn";
@@ -103,7 +164,8 @@ export function parseQuarkUrl(raw: string): {
 export async function inspectQuarkShare(
   url: string,
   passCode?: string,
-  cookie?: string
+  cookie?: string,
+  allowVisible = false,
 ): Promise<QuarkShareInfo> {
   const parsed = parseQuarkUrl(url);
   if (!parsed) {
@@ -114,22 +176,22 @@ export async function inspectQuarkShare(
 
   // 优先使用 Rust 后端
   if (isDesktop() && api.quarkInspectShare) {
-    return await api.quarkInspectShare({
+    const share = await api.quarkInspectShare({
       url,
       pass_code: effectivePassCode,
       cookie,
+      allowVisible,
     });
+    return normalizeQuarkShare(share);
   }
 
   // 浏览器降级模式
+  if (allowVisible) throw new Error("请在猫步客户端中查看夸克已返回的文件");
   return await inspectQuarkShareBrowser(url, effectivePassCode, cookie);
 }
 
 /**
- * 获取单文件下载直链
- */
-/**
- * 自动转存并获取转存后的 fid
+ * 转存用户选中的单个文件，仅读取该次转存任务确认返回的文件编号。
  */
 async function saveShareFileToDriveBrowser(
   pwdId: string,
@@ -162,11 +224,11 @@ async function saveShareFileToDriveBrowser(
   const saveJson = await saveRes.json().catch(() => ({}));
   const taskId = saveJson?.data?.task_id || saveJson?.data?.task_id_str;
 
-  if (taskId) {
+  if (saveRes.ok && (typeof taskId === "string" || typeof taskId === "number") && taskId) {
     for (let retry = 0; retry < 12; retry++) {
       await new Promise((r) => setTimeout(r, 500));
       const pollRes = await fetch(
-        `${QUARK_API_HOST}/1/clouddrive/task?task_id=${taskId}&retry_index=${retry}&pr=ucpro&fr=pc`,
+        `${QUARK_API_HOST}/1/clouddrive/task?task_id=${encodeURIComponent(taskId)}&retry_index=${retry}&pr=ucpro&fr=pc`,
         {
           headers: {
             Cookie: cookie,
@@ -177,37 +239,36 @@ async function saveShareFileToDriveBrowser(
       );
       const pollJson = await pollRes.json().catch(() => ({}));
       const data = pollJson?.data;
-      if (data) {
-        for (const k of ["save_as_top_fids", "save_as_fids", "fids", "target_fids"]) {
-          if (Array.isArray(data[k]) && data[k][0]) {
-            return data[k][0];
-          }
+      if (pollRes.ok && (data?.status === 2 || data?.status === "2")) {
+        const results = [
+          data.save_as?.save_as_top_fids,
+          data.save_as?.save_as_fids,
+          data.save_as_top_fids,
+          data.save_as_fids,
+          data.target_fids,
+        ].filter(value => value !== undefined && value !== null);
+        const savedFid = results[0]?.[0];
+        if (typeof savedFid === "string" && savedFid.trim()
+          && results.every(ids => Array.isArray(ids) && ids.length === 1 && ids[0] === savedFid)) {
+          return savedFid;
         }
-        if (data.fid || data.file_id) return data.fid || data.file_id;
-        if (Array.isArray(data.list) && data.list[0]?.fid) return data.list[0].fid;
-
-        if (data.status === 2) {
-          const sortRes = await fetch(
-            `${QUARK_API_HOST}/1/clouddrive/file/sort?pdir_fid=0&_sort=created_at:desc&_page=1&_size=10&pr=ucpro&fr=pc`,
-            {
-              headers: {
-                Cookie: cookie,
-                Referer: "https://pan.quark.cn/",
-                "User-Agent": QUARK_USER_AGENT,
-              },
-            }
-          );
-          const sortJson = await sortRes.json().catch(() => ({}));
-          const list = sortJson?.data?.list;
-          if (Array.isArray(list) && list[0]?.fid) {
-            return list[0].fid;
-          }
-        }
+        break;
       }
     }
   }
 
-  throw new Error(saveJson?.message || "转存未能在网盘中检索到文件记录");
+  throw new Error("夸克未返回所选文件的转存编号。请在自己的网盘查看转存结果后再试。");
+}
+
+export function quarkDirectHeaders(rawUrl: string, cookie: string): Record<string, string> {
+  const url = new URL(rawUrl);
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("夸克返回了无效的下载链接");
+  const headers: Record<string, string> = {
+    "User-Agent": QUARK_USER_AGENT,
+    Referer: "https://pan.quark.cn/",
+  };
+  if (url.origin === QUARK_API_HOST && cookie) headers.Cookie = cookie;
+  return headers;
 }
 
 export async function resolveQuarkFile(
@@ -215,7 +276,9 @@ export async function resolveQuarkFile(
   fid: string,
   shareFidToken?: string,
   stoken?: string,
-  cookie?: string
+  cookie?: string,
+  allowSave = false,
+  refresh?: QuarkRefreshInput
 ): Promise<QuarkDirectUrlResult> {
   if (isDesktop() && api.quarkResolveFile) {
     return await api.quarkResolveFile({
@@ -224,6 +287,8 @@ export async function resolveQuarkFile(
       share_fid_token: shareFidToken,
       stoken,
       cookie,
+      allow_save: allowSave,
+      refresh,
     });
   }
 
@@ -258,9 +323,13 @@ export async function resolveQuarkFile(
 
   if (!directUrl) {
     const code = json?.code;
-    const errorMsg = json?.message || json?.msg || json?.error || "";
+    const errorMsg = String(json?.message || json?.msg || json?.error || "");
 
-    if ((code === 23018 || errorMsg.includes("size limit")) && stoken) {
+    if (String(code) === "23018" || errorMsg.toLowerCase().includes("size limit")) {
+      if (allowSave !== true) {
+        throw new Error("夸克限制了此文件的直链下载。可勾选“直链受限时，转存所选文件后下载”再试。");
+      }
+      if (!stoken) throw new Error("夸克分享访问令牌已失效，请重新解析分享链接");
       try {
         const savedFid = await saveShareFileToDriveBrowser(
           pwdId,
@@ -296,15 +365,12 @@ export async function resolveQuarkFile(
         if (sDirectUrl) {
           return {
             url: sDirectUrl,
-            headers: {
-              "User-Agent": QUARK_USER_AGENT,
-              Referer: "https://pan.quark.cn/",
-              Cookie: cookie,
-            },
+            headers: quarkDirectHeaders(sDirectUrl, cookie),
           };
         }
+        throw new Error("夸克未返回该副本的下载地址，请在自己的网盘查看转存结果。");
       } catch (err: any) {
-        throw new Error(`大文件免转存受限且自动转存失败: ${err.message || err}`);
+        throw new Error(`夸克转存后下载失败：${err.message || err}`);
       }
     }
 
@@ -318,11 +384,7 @@ export async function resolveQuarkFile(
 
   return {
     url: directUrl,
-    headers: {
-      "User-Agent": QUARK_USER_AGENT,
-      Referer: "https://pan.quark.cn/",
-      Cookie: cookie,
-    },
+    headers: quarkDirectHeaders(directUrl, cookie),
   };
 }
 

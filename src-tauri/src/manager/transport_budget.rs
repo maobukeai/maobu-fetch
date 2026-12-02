@@ -19,12 +19,25 @@ fn shares(total: u64, http: usize, bt: usize) -> Shares {
 }
 
 impl DownloadManager {
-    /// 仅在任务启动/结束和设置变化时重分配；不增加任务全量轮询。
+    /// 任务活动集合或设置变化时重新分配当前预算。
     pub(super) async fn rebalance_bandwidth(&self) -> Result<(), String> {
-        let _guard = self.bandwidth_allocation.lock().await;
+        self.apply_bandwidth_allocation(false).await
+    }
+
+    pub(super) async fn rebalance_bandwidth_if_limit_changed(&self) -> Result<(), String> {
+        self.apply_bandwidth_allocation(true).await
+    }
+
+    async fn apply_bandwidth_allocation(&self, skip_unchanged: bool) -> Result<(), String> {
+        let mut applied = self.bandwidth_allocation.lock().await;
         let settings = self.settings().await;
         let total = bandwidth::effective_global_limit_kbps(settings.speed_limit_kbps,
             settings.scheduled_limit.as_ref(), bandwidth::local_minute_of_day()).saturating_mul(1024);
+        if skip_unchanged && *applied == Some(total) {
+            return Ok(());
+        }
+        // 外部调用也会即时改变预算，轮询必须比较最后成功下发的值。
+        *applied = None;
         let (http, bt) = {
             let controls = self.controls.lock().await;
             let bt = controls.values().filter(|control| control.kind == TaskKind::Bt).count();
@@ -38,6 +51,7 @@ impl DownloadManager {
         }
         self.bandwidth_scheduler.set_limit(if http == 0 { total } else { allocation.http });
         self.bt.set_global_budgets(if bt == 0 { total } else { allocation.bt }, total).await?;
+        *applied = Some(total);
         Ok(())
     }
 }

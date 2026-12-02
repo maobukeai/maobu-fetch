@@ -1,6 +1,6 @@
 // HLS M3U8 播放列表解析器（纯 Rust 实现，遵循 RFC 8216 标准）
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use url::Url;
 
 /// 加密方法类型
@@ -46,6 +46,7 @@ pub struct MediaSegment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MasterVariant {
     pub url: String,
+    pub audio_url: Option<String>,
     pub bandwidth: Option<u64>,
     pub resolution: Option<(u32, u32)>,
     pub codecs: Option<String>,
@@ -72,6 +73,7 @@ pub enum ParsedPlaylist {
 
 /// 解析 M3U8 文本内容
 pub fn parse_m3u8(content: &str, base_url: &str) -> Result<ParsedPlaylist, String> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let trimmed = content.trim();
     if trimmed.lines().next() != Some("#EXTM3U") {
         return Err("无效的 M3U8 文件：缺少 #EXTM3U 头部".to_string());
@@ -103,7 +105,7 @@ pub fn parse_m3u8(content: &str, base_url: &str) -> Result<ParsedPlaylist, Strin
 
 /// 解析 Master Playlist
 pub fn parse_master_playlist(content: &str, base_url: &str) -> Result<Vec<MasterVariant>, String> {
-    let audio_groups = master_audio_groups(content)?;
+    let audio_groups = master_audio_groups(content, base_url)?;
     let mut variants = Vec::new();
     let mut current_stream_inf: Option<HashMap<String, String>> = None;
 
@@ -120,7 +122,7 @@ pub fn parse_master_playlist(content: &str, base_url: &str) -> Result<Vec<Master
             let attrs = parse_attributes(&line["#EXT-X-STREAM-INF:".len()..])?;
             if attrs
                 .get("AUDIO")
-                .is_some_and(|group| !audio_groups.contains(group))
+                .is_some_and(|group| !audio_groups.contains_key(group))
             {
                 return Err("M3U8 变体引用了不存在的音轨组，未下载不完整媒体".into());
             }
@@ -149,6 +151,8 @@ pub fn parse_master_playlist(content: &str, base_url: &str) -> Result<Vec<Master
 
                 variants.push(MasterVariant {
                     url: variant_url,
+                    audio_url: attrs.get("AUDIO").and_then(|g| audio_groups.get(g))
+                        .and_then(|(_, url)| url.clone()),
                     bandwidth,
                     resolution,
                     codecs,
@@ -167,8 +171,8 @@ pub fn parse_master_playlist(content: &str, base_url: &str) -> Result<Vec<Master
     Ok(variants)
 }
 
-fn master_audio_groups(content: &str) -> Result<HashSet<String>, String> {
-    let mut groups = HashSet::new();
+fn master_audio_groups(content: &str, base: &str) -> Result<HashMap<String, (u8, Option<String>)>, String> {
+    let mut groups = HashMap::new();
     for line in content.lines().map(str::trim) {
         let Some(raw) = line.strip_prefix("#EXT-X-MEDIA:") else {
             continue;
@@ -180,20 +184,29 @@ fn master_audio_groups(content: &str) -> Result<HashSet<String>, String> {
         {
             continue;
         }
-        if attributes.contains_key("URI") {
+        if !cfg!(target_os = "android") && attributes.contains_key("URI") {
             return Err("原生 M3U8 暂不支持主列表的外部独立音轨，未只下载无声视频；请使用媒体解析选择完整音视频格式或安装媒体工具".into());
         }
         let group = attributes
             .get("GROUP-ID")
             .filter(|group| !group.is_empty())
             .ok_or("M3U8 音轨组缺少有效 GROUP-ID")?;
-        groups.insert(group.clone());
+        let rank = if attributes.get("DEFAULT").is_some_and(|v| v == "YES") { 2 }
+            else if attributes.get("AUTOSELECT").is_some_and(|v| v == "YES") { 1 } else { 0 };
+        let url = attributes.get("URI").map(|u| resolve_url(base, u)).transpose()?;
+        if groups.get(group).is_none_or(|(old, _)| rank > *old) {
+            groups.insert(group.clone(), (rank, url));
+        }
     }
     Ok(groups)
 }
 
 /// 选择最佳清晰度/码率的变体流
 pub fn select_best_variant(variants: &[MasterVariant]) -> Option<String> {
+    best_variant(variants).map(|variant| variant.url.clone())
+}
+
+pub(crate) fn best_variant(variants: &[MasterVariant]) -> Option<&MasterVariant> {
     variants
         .iter()
         .max_by_key(|v| {
@@ -204,7 +217,6 @@ pub fn select_best_variant(variants: &[MasterVariant]) -> Option<String> {
             let bw_score = v.bandwidth.unwrap_or(0);
             (res_score, bw_score)
         })
-        .map(|v| v.url.clone())
 }
 
 /// 解析 Media Playlist

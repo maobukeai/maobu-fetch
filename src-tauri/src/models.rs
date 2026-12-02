@@ -80,10 +80,7 @@ pub struct SelfcheckReport {
 /// 调度排序按 `priority ASC, queue_position ASC`。
 pub const MIN_PRIORITY: i32 = -1000;
 pub const MAX_PRIORITY: i32 = 1000;
-/// 上移/下移单步相对值（Task 16 右键菜单）。
-///
-/// 后端不直接使用此常量（前端计算新 priority 后通过 `task_update_options` 传入），
-/// 保留为公共常量供测试和未来扩展引用。
+/// 队列优先级升降的单步相对值。Android 批量操作以当前持久值为准。
 #[allow(dead_code)]
 pub const PRIORITY_STEP: i32 = 10;
 
@@ -177,7 +174,7 @@ pub struct DownloadTask {
 /// `manager` 在检测到链接失效时用它重新解析同一直链。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct CloudRefreshMeta {
-    /// 平台标识（稳定英文）：`pikpak`。
+    /// 平台标识（稳定英文）：`pikpak`、`pikpak-direct` 或 `quark`。
     pub platform: String,
     /// 分享 ID（如 PikPak 分享链接中的 share id）。
     pub share_id: String,
@@ -190,6 +187,21 @@ pub struct CloudRefreshMeta {
     /// 设备 ID：保持与首次解析一致的设备指纹，降低风控概率。
     #[serde(default)]
     pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quark: Option<QuarkRefreshMeta>,
+}
+
+/// Metadata needed to refresh the selected Quark file without repeating a transfer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct QuarkRefreshMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passcode_encrypted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_file_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_size: Option<u64>,
+    #[serde(default)]
+    pub used_account: bool,
 }
 
 /// Task 31：代理认证信息。
@@ -328,6 +340,24 @@ pub struct BtRuntimeStatus {
     /// aria2 报告本机正在做种上传。旧事件缺省 false。
     #[serde(default)]
     pub seeding: bool,
+    /// 当前 DHT 路由表节点数（实时诊断，旧事件缺省 0）。
+    #[serde(default)]
+    pub dht_nodes: u32,
+    /// 当前已建立连接并活跃的 peer 数（旧事件缺省 0）。
+    #[serde(default)]
+    pub live_peers: u32,
+    /// 等待拨号的候选 peer 数（旧事件缺省 0）。
+    #[serde(default)]
+    pub queued_peers: u32,
+    /// 正在握手的 peer 数（旧事件缺省 0）。
+    #[serde(default)]
+    pub connecting_peers: u32,
+    /// 分片未校验前已拉取的原始缓冲字节（绝不计入 `downloaded_bytes`，仅作诊断，旧事件缺省 0）。
+    #[serde(default)]
+    pub fetched_bytes: u64,
+    /// 当前任务配置的 Tracker 数量（旧事件缺省 0）。
+    #[serde(default)]
+    pub tracker_count: u32,
 }
 
 /// 新建 BT 任务请求（`bt_task_add` 命令）。
@@ -931,6 +961,12 @@ pub struct AppSettings {
     /// 是否自动更新 Trackers。
     #[serde(default)]
     pub bt_tracker_auto_update: bool,
+    /// BT 是否启用 DHT 节点发现（默认 true，旧数据库安全回填 true）。
+    #[serde(default = "default_true")]
+    pub bt_dht_enabled: bool,
+    /// BT 监听端口（TCP/uTP 入站连接与出站 uTP；0 = 自动随机可用端口，合法范围 1024..=65535 且 != 17433）。
+    #[serde(default)]
+    pub bt_listen_port: u16,
     /// 分时段限速规则（2026-08-17）：每日时间窗口内用独立限速覆盖全局限速。
     ///
     /// `None` 表示未配置（等效于不启用）。旧 JSON 缺失此字段时通过 serde
@@ -944,6 +980,9 @@ pub struct AppSettings {
     /// 是否在启动时自动检查应用新版本（只检查并提醒，不自动下载，符合 AGENTS.md §6）。默认 true。
     #[serde(default = "default_true")]
     pub auto_check_app_update: bool,
+    /// 直播 FLV 录制结束后自动无损转封装为快速起播 MP4（纯 Rust，失败回退保留原 FLV）。默认 true。
+    #[serde(default = "default_true")]
+    pub live_remux_mp4: bool,
 }
 
 /// 分时段限速规则（2026-08-17）。
@@ -1087,7 +1126,7 @@ fn default_notify_on_complete() -> bool {
 }
 
 fn default_completion_notice_seconds() -> u32 {
-    30
+    180
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1204,8 +1243,11 @@ impl Default for AppSettings {
             bt_extra_trackers: String::new(),
             bt_tracker_subscribe_url: default_bt_tracker_subscribe_url(),
             bt_tracker_auto_update: false,
+            bt_dht_enabled: true,
+            bt_listen_port: 0,
             open_file_action: default_open_file_action(),
             auto_check_app_update: true,
+            live_remux_mp4: true,
         }
     }
 }
@@ -1315,6 +1357,7 @@ pub enum ToolPhase {
 pub enum ToolComponent {
     YtDlp,
     Ffmpeg,
+    Deno,
     /// 2026-08-16 BT 批准：aria2 按需安装组件（§6，仅提取 aria2c.exe 与许可证文本）。
     Aria2,
 }
@@ -1340,6 +1383,18 @@ pub struct ToolStatus {
     pub ffmpeg_source: String,
     pub yt_dlp_resolved_path: Option<String>,
     pub ffmpeg_resolved_path: Option<String>,
+    #[serde(default)]
+    pub deno_available: bool,
+    #[serde(default)]
+    pub deno_version: String,
+    #[serde(default)]
+    pub deno_download_bytes: u64,
+    #[serde(default)]
+    pub deno_install_bytes: u64,
+    #[serde(default)]
+    pub deno_installed_bytes: u64,
+    #[serde(default)]
+    pub deno_resolved_path: Option<String>,
     /// aria2 组件可用性（BT 功能前置条件）。独立于 `state` 字段：
     /// `state` 仍描述媒体下载组件（yt-dlp + FFmpeg）的就绪状态。
     #[serde(default)]
@@ -1384,6 +1439,8 @@ pub struct MediaEpisode {
     pub title: String,
     pub url: String,
     pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2783,7 +2840,7 @@ mod tests {
             .unwrap()
             .remove("completion_notice_seconds");
         let old: AppSettings = serde_json::from_value(value).unwrap();
-        assert_eq!(old.completion_notice_seconds, 30);
+        assert_eq!(old.completion_notice_seconds, 180);
         let mut settings = old;
         settings.completion_notice_seconds = 0;
         let restored: AppSettings =

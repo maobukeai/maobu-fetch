@@ -12,7 +12,6 @@ pub(super) async fn pikpak(
         20,
         tokio_util::sync::CancellationToken::new(),
     )?;
-    let (captcha, signature) = pikpak::get_captcha_and_sign_with_context(device, &network).await?;
     let mut query = vec![
         ("share_id", string(share, "share_id").unwrap_or("")),
         ("file_id", sample.id.as_str()),
@@ -20,7 +19,7 @@ pub(super) async fn pikpak(
     if let Some(token) = string(share, "pass_token").filter(|s| !s.is_empty()) {
         query.push(("pass_code_token", token));
     }
-    let mut request = network
+    let request = network
         .get(format!(
             "{}/drive/v1/share/file_info",
             pikpak::PIKPAK_API_HOST
@@ -29,11 +28,7 @@ pub(super) async fn pikpak(
         .header("X-Client-Id", pikpak::PIKPAK_CLIENT_ID)
         .header("X-Client-Version", pikpak::PIKPAK_CLIENT_VERSION)
         .header("X-Device-Id", device)
-        .header("X-Device-Sign", signature)
         .header("Referer", "https://mypikpak.com/");
-    if !captcha.is_empty() {
-        request = request.header("X-Captcha-Token", captcha);
-    }
     let response = request
         .send()
         .await

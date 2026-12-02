@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import type { Pan123ShareInfo } from "../../types";
 import { CloudSharePicker } from "./CloudSharePicker";
 import { api } from "../../api";
@@ -23,15 +23,6 @@ export function Pan123Picker({
   const [hasStoredCred, setHasStoredCred] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
 
-  useEffect(() => {
-    void api.mediaCredentialGet(".123pan.com").then((c) => {
-      if (c && c.cookie && c.cookie.trim()) {
-        setHasStoredCred(true);
-        setCredToken(c.cookie.trim());
-      }
-    }).catch(() => {});
-  }, []);
-
   const handleSaveCred = async () => {
     if (!credToken.trim()) return;
     try {
@@ -40,7 +31,8 @@ export function Pan123Picker({
         cookie: credToken.trim(),
       });
       setHasStoredCred(true);
-      setSavedMsg("凭证已保存！再次点击下载将自动携带鉴权");
+      setCredToken("");
+      setSavedMsg("凭证已保存。公开下载失败并要求权限时，猫步会使用该凭证重试。");
       setTimeout(() => setSavedMsg(""), 4000);
     } catch (e) {
       setSavedMsg(`保存失败：${e}`);
@@ -79,7 +71,7 @@ export function Pan123Picker({
         onVerifyPassCode={onVerifyPassCode}
         verifyingPassCode={verifyingPassCode}
         passCodeError={passCodeError}
-        tipText="💡 123云盘公开分享可免登录高速下载；若遇受限分享（5112），可展开下方配置凭据。"
+        tipText="优先尝试匿名下载。123云盘要求登录时，可展开下方填写本机凭证。"
       />
 
       <div
@@ -122,7 +114,7 @@ export function Pan123Picker({
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <input
-                type="text"
+                type="password"
                 value={credToken}
                 onChange={(e) => setCredToken(e.target.value)}
                 placeholder="粘贴 123云盘 Token (如 eyJhbGciOi...) 或完整 Cookie"

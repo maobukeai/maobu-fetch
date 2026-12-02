@@ -107,6 +107,44 @@ test("refreshes a download until the redirected URL and filename stabilize", asy
   assert.equal(result.filename, "b.zip");
 });
 
+test("refreshDownload returns immediately when onDeterminingFilename metadata is ready despite empty search filename", async () => {
+  let waitCalls = 0;
+  const downloads = {
+    search: async () => [{ id: 31, url: "https://example.com/setup.exe", finalUrl: "https://cdn.example.com/setup.exe", filename: "" }],
+  };
+  const info = { filename: "Maobu.Fetch-setup.exe", finalUrl: "https://cdn.example.com/setup.exe", totalBytes: 12_000_000 };
+  const result = await refreshDownload(
+    downloads,
+    { id: 31, url: "https://example.com/setup.exe", finalUrl: "https://cdn.example.com/setup.exe", filename: "" },
+    async () => { waitCalls += 1; },
+    { getDeterminingInfo: () => info }
+  );
+  assert.equal(waitCalls, 0);
+  assert.equal(result.filename, "Maobu.Fetch-setup.exe");
+  assert.equal(result.finalUrl, "https://cdn.example.com/setup.exe");
+});
+
+test("refreshDownload wakes up immediately when waitForDetermining resolves during redirect polling", async () => {
+  let currentInfo = null;
+  const downloads = {
+    search: async () => [{ id: 32, url: "https://example.com/dl", finalUrl: currentInfo?.finalUrl || "", filename: "" }],
+  };
+  const result = await refreshDownload(
+    downloads,
+    { id: 32, url: "https://example.com/dl", finalUrl: "", filename: "" },
+    () => new Promise(() => {}),
+    {
+      getDeterminingInfo: () => currentInfo,
+      waitForDetermining: async () => {
+        currentInfo = { filename: "archive.zip", finalUrl: "https://cdn.example.com/archive.zip", totalBytes: 2048 };
+        return currentInfo;
+      },
+    }
+  );
+  assert.equal(result.filename, "archive.zip");
+  assert.equal(result.finalUrl, "https://cdn.example.com/archive.zip");
+});
+
 test("pauses first, sends the stable final URL, then cancels browser download", async () => {
   const calls = [];
   const fresh = { id: 4, url: "https://github.com/a/b.zip", finalUrl: "https://codeload.github.com/a/b", filename: "b.zip", totalBytes: 3_000_000, referrer: "https://github.com/a/b/releases" };
@@ -588,6 +626,59 @@ test("watchdog: 未超龄的标记保留不动", async () => {
   assert.deepEqual(recovered, []);
   assert.deepEqual(remaining, pending);
   assert.deepEqual(deps.resumed, []);
+});
+
+test("恢复 API 暂时失败时保留恢复记录，成功后再清理", async () => {
+  const now = Date.now();
+  const pendingTakeover = {
+    201: now - TAKEOVER_STUCK_MS,
+    202: { ts: now - TAKEOVER_STUCK_MS, phase: "task-sent" },
+  };
+  const deps = makeWatchdogDeps({ now, sessionData: { pendingTakeover }, downloadsById: {
+    201: { paused: true }, 202: { paused: true },
+  } });
+  const unavailable = async () => { throw new Error("浏览器暂不可用"); };
+  deps.downloads.resume = deps.downloads.cancel = unavailable;
+  let erased = false;
+  deps.downloads.erase = async () => { erased = true; };
+  assert.deepEqual((await recoverStuckTakeovers(deps)).remaining, pendingTakeover);
+  assert.equal(erased, false);
+  deps.downloads.resume = deps.downloads.cancel = async () => {};
+  const result = await recoverStuckTakeovers(deps);
+  assert.deepEqual(result, { recovered: [201], cancelled: [202], remaining: {} });
+  assert.ok(erased);
+});
+
+test("临时下载地址和桥接原始错误不会保存在接管历史或恢复记录", async (t) => {
+  const { recordIgnoredDownload } = await import("./interceptor.js");
+  const writes = [];
+  t.mock.method(chrome.storage.local, "set", async (entry) => { writes.push(entry); });
+  const url = "https://example.com/file.zip?token=fixture-private";
+  const item = { id: 203, url, referrer: "https://user:fixture-private@example.com/", totalBytes: 2000000 };
+  await recordIgnoredDownload(item, "bypass");
+  await markPendingTakeover(item.id, { url });
+  assert.equal(sessionStore.pendingTakeover["203"].url, "");
+  await interceptBrowserDownload(item, {
+    downloads: { search: async () => [item], pause: async () => {}, resume: async () => {} },
+    settings, runtimeId: "extension-id", wait: async () => {},
+    sendTask: async () => { throw new Error("upstream fixture-private"); },
+  });
+  assert.ok(writes.length >= 2);
+  assert.ok(!JSON.stringify(writes).includes("fixture-private"));
+});
+
+test("确认期间被删除、取消或已完成的浏览器下载不会创建桌面任务", async () => {
+  const item = { id: 321, url: "https://example.com/file", totalBytes: 2000000, state: "in_progress" };
+  for (const fresh of [[], [{ ...item, state: "interrupted" }], [{ ...item, state: "complete" }]]) {
+    let sent = false;
+    const handled = await interceptBrowserDownload(item, {
+      downloads: { search: async () => fresh, resume: async () => {}, pause: async () => {} },
+      settings, runtimeId: "extension-id", wait: async () => {},
+      sendTask: async () => { sent = true; },
+    });
+    assert.equal(handled, false);
+    assert.equal(sent, false);
+  }
 });
 
 test("watchdog: 下载已被接管完成（不存在/非暂停）时只清除标记，不误恢复", async () => {

@@ -552,6 +552,24 @@ export async function inspectPikPakShare(
 }
 
 // ==================== 解析单文件直链 ====================
+type PikPakDownloadFields = {
+  web_content_link?: unknown;
+  links?: Record<string, { url?: unknown }>;
+};
+
+export function selectPikPakOriginalUrl(data: PikPakDownloadFields & {
+  file_info?: PikPakDownloadFields | null;
+  file?: PikPakDownloadFields;
+}): string {
+  const file = data.file_info ?? data.file;
+  const directUrl = [file?.web_content_link, file?.links?.["application/octet-stream"]?.url, data.web_content_link]
+    .find((url): url is string => typeof url === "string" && url.trim().length > 0);
+  if (!directUrl) {
+    throw new Error("PikPak 未返回该文件的有效下载直链。请打开官方分享页确认权限。如分享允许下载，可按页面提示登录并保存到自己的 PikPak，再从网盘下载。");
+  }
+  return directUrl.trim();
+}
+
 export async function resolvePikPakDirectUrl(
   shareId: string,
   fileId: string,
@@ -594,19 +612,8 @@ export async function resolvePikPakDirectUrl(
     throw new Error(`获取文件直链失败 (${resp.status})`);
   }
 
-  const data = await resp.json();
-  const fileInfo = data.file_info || data.file;
-  const directUrl =
-    fileInfo?.medias?.[0]?.link?.url ||
-    fileInfo?.web_content_link ||
-    data.web_content_link;
-
-  if (!directUrl) {
-    throw new Error("PikPak 未返回该文件的有效下载直链");
-  }
-
   return {
-    url: directUrl,
+    url: selectPikPakOriginalUrl(await resp.json()),
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
       "Referer": "https://mypikpak.com/",

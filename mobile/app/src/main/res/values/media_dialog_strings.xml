@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_web_address_required">请输入 HTTP 或 HTTPS 网页地址</string>
+    <string name="media_x_title">推特 / X</string>
+    <string name="media_x_loading">正在读取这条帖子的媒体…</string>
+    <string name="media_choose_contents">选择下载内容</string>
+    <string name="media_choose_images">选择图片</string>
+    <string name="media_choose_image_count">选择图片（%1$d 张）</string>
+    <string name="media_extractor_install_title">安装增强解析组件</string>
+    <string name="media_extractor_install_message">将从 PyPI 下载 yt-dlp %1$s（3.1 MB）。校验通过后即可在手机上解析网页媒体。</string>
+    <string name="media_extractor_install_start">安装并解析</string>
+    <string name="media_extractor_progress_title">增强媒体解析</string>
+    <string name="media_extractor_preparing">正在准备媒体组件…</string>
+    <string name="media_extractor_parsing">正在解析网页…</string>
+    <string name="media_extractor_installing">正在安装媒体组件 · %1$s%%</string>
+    <string name="media_extractor_retry_session">正在使用本机的站点会话重试…</string>
+    <string name="media_extractor_failed">解析未完成</string>
+    <string name="media_extractor_retry">重试</string>
+    <string name="media_extractor_open_source">打开来源网页</string>
+    <string name="media_extractor_choose_format">选择下载格式</string>
+    <string name="media_extractor_disconnected">增强解析服务已中断</string>
+    <string name="media_extractor_start_failed">无法启动增强解析服务</string>
+    <string name="media_extractor_no_response">增强解析服务未响应</string>
+    <string name="media_extractor_no_formats">没有可下载的格式</string>
+    <string name="media_extractor_read_formats_failed">读取媒体格式失败，请重试</string>
+    <string name="media_extractor_no_download_url">媒体没有可用的下载地址</string>
+    <string name="media_extractor_no_audio_track">无法读取独立音轨</string>
+</resources>

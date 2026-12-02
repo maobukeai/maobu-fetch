@@ -1,5 +1,5 @@
 import { signedFetch, signedGet, compatFetch, focusDesktop, PROBE_TIMEOUT_MS } from "./protocol.js";
-import { interceptBrowserDownload, evaluateDownload, skipUnpairedDownload, notifyThrottled, recoverStuckTakeovers, recordIgnoredDownload, takeoverRecordUrl, markPendingTakeover, clearPendingTakeover } from "./interceptor.js";
+import { interceptBrowserDownload, evaluateDownload, skipUnpairedDownload, notifyThrottled, recoverStuckTakeovers, recordIgnoredDownload, takeoverRecordUrl, markPendingTakeover, releaseBrowserDownload } from "./interceptor.js";
 import { bridgeMediaTask, selectBridgeMediaFormat } from "./media-selection.js";
 import { requestPageWithTrackingFallback } from "./rules.js";
 import { buildCookieHeader } from "./auth-download.js";
@@ -18,7 +18,7 @@ const defaults = {
   // 接管模式："auto"（默认，短暂浮层倒计时后自动接管）/ "ask"（每次询问，等用户选择）。
   takeoverMode: "auto",
   // auto 模式浮层倒计时（毫秒，0–5000；0 = 立即接管不弹浮层）。
-  autoDelayMs: 1500,
+  autoDelayMs: 0,
   // 字幕语言偏好："all" / "zh" / "none"，作用于页面媒体探测任务的字幕列表。
   subtitlePref: "all",
   // magnet: 链接接管开关（默认开，可关；桌面端设置经 /v1/health 同步生效）。
@@ -363,8 +363,16 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // 必须注册 onDeterminingFilename，并在接管判定期间返回 true 挂起该过程。
 // 待桌面端接管成功调用 cancel() 取消原生下载后，另存为对话框自始至终不会被拉起。
 const pendingDetermining = new Map();
+const determiningInfo = new Map();
+const determiningWaiters = new Map();
 
 function resolveDetermining(id, suggestion) {
+  determiningInfo.delete(id);
+  const waiter = determiningWaiters.get(id);
+  if (waiter) {
+    determiningWaiters.delete(id);
+    try { waiter(null); } catch {}
+  }
   const entry = pendingDetermining.get(id);
   if (!entry) return;
   pendingDetermining.delete(id);
@@ -373,6 +381,20 @@ function resolveDetermining(id, suggestion) {
     if (suggestion) entry.suggest(suggestion);
     else entry.suggest();
   } catch {}
+}
+
+function waitForDetermining(id, timeoutMs) {
+  if (determiningInfo.has(id)) return Promise.resolve(determiningInfo.get(id));
+  return new Promise((resolve) => {
+    let timer = null;
+    const finish = (info) => {
+      if (timer) clearTimeout(timer);
+      if (determiningWaiters.get(id) === finish) determiningWaiters.delete(id);
+      resolve(info || null);
+    };
+    timer = setTimeout(() => finish(null), timeoutMs);
+    determiningWaiters.set(id, finish);
+  });
 }
 
 if (typeof chrome !== "undefined" && chrome.downloads?.onDeterminingFilename?.addListener) {
@@ -385,6 +407,17 @@ if (typeof chrome !== "undefined" && chrome.downloads?.onDeterminingFilename?.ad
     if ([item.url, item.finalUrl].some((u) => /^(?:blob|data|file|filesystem|chrome-extension|moz-extension|about):/i.test(u || ""))) {
       suggest();
       return false;
+    }
+    const info = {
+      filename: item.filename || "",
+      finalUrl: item.finalUrl || "",
+      totalBytes: Number(item.totalBytes || 0),
+    };
+    determiningInfo.set(item.id, info);
+    const waiter = determiningWaiters.get(item.id);
+    if (waiter) {
+      determiningWaiters.delete(item.id);
+      waiter(info);
     }
     // 异步安全超时：最多挂起 15 秒，避免未处理下载被永久悬挂
     const timer = setTimeout(() => {
@@ -411,14 +444,12 @@ chrome.downloads.onCreated.addListener(async (item) => {
   if (!evalResult.eligible) {
     resolveDetermining(item.id);
     await recordIgnoredDownload(item, evalResult.reason);
-    try { await chrome.downloads.resume(item.id); } catch {}
     return;
   }
   // 配对预检：未配对时不进入浮层与接管流程，直接由浏览器下载。
   // 避免未配对状态下每个下载都弹浮层 + 重复"接管失败"通知。
   if (await skipUnpairedDownload(item, notify)) {
     resolveDetermining(item.id);
-    try { await chrome.downloads.resume(item.id); } catch {}
     return;
   }
   // 满足接管条件且已配对：先持久化接管恢复记录（phase=confirming），再暂停
@@ -436,32 +467,26 @@ chrome.downloads.onCreated.addListener(async (item) => {
     tab = await findSourceTab(item);
     proceed = await confirmTakeoverWithOverlay(item, settings, { tab });
   } catch {
-    proceed = true; // 浮层异常时安全回退直接接管
+    proceed = settings.takeoverMode !== "ask";
   }
   if (!proceed) {
     resolveDetermining(item.id);
-    // 用户取消 / 浮层超时放行：恢复下载并清除接管记录，避免看门狗之后误处理。
-    try { await chrome.downloads.resume(item.id); } catch {}
-    await clearPendingTakeover(item.id);
+    await releaseBrowserDownload(chrome.downloads, item.id);
     return;
   }
-  const handled = await interceptBrowserDownload(item, {
+  await interceptBrowserDownload(item, {
     downloads: chrome.downloads, settings, runtimeId: chrome.runtime.id, sendTask, notify,
     isDesktopOfflineError, swStartTime,
     cookies: chrome.cookies,
     tab,
+    getDeterminingInfo: (id) => determiningInfo.get(id),
+    waitForDetermining,
     // P2-11：接管成功后在源页面显示徽章；页面不可达时退回可点击系统通知。
     // created（含任务 id）用于徽章上的"撤销"按钮（取消桌面端任务）。
     onTakenOver: (decision, created) => { void announceTakeover(tab, decision?.fileName || "", created?.id); },
   });
   // 接管流程完毕：释放文件名确定等待，无论成功 cancel 还是回退 resume 均完成闭环
   resolveDetermining(item.id);
-  if (!handled) {
-    try { await chrome.downloads.resume(item.id); } catch {}
-    // 兜底清除接管记录：interceptBrowserDownload 的预检失败路径在写入流程记录前
-    // 返回，background 写入的 confirming 记录需在此清除，避免悬挂。
-    await clearPendingTakeover(item.id);
-  }
 });
 
 async function announceTakeover(tab, fileName, taskId) {
@@ -476,15 +501,15 @@ async function announceTakeover(tab, fileName, taskId) {
 
 // SubTask 13.4 + P2-10/P2-13：接管确认浮层。
 // 流程：
-//   1. 通过 item.referrer / finalUrl 定位源 tab；找不到则直接接管（不阻塞用户）。
+//   1. 通过 item.referrer / finalUrl 定位源 tab。
 //   2. 向 content script 发送 show-overlay 消息（带模式：auto/ask、倒计时毫秒、
 //      文件大小与来源主机，供浮层展示更完整的决策信息）。
 //      auto：倒计时（默认 1.5 秒，用户可调 0–5000）后自动接管；ask：等待用户
 //      选择，20 秒超时放行浏览器。delayMs=0 时不弹浮层直接接管。
 //   3. 用户点击"绕过"返回 { bypass: true }；"记住选择"由 content script 的
 //      事后轻提示完成（兼容旧浮层的 remember 字段）。
-//   4. content script 不可达（如 chrome:// 页面、PDF viewer）时直接接管。
-const clampAutoDelayMs = (value) => Math.max(0, Math.min(5000, Math.round(Number(value ?? 1500)) || 0));
+//   4. 确认浮层不可用时，询问模式交还浏览器，自动模式按原设置继续。
+const clampAutoDelayMs = (value) => Math.max(0, Math.min(5000, Math.round(Number(value ?? 0)) || 0));
 
 export async function confirmTakeoverWithOverlay(item, settings, deps = {}) {
   const sendMessage = deps.sendMessage || ((tabId, msg) => chrome.tabs.sendMessage(tabId, msg));
@@ -495,9 +520,9 @@ export async function confirmTakeoverWithOverlay(item, settings, deps = {}) {
   const swTime = deps.swStartTime || swStartTime;
   const evalResult = evaluateDownload(item, settings, runtimeId, swTime, { reevaluation: true });
   if (!evalResult.eligible) return false;
-  const tab = deps.tab || await findSourceTab(item, deps);
-  if (!tab) return true;
   const mode = settings.takeoverMode === "ask" ? "ask" : "auto";
+  const tab = deps.tab || await findSourceTab(item, deps);
+  if (!tab) return mode === "auto";
   const delayMs = clampAutoDelayMs(settings.autoDelayMs);
   if (mode === "auto" && delayMs <= 0) return true; // 0 秒 = 总是接管，不打扰。
   let downloadHost = "";
@@ -521,7 +546,7 @@ export async function confirmTakeoverWithOverlay(item, settings, deps = {}) {
       }
     } catch {}
   }
-  if (!response) return true;
+  if (typeof response?.bypass !== "boolean") return mode === "auto";
   if (response.remember && response.host) {
     await rememberSiteChoice(response.host, response.bypass ? "bypass" : "take");
   }
@@ -1023,7 +1048,7 @@ async function maybeSyncTabCookies(tab) {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === "complete" && tab.url) {
-    void maybeSyncTabCookies(tab);
+    return maybeSyncTabCookies(tab);
   }
 });
 

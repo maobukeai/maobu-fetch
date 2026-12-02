@@ -14,7 +14,9 @@ impl Store {
         if task.task_kind == crate::models::TaskKind::Bt {
             return Err("BT数据由原生分片哈希校验，请在BT详情查看校验状态".into());
         }
-        if !matches!(task.status, TaskStatus::Completed | TaskStatus::Failed) {
+        if task.status != TaskStatus::Completed
+            && !(task.status == TaskStatus::Failed && task.completed_at.is_some())
+        {
             return Err("任务尚未完成或正在处理，暂不能校验完成文件".into());
         }
         task.status = TaskStatus::Verifying;
@@ -73,6 +75,10 @@ mod tests {
             .unwrap();
         let mut task = crate::bt::tests::bt_task_for_test();
         task.task_kind = crate::models::TaskKind::Http;
+        task.status = TaskStatus::Failed;
+        task.completed_at = None;
+        store.upsert_task(&task).await.unwrap();
+        assert!(store.begin_verification(&task.id).await.is_err());
         task.status = TaskStatus::Completed;
         store.upsert_task(&task).await.unwrap();
         store.begin_verification(&task.id).await.unwrap();

@@ -56,9 +56,8 @@ test("Baidu credential sync reads pan.baidu.com cookies, skips incomplete tabs, 
 
     // 1. Visiting www.baidu.com without BDUSS does not push incomplete cookies.
     for (const fn of tabUpdatedListeners) {
-      fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://www.baidu.com/s?wd=test" });
+      await fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://www.baidu.com/s?wd=test" });
     }
-    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(syncPayloads.length, 0);
 
     // 2. Logging in on pan.baidu.com reads pan.baidu.com cookies and syncs immediately.
@@ -67,9 +66,8 @@ test("Baidu credential sync reads pan.baidu.com cookies, skips incomplete tabs, 
       { name: "STOKEN", value: "stoken-v1" },
     ];
     for (const fn of tabUpdatedListeners) {
-      fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://pan.baidu.com/disk/main" });
+      await fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://pan.baidu.com/disk/main" });
     }
-    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(syncPayloads.length, 1);
     assert.equal(syncPayloads[0].domain, "pan.baidu.com");
     assert.equal(syncPayloads[0].cookie, "BDUSS=bduss-v1; STOKEN=stoken-v1");
@@ -81,9 +79,8 @@ test("Baidu credential sync reads pan.baidu.com cookies, skips incomplete tabs, 
       { name: "STOKEN", value: "stoken-v2" },
     ];
     for (const fn of tabUpdatedListeners) {
-      fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://yun.baidu.com/disk/main" });
+      await fn(11, { status: "complete" }, { id: 11, incognito: false, url: "https://yun.baidu.com/disk/main" });
     }
-    await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(syncPayloads.length, 2);
     assert.equal(syncPayloads[1].cookie, "BDUSS=bduss-v2; STOKEN=stoken-v2");
 

@@ -3,6 +3,8 @@ use super::*;
 
 const SAMPLE: &str = "https://www.bilibili.com/zh-Hans/video/BV1VeHQ6tEaS/";
 const CANONICAL: &str = "https://www.bilibili.com/video/BV1VeHQ6tEaS/";
+const COLLECTION_SHARE: &str = "https://b23.tv/AIbnit0";
+const SELECTED_VIDEO: &str = "https://www.bilibili.com/video/BV1KkHf6NEV4";
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(crate) async fn run(
@@ -34,11 +36,25 @@ async fn run_inner(
     settings.ffprobe_path = find("ffprobe")?.to_string_lossy().into_owned();
     settings.proxy_mode = "none".into();
     settings.default_retry_policy.task_timeout_secs = Some(600);
+    let collection = std::env::var("MAOBU_TEST_BILIBILI_COLLECTION").as_deref() == Ok("1");
+    let (url, canonical, filename) = if collection {
+        (
+            selected_episode(app, &settings, manager).await?,
+            SELECTED_VIDEO,
+            "bilibili-user-selected-nuke.mp4",
+        )
+    } else {
+        (
+            SAMPLE.into(),
+            CANONICAL,
+            "bilibili-user-sample-BV1VeHQ6tEaS.mp4",
+        )
+    };
     let mut task = test_support::task();
     task.id = uuid::Uuid::new_v4().to_string();
-    task.url = SAMPLE.into();
+    task.url = url;
     task.destination = output.to_string_lossy().into_owned();
-    task.file_name = "bilibili-user-sample-BV1VeHQ6tEaS.mp4".into();
+    task.file_name = filename.into();
     task.headers.clear();
     task.proxy_override = Some(String::new());
     manager
@@ -63,6 +79,7 @@ async fn run_inner(
                 && !format.requires_ffmpeg
                 && format.height.is_some()
                 && format.file_size.is_some()
+                && (!collection || format.id == "30016")
         })
         .min_by_key(|format| (format.height, format.file_size))
         .ok_or("样本没有可明确计量的低清视频轨")?;
@@ -74,6 +91,7 @@ async fn run_inner(
                 && !format.has_video
                 && !format.audio_unknown
                 && format.file_size.is_some()
+                && (!collection || format.id == "30216")
         })
         .min_by_key(|format| format.file_size)
         .ok_or("样本没有可明确计量的已确认音轨")?;
@@ -88,7 +106,7 @@ async fn run_inner(
     let format = format!("{}+{}", video.id, audio.id);
     eprintln!(
         "user Bilibili sample metadata: {}",
-        serde_json::json!({"url":CANONICAL,"title":probe.title,"duration":duration,"format":format,"declared_bytes":declared,"height":video.height})
+        serde_json::json!({"url":canonical,"title":probe.title,"duration":duration,"format":format,"declared_bytes":declared,"height":video.height})
     );
     task.media = Some(crate::models::MediaSelection {
         format_id: Some(format.clone()),
@@ -141,6 +159,57 @@ async fn run_inner(
     let (bytes, sha) = super::sample_validation::fingerprint(&path, cancel).await?;
     super::sample_validation::decode(Path::new(&settings.ffmpeg_path), &path, cancel).await?;
     Ok(
-        serde_json::json!({"url":CANONICAL,"title":probe.title,"duration":duration,"format":format,"declared_bytes":declared,"output_bytes":bytes,"output_sha256":sha,"source_tracks":source_hashes,"ffprobe":streams,"complete_decode":true,"anonymous":true,"used_personal_cookie":false}),
+        serde_json::json!({"url":canonical,"title":probe.title,"duration":duration,"format":format,"declared_bytes":declared,"output_bytes":bytes,"output_sha256":sha,"source_tracks":source_hashes,"ffprobe":streams,"complete_decode":true,"anonymous":true,"used_personal_cookie":false}),
     )
+}
+
+async fn selected_episode(
+    app: &AppHandle,
+    settings: &AppSettings,
+    manager: &crate::manager::DownloadManager,
+) -> Result<String, String> {
+    let mut without_tools = settings.clone();
+    without_tools.yt_dlp_path = manager
+        .store
+        .data_dir()
+        .join("absent-yt-dlp.exe")
+        .display()
+        .to_string();
+    let result = super::guest::probe_with_store(
+        app,
+        &without_tools,
+        COLLECTION_SHARE,
+        (None, None, None),
+        true,
+        &manager.store,
+    )
+    .await?;
+    if result.drm
+        || result.extractor.as_deref() != Some("BiliBiliUgc")
+        || result.episodes.len() != 32
+    {
+        return Err("用户分享未从官方原生合集入口返回预期 32 项".into());
+    }
+    let defaults = result
+        .episodes
+        .iter()
+        .filter(|episode| episode.current)
+        .collect::<Vec<_>>();
+    if defaults.len() != 1 || defaults[0].index != 18 || !defaults[0].title.contains("Mari") {
+        return Err("用户分享当前项未唯一指向 Mari".into());
+    }
+    let episode = result
+        .episodes
+        .iter()
+        .find(|episode| {
+            episode.index == 17
+                && episode.title.contains("Nuke")
+                && episode.url.trim_end_matches('/') == SELECTED_VIDEO
+        })
+        .ok_or("未在官方列表找到预期选集 Nuke")?;
+    eprintln!(
+        "BILIBILI_UGC_SELECTION {}",
+        serde_json::json!({"index":episode.index,"title":episode.title,"url":episode.url,"total":result.episodes.len(),"guest":true}),
+    );
+    Ok(episode.url.clone())
 }

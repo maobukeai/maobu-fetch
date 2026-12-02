@@ -11,7 +11,9 @@ function showMessage(text, error = false) {
 }
 
 function render(settings) {
-  for (const field of fields) $(field).value = (settings[field] || []).join("\n");
+  for (const field of fields) {
+    if (field in settings) $(field).value = (settings[field] || []).join("\n");
+  }
   // 磁力接管开关：默认开启（与 background.js defaults 保持一致）。
   // 导入的规则文件可能不含此字段——仅在字段存在时更新开关状态，
   // 避免导入旧版规则文件时把用户已关闭的开关在界面上错误地显示为开启。
@@ -32,6 +34,28 @@ function collect() {
     allowHosts: allowHosts.values, blockHosts: blockHosts.values, extensions: extensions.values,
     snifferHosts: snifferHosts.values, customMediaDomains: customMediaDomains.values,
   };
+}
+
+function parseImportedRules(payload) {
+  if (payload?.schema_version !== 1) throw new Error("不支持此规则文件版本");
+  const rules = {};
+  for (const field of fields) {
+    if (!(field in payload)) continue;
+    const entries = payload[field];
+    if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== "string")) {
+      throw new Error("规则列表格式无效，请检查导入的 JSON 文件");
+    }
+    const normalize = field === "extensions" ? normalizeExtension : normalizeHost;
+    const { values, invalid } = parseRules(entries.join("\n"), normalize);
+    if (invalid.length) throw new Error(`以下规则格式无效：${invalid.slice(0, 5).join("、")}`);
+    rules[field] = values;
+  }
+  if ("interceptMagnet" in payload) {
+    if (typeof payload.interceptMagnet !== "boolean") throw new Error("磁力接管规则格式无效");
+    rules.interceptMagnet = payload.interceptMagnet;
+  }
+  if (!Object.keys(rules).length) throw new Error("文件中没有可导入的规则");
+  return rules;
 }
 
 /// 逐字段解析（不抛错），供即时校验展示无效行。
@@ -57,7 +81,7 @@ function validateLive() {
     const hint = $(hintId);
     if (!hint) continue;
     if (invalid.length) {
-      hint.textContent = `无效条目（保存时将被忽略）：${invalid.slice(0, 4).join("、")}${invalid.length > 4 ? " 等" : ""}`;
+      hint.textContent = `请在保存前修正：${invalid.slice(0, 4).join("、")}${invalid.length > 4 ? " 等" : ""}`;
       hint.classList.remove("hidden", "ok");
       hint.classList.add("bad");
     } else if (values.length) {
@@ -79,8 +103,17 @@ validateLive();
 
 // 磁力接管开关即时保存（独立于下方"保存规则"按钮的域名/类型规则）。
 $("interceptMagnet").onchange = async (event) => {
-  await chrome.storage.local.set({ interceptMagnet: event.target.checked });
-  showMessage(event.target.checked ? "已开启磁力链接接管。" : "已关闭磁力链接接管，将使用浏览器默认处理。", false);
+  const toggle = event.target;
+  toggle.disabled = true;
+  try {
+    await chrome.storage.local.set({ interceptMagnet: toggle.checked });
+    showMessage(toggle.checked ? "已开启磁力链接接管。" : "已关闭磁力链接接管，将使用浏览器默认处理。", false);
+  } catch {
+    toggle.checked = !toggle.checked;
+    showMessage("磁力接管设置未保存，请重试。", true);
+  } finally {
+    toggle.disabled = false;
+  }
 };
 
 // ---- 规则测试器（P3-18）----
@@ -103,8 +136,14 @@ async function runRuleTest() {
     resultEl.classList.add("bad");
     return;
   }
-  const { minSizeMb = 0, siteChoices = {} } = await chrome.storage.local
-    .get(["minSizeMb", "siteChoices"]).catch(() => ({}));
+  let settings;
+  try {
+    settings = await chrome.storage.local.get({ intercept: true, bypassUntil: 0, minSizeMb: 0, siteChoices: {} });
+  } catch {
+    resultEl.textContent = "无法读取当前接管设置，请重试";
+    resultEl.classList.add("bad");
+    return;
+  }
   let filename = $("testFile").value.trim();
   if (!filename) {
     try { filename = new URL(url).pathname.split("/").pop() || ""; } catch { filename = ""; }
@@ -120,14 +159,14 @@ async function runRuleTest() {
       paused: false,
       bytesReceived: 0,
     },
-    { intercept: true, minSizeMb, siteChoices, ...rules },
+    { ...settings, ...rules },
     "rule-tester",
   );
   if (decision.eligible) {
     resultEl.textContent = "✓ 会被猫步下载器接管";
     resultEl.classList.add("ok");
   } else {
-    resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason(decision.reason, minSizeMb)}`;
+    resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason(decision.reason, settings.minSizeMb)}`;
     resultEl.classList.add("bad");
   }
 }
@@ -147,7 +186,7 @@ $("saveRules").onclick = async () => {
 
 $("exportRules").onclick = () => {
   try {
-    const blob = new Blob([JSON.stringify({ schema_version: 1, ...collect() }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ schema_version: 1, ...collect(), interceptMagnet: $("interceptMagnet").checked }, null, 2)], { type: "application/json" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = "maobu-extension-rules.json";
@@ -163,13 +202,10 @@ $("importFile").onchange = async (event) => {
   if (!file) return;
   try {
     if (file.size > 1024 * 1024) throw new Error("规则文件不能超过 1 MB");
-    const payload = JSON.parse(await file.text());
-    if (payload.schema_version !== 1) throw new Error("不支持此规则文件版本");
-    const stored = await chrome.storage.local.get("interceptMagnet").catch(() => ({}));
-    render({ interceptMagnet: stored.interceptMagnet, ...payload });
-    const rules = collect();
+    const rules = parseImportedRules(JSON.parse(await file.text()));
     await chrome.storage.local.set(rules);
     render(rules);
+    validateLive();
     showMessage("规则已导入并保存。", false);
   } catch (error) { showMessage(error.message || String(error), true); }
   event.target.value = "";

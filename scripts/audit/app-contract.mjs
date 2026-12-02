@@ -25,6 +25,7 @@ await api.inspectTorrent({ torrentPath: "C:/Audit/synthetic.torrent", torrentBas
 await api.refreshTaskUrl("synthetic-task", "https://example.invalid/new");
 await api.updateBtTrackers("https://example.invalid/trackers");
 await api.probeMedia("https://example.invalid/video", { user_agent:"SyntheticAgent", include_collection:true });
+await api.probeFxEmbed("2012345678901234567");
 await api.subscribeSettings(() => {});
 
 // 固定命令兼容契约；捕获真实 API 载荷，避免纯源码字符串检查漏掉运行时拼装。
@@ -35,8 +36,12 @@ assert.equal(payloads[1].args.newUrl, "https://example.invalid/new");
 assert.equal(payloads[2].args.subscribeUrl, "https://example.invalid/trackers");
 assert.equal(payloads[3].args.userAgent, "SyntheticAgent");
 assert.equal(payloads[3].args.includeCollection, true);
+assert.equal(payloads[4].command, "media_probe_fxembed");
+assert.deepEqual(Object.keys(payloads[4].args), ["postId"]);
+assert.equal(payloads[4].args.postId, "2012345678901234567");
 assert.deepEqual(events, ["settings-changed"]);
 
+const progressStart = payloads.length;
 const progressSource=await fs.readFile(new URL("src/components/progress/progress-api.ts",root),"utf8");
 const progressModule={exports:{}};
 vm.runInNewContext(ts.transpileModule(progressSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021}}).outputText,{
@@ -59,7 +64,7 @@ await progress.restore();
 await progress.interacting(true);
 await progress.openCompleted("synthetic-task","folder");
 await progress.subscribe(()=>{});
-assert.deepEqual(JSON.parse(JSON.stringify(payloads.slice(4))),[
+assert.deepEqual(JSON.parse(JSON.stringify(payloads.slice(progressStart))),[
   {command:"progress_window_snapshot"},
   {command:"progress_window_set_pinned",args:{pinned:false}},
   {command:"progress_window_set_expanded",args:{expanded:true}},

@@ -14,6 +14,28 @@ pub async fn run_task(
     token: CancellationToken,
 ) -> Result<DownloadTask, String> {
     let settings = manager.settings().await;
+    let needs_metadata = task
+        .bt_meta
+        .as_ref()
+        .is_some_and(|meta| !meta.metadata_ready)
+        && task.total_bytes == 0;
+    if needs_metadata {
+        let dht_nodes = manager.bt.current_dht_nodes().await;
+        task.bt_runtime = Some(BtRuntimeStatus {
+            fetching_metadata: true,
+            dht_nodes,
+            ..task.bt_runtime.clone().unwrap_or_default()
+        });
+        if let Ok(Some(current)) = manager.store.update_bt_progress(&task).await {
+            task = current;
+            task.bt_runtime = Some(BtRuntimeStatus {
+                fetching_metadata: true,
+                dht_nodes,
+                ..task.bt_runtime.clone().unwrap_or_default()
+            });
+            manager.emit_task("updated", &task);
+        }
+    }
     let add_result = tokio::select! {
         biased;
         _ = token.cancelled() => {
@@ -114,6 +136,12 @@ pub(super) fn apply_progress(task: &mut DownloadTask, progress: &status::BtProgr
         fetching_metadata: progress.metadata_fetching,
         uploaded_bytes: progress.uploaded_bytes,
         seeding: progress.seeder,
+        dht_nodes: progress.dht_nodes,
+        live_peers: progress.live_peers,
+        queued_peers: progress.queued_peers,
+        connecting_peers: progress.connecting_peers,
+        fetched_bytes: progress.fetched_bytes,
+        tracker_count: progress.tracker_count,
     });
     if let Some(meta) = task.bt_meta.as_mut() {
         meta.uploaded_bytes = meta.uploaded_bytes.max(progress.uploaded_bytes);
@@ -195,4 +223,102 @@ async fn fail_terminal(
         manager.emit_task("updated", task);
     }
     Err(format!("{BT_TERMINAL_PREFIX}{message}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AppSettings, TaskKind};
+
+    #[test]
+    fn apply_progress_maps_diagnostics_without_inflating_verified_bytes() {
+        let mut task = DownloadTask {
+            id: "bt-diag-test".into(),
+            url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
+            file_name: String::new(),
+            destination: "/tmp".into(),
+            total_bytes: 0,
+            downloaded_bytes: 0,
+            speed: 0,
+            eta_seconds: None,
+            status: TaskStatus::Downloading,
+            error: None,
+            created_at: 0,
+            completed_at: None,
+            scheduled_at: None,
+            category: "other".into(),
+            queue_position: 0,
+            priority: 0,
+            retry_count: 0,
+            max_retries: 3,
+            checksum_sha256: None,
+            expected_checksum: None,
+            source: "desktop".into(),
+            etag: None,
+            last_modified: None,
+            final_url: None,
+            response_status: None,
+            content_type: None,
+            accepts_ranges: None,
+            headers: Default::default(),
+            media: None,
+            per_task_speed_limit: 0,
+            collision_policy: Default::default(),
+            completion_action: Default::default(),
+            connection_count: 1,
+            active_connections: 0,
+            segments: Vec::new(),
+            retry_policy_override: None,
+            proxy_override: None,
+            proxy_auth: None,
+            task_kind: TaskKind::Bt,
+            bt_meta: None,
+            bt_runtime: None,
+            cloud_refresh: None,
+            method: None,
+            body: None,
+        };
+        let progress = status::BtProgress {
+            state: "active".into(),
+            total_bytes: 100 * 1024 * 1024,
+            downloaded_bytes: 16 * 1024 * 1024,
+            download_speed: 512 * 1024,
+            upload_speed: 32 * 1024,
+            num_peers: 7,
+            dht_nodes: 148,
+            live_peers: 7,
+            queued_peers: 42,
+            connecting_peers: 5,
+            fetched_bytes: 20 * 1024 * 1024,
+            tracker_count: 6,
+            ..Default::default()
+        };
+        apply_progress(&mut task, &progress);
+        assert_eq!(task.downloaded_bytes, 16 * 1024 * 1024);
+        assert_eq!(task.total_bytes, 100 * 1024 * 1024);
+        let rt = task.bt_runtime.expect("bt_runtime populated");
+        assert_eq!(rt.dht_nodes, 148);
+        assert_eq!(rt.live_peers, 7);
+        assert_eq!(rt.queued_peers, 42);
+        assert_eq!(rt.connecting_peers, 5);
+        assert_eq!(rt.fetched_bytes, 20 * 1024 * 1024);
+        assert_eq!(rt.tracker_count, 6);
+    }
+
+    #[test]
+    fn legacy_json_defaults_bt_diagnostics_and_live_remux_mp4() {
+        let legacy_rt: BtRuntimeStatus = serde_json::from_str(
+            r#"{"num_seeds":0,"seeds_known":false,"num_peers":2,"upload_speed":0,"fetching_metadata":false}"#,
+        )
+        .expect("legacy BtRuntimeStatus");
+        assert_eq!(legacy_rt.dht_nodes, 0);
+        assert_eq!(legacy_rt.live_peers, 0);
+        assert_eq!(legacy_rt.queued_peers, 0);
+        assert_eq!(legacy_rt.connecting_peers, 0);
+        assert_eq!(legacy_rt.fetched_bytes, 0);
+        assert_eq!(legacy_rt.tracker_count, 0);
+
+        let legacy_settings: AppSettings = serde_json::from_str("{}").expect("legacy AppSettings");
+        assert!(legacy_settings.live_remux_mp4);
+    }
 }

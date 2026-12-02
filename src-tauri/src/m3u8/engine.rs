@@ -2,7 +2,7 @@
 use super::{
     crypto::{decrypt_aes_128_owned, derive_iv_from_sequence},
     merge::{merge_recording, merge_segments},
-    parser::{parse_m3u8, select_best_variant, MediaPlaylist, MediaSegment, ParsedPlaylist},
+    parser::{best_variant, parse_m3u8, MediaPlaylist, MediaSegment, ParsedPlaylist},
     request::{HlsClient, PAUSED},
     resume::{digest, segment_part_path, verify_part, write_owned_file, ResumeJournal},
 };
@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_PLAYLIST_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES: u64 = 128 * 1024 * 1024;
 
+#[derive(Clone)]
 pub struct HlsOptions {
     pub http: HlsClient,
     pub user_cancel: CancellationToken,
@@ -33,6 +34,7 @@ pub struct HlsOptions {
 pub struct HlsOutcome {
     pub bytes: u64,
     pub stopped_live: bool,
+    pub verified_av_mp4: bool,
 }
 
 pub async fn download(options: &HlsOptions, temp: &Path) -> Result<HlsOutcome, String> {
@@ -44,12 +46,32 @@ pub async fn download(options: &HlsOptions, temp: &Path) -> Result<HlsOutcome, S
             .await
             .map_err(|error| format!("创建 M3U8 临时目录失败：{error}"))?;
     }
-    let (mut playlist, media_url) = load_playlist(&options.http, &options.http.source_url).await?;
+    let video = load_playlist(&options.http, &options.http.source_url).await?;
+    #[cfg(target_os = "android")]
+    if let Some(source) = &video.audio_url {
+        let audio = load_playlist(&options.http, source).await?;
+        if audio.audio_url.is_some() || audio.url == video.url {
+            return Err("M3U8 音轨引用形成循环，无法合并".into());
+        }
+        return crate::hls_tracks::download_pair(options, temp, video, audio).await;
+    }
+    download_plan(options, temp, video.playlist, video.url).await
+}
+
+pub(crate) async fn download_plan(
+    options: &HlsOptions,
+    temp: &Path,
+    mut playlist: MediaPlaylist,
+    media_url: String,
+) -> Result<HlsOutcome, String> {
     let journal =
         ResumeJournal::open(temp, &options.http.source_url, &media_url, &playlist).await?;
     let journal = Arc::new(Mutex::new(journal));
     restore_verified_progress(&options.http, temp, &journal).await?;
     let was_live = journal.lock().await.live;
+    if was_live {
+        options.http.progress.is_live.store(true, Ordering::Release);
+    }
     let mut last_new_segment = Instant::now();
     let mut validated = HashSet::new();
     loop {
@@ -72,8 +94,24 @@ pub async fn download(options: &HlsOptions, temp: &Path) -> Result<HlsOutcome, S
         if options.http.cancel.is_cancelled() {
             return finish_cancelled_live(options, temp, &journal, was_live).await;
         }
-        batch?;
-        validated.extend(job_indices);
+        match batch {
+            Ok(()) => validated.extend(job_indices),
+            Err(error)
+                if was_live
+                    && !playlist.is_endlist
+                    && !is_terminal_hls_error(&error)
+                    && last_new_segment.elapsed() <= options.live_idle_timeout =>
+            {
+                tokio::select! {
+                    biased;
+                    _ = options.http.cancel.cancelled() => {
+                        return finish_cancelled_live(options, temp, &journal, was_live).await
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            }
+            Err(error) => return Err(error),
+        }
         if playlist.is_endlist {
             let entries = journal.lock().await.complete_prefix();
             if entries.len() != journal.lock().await.entries.len() {
@@ -83,6 +121,7 @@ pub async fn download(options: &HlsOptions, temp: &Path) -> Result<HlsOutcome, S
             return Ok(HlsOutcome {
                 bytes,
                 stopped_live: false,
+                verified_av_mp4: false,
             });
         }
         if last_new_segment.elapsed() > options.live_idle_timeout {
@@ -101,17 +140,63 @@ pub async fn download(options: &HlsOptions, temp: &Path) -> Result<HlsOutcome, S
             _ = tokio::time::sleep(wait) => {}
         }
         match load_playlist(&options.http, &media_url).await {
-            Ok((next, _)) => playlist = next,
+            Ok(next) if next.audio_url.is_none() => playlist = next.playlist,
+            Ok(_) => return Err("M3U8 直播切换了音轨布局，请重新打开清单".into()),
             Err(_) if options.http.cancel.is_cancelled() => {
                 return finish_cancelled_live(options, temp, &journal, was_live).await
             }
+            Err(error)
+                if was_live
+                    && !is_terminal_hls_error(&error)
+                    && !error.contains("HTTP 404")
+                    && !error.contains("HTTP 410")
+                    && last_new_segment.elapsed() <= options.live_idle_timeout => {}
             Err(error) => return Err(error),
         }
     }
 }
 
-async fn load_playlist(http: &HlsClient, source: &str) -> Result<(MediaPlaylist, String), String> {
+fn is_terminal_hls_error(error: &str) -> bool {
+    error.starts_with("REMOTE_CHANGED:")
+        || error.starts_with("M3U8 校验失败")
+        || error.contains("DRM")
+        || error.contains("受保护")
+        || error.contains("HTTP 401")
+        || error.contains("HTTP 403")
+        || error.contains("循环跳转")
+        || error.contains("跳转层数过多")
+        || error.contains("外部独立音轨")
+        || error.contains("音轨布局")
+}
+
+/// Verifies and merges an already-recorded offline live HLS journal without network access.
+pub(crate) async fn finalize_saved_live(temp: &Path) -> Result<u64, String> {
+    let Some(journal) = ResumeJournal::open_existing(temp).await? else {
+        return Err("录制尚未产生可保存的完整媒体片段，无法保存".into());
+    };
+    if !journal.live {
+        return Err("此任务不是直播录制，不能直接提前完成".into());
+    }
+    let mut verified = Vec::new();
+    for entry in &journal.entries {
+        if verify_part(temp, entry).await? {
+            verified.push(entry.clone());
+        } else {
+            break;
+        }
+    }
+    merge_recording(temp, &verified, &AtomicBool::new(true)).await
+}
+
+pub(crate) struct Rendition {
+    pub playlist: MediaPlaylist,
+    pub url: String,
+    pub audio_url: Option<String>,
+}
+
+async fn load_playlist(http: &HlsClient, source: &str) -> Result<Rendition, String> {
     let mut current = source.to_owned();
+    let mut audio_url = None;
     let mut visited = HashSet::new();
     for _ in 0..8 {
         if !visited.insert(current.clone()) {
@@ -122,13 +207,20 @@ async fn load_playlist(http: &HlsClient, source: &str) -> Result<(MediaPlaylist,
             .map_err(|_| "M3U8 播放列表不是有效的 UTF-8 文本")?;
         match parse_m3u8(text, &response.final_url)? {
             ParsedPlaylist::Master(variants) => {
-                current = select_best_variant(&variants).ok_or("M3U8 没有可用的变体流")?
+                let best = best_variant(&variants).ok_or("M3U8 没有可用的变体流")?;
+                if let Some(audio) = &best.audio_url {
+                    if audio_url.as_ref().is_some_and(|previous| previous != audio) {
+                        return Err("嵌套 M3U8 主清单声明了不一致的音轨".into());
+                    }
+                    audio_url = Some(audio.clone());
+                }
+                current.clone_from(&best.url);
             }
             ParsedPlaylist::Media(media) => {
                 if !media.is_endlist {
                     http.progress.is_live.store(true, Ordering::Release);
                 }
-                return Ok((media, response.final_url));
+                return Ok(Rendition { playlist: media, url: response.final_url, audio_url });
             }
         }
     }
@@ -150,7 +242,7 @@ async fn restore_verified_progress(
             entry.sha256.clear();
         }
     }
-    http.progress.saved_bytes.store(saved, Ordering::Relaxed);
+    http.progress.saved_bytes.fetch_add(saved, Ordering::Relaxed);
     Ok(())
 }
 
@@ -171,6 +263,7 @@ async fn finish_cancelled_live(
     Ok(HlsOutcome {
         bytes,
         stopped_live: true,
+        verified_av_mp4: false,
     })
 }
 

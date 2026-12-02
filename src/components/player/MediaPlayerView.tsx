@@ -27,11 +27,13 @@ import {
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useFileWindow } from "../useFileWindow";
+import { usePlayerSubtitles } from "./usePlayerSubtitles";
+import { isHttpDownloadPreviewSource } from "./http-download-preview";
 import { api, isDesktop } from "../../api";
 import { formatDuration } from "../../formatters";
-import type { PlaylistItem, SubtitleItem, SubtitleStyleConfig } from "../../types";
-import { getActiveCueText, parseAnySubtitles, type SubtitleCue } from "./SubtitleParser";
+import type { PlaylistItem, SubtitleStyleConfig } from "../../types";
+import { getActiveCueText } from "./SubtitleParser";
 import type { ChapterMatch, SkipIntroOutroConfig } from "./skip/SkipTypes";
 import {
   canSkipIntro,
@@ -63,6 +65,8 @@ interface MediaPlayerProps {
 
 export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps) {
   const [filePath, setFilePath] = useState<string>(initialFile || "");
+  const previewSourceRef = useRef("");
+  const isDownloadPreview = isHttpDownloadPreviewSource(filePath);
   const [videoTitle, setVideoTitle] = useState<string>(initialTitle || "");
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -88,11 +92,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   const activeItemRef = useRef<HTMLDivElement | null>(null);
 
   // 字幕状态与样式偏好 (持久化到 localStorage)
-  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([]);
   const [subtitleOffset, setSubtitleOffset] = useState<number>(0);
-  const [subtitleName, setSubtitleName] = useState<string>("");
-  const [matchedSubtitles, setMatchedSubtitles] = useState<SubtitleItem[]>([]);
-  const [activeSubtitlePath, setActiveSubtitlePath] = useState<string>("");
   const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState<boolean>(false);
   const [showVolumeMenu, setShowVolumeMenu] = useState<boolean>(false);
@@ -208,39 +208,15 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     triggerToast("已重置当前剧集专属记忆，恢复全局预设");
   }, [resolvedSkip.seriesKey, triggerToast, updateSkipConfig]);
 
-  // 手动选择本地字幕文件导入
-  const handleSelectSubtitleFile = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
+  const { subtitles, subtitleName, activeSubtitlePath, matchedSubtitles,
+    loadSubtitleFile, importSubtitle, scanSubtitles, clearSubtitle, resetSubtitles } = usePlayerSubtitles(triggerToast);
+  const fileRevision = useRef(0);
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const content = event.target?.result as string;
-        if (content) {
-          const cues = parseAnySubtitles(content, file.name);
-          setSubtitles(cues);
-          setSubtitleName(file.name);
-          setActiveSubtitlePath(file.name);
-
-          // 加入已匹配字幕源列表
-          setMatchedSubtitles((prev) => {
-            const ext = file.name.split(".").pop() || "srt";
-            const exists = prev.some((it) => it.name === file.name);
-            if (!exists) {
-              return [{ path: file.name, name: file.name, ext }, ...prev];
-            }
-            return prev;
-          });
-
-          triggerToast(`已导入外挂字幕：${file.name} (${cues.length} 条)`);
-        }
-      };
-      reader.readAsText(file);
-      e.target.value = "";
-    },
-    [triggerToast]
-  );
+  const handleSelectSubtitleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) importSubtitle(file);
+    event.target.value = "";
+  };
 
   // 音频增益节点 (支持 200% 软音量)
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -305,16 +281,16 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   }, []);
 
   // 自动载入视频所在目录的所有视频构建播放列表
-  const refreshFolderPlaylist = useCallback(async (targetPath: string) => {
+  const refreshFolderPlaylist = useCallback(async (targetPath: string, revision: number) => {
     if (!targetPath) return;
     if (isDesktop()) {
       try {
         const items = await api.playerGetFolderVideos(targetPath);
-        if (items && items.length > 0) {
+        if (revision === fileRevision.current && items.length > 0) {
           setPlaylist(items);
         }
       } catch (e) {
-        console.error("Scan folder videos error:", e);
+        if (revision === fileRevision.current) triggerToast("无法读取同目录视频，仍可播放当前文件");
       }
     } else {
       setPlaylist((prev) => {
@@ -324,50 +300,21 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         return prev;
       });
     }
-  }, []);
-
-  // 载入特定字幕文件内容并解析
-  const loadSubtitleFile = useCallback(async (subItem: SubtitleItem, notify = true) => {
-    try {
-      const text = await api.playerReadSubtitleContent(subItem.path);
-      if (text) {
-        const cues = parseAnySubtitles(text, subItem.ext);
-        setSubtitles(cues);
-        setSubtitleName(subItem.name);
-        setActiveSubtitlePath(subItem.path);
-        if (notify) {
-          triggerToast(`已加载外挂字幕: ${subItem.name} (${cues.length} 条)`);
-        }
-      }
-    } catch (err) {
-      if (notify) {
-        triggerToast(`读取字幕失败: ${err}`);
-      }
-    }
   }, [triggerToast]);
 
-  // 刷新同目录匹配字幕
-  const refreshMatchedSubtitles = useCallback(async (videoPath: string) => {
-    if (!isDesktop() || !videoPath) return;
-    try {
-      const list = await api.playerGetMatchedSubtitles(videoPath);
-      setMatchedSubtitles(list);
-      if (list.length > 0) {
-        // 自动挂载第一个最佳匹配字幕
-        await loadSubtitleFile(list[0], false);
-      }
-    } catch (err) {
-      console.error("Failed to scan subtitles:", err);
-    }
-  }, [loadSubtitleFile]);
-
   // 加载指定视频并播放
-  const loadAndPlayVideo = useCallback((path: string, title?: string) => {
+  const loadAndPlayVideo = useCallback((path: string, title?: string, keepPlaylist = false) => {
+    const revision = ++fileRevision.current;
+    const preview = isHttpDownloadPreviewSource(path);
+    if (previewSourceRef.current && previewSourceRef.current !== path) {
+      void api.releaseHttpDownloadPreview(previewSourceRef.current).catch(() => {});
+    }
+    previewSourceRef.current = preview ? path : "";
     setFilePath(path);
     setVideoTitle(title || path.split(/[\\/]/).pop() || "视频播放");
-    setSubtitles([]);
-    setSubtitleName("");
-    setActiveSubtitlePath("");
+    resetSubtitles();
+    setDuration(0);
+    setIsPlaying(false);
     setCurrentTime(0);
     setBufferedEnd(0);
     hasSkippedIntroRef.current = false;
@@ -376,41 +323,16 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     setSkipToast({ type: null });
     if (outroTimerRef.current) clearInterval(outroTimerRef.current);
     if (introToastTimerRef.current) clearTimeout(introToastTimerRef.current);
-    refreshFolderPlaylist(path);
-    refreshMatchedSubtitles(path);
-  }, [refreshFolderPlaylist, refreshMatchedSubtitles]);
-
-  // 初始加载：综合读取 URL Query 与 Rust 后端 PlayerState
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlFile = params.get("file");
-    const urlTitle = params.get("title");
-    if (urlFile) {
-      loadAndPlayVideo(urlFile, urlTitle || undefined);
-    }
-
+    if (preview) { setPlaylist([]); return; }
     if (isDesktop()) {
-      api.playerGetCurrentFile().then((res) => {
-        if (res && res[0]) {
-          loadAndPlayVideo(res[0], res[1] || undefined);
-        }
-      }).catch(console.error);
+      if (!keepPlaylist) setPlaylist([{ path, name: title || path.split(/[\\/]/).pop() || "视频", size_bytes: 0 }]);
+      void scanSubtitles(path);
     }
-  }, [loadAndPlayVideo]);
+    if (!keepPlaylist) void refreshFolderPlaylist(path, revision);
+  }, [refreshFolderPlaylist, resetSubtitles, scanSubtitles]);
 
-  // 监听来自外部或主窗口的播放事件
-  useEffect(() => {
-    if (!isDesktop()) return;
-    const unlistenPromise = listen<{ file: string; title?: string }>("player-load-file", (event) => {
-      if (event.payload?.file) {
-        loadAndPlayVideo(event.payload.file, event.payload.title);
-        triggerToast("已加载新视频");
-      }
-    });
-    return () => {
-      unlistenPromise.then((fn) => fn());
-    };
-  }, [loadAndPlayVideo, triggerToast]);
+  useFileWindow("player-load-file", api.playerGetCurrentFile, loadAndPlayVideo, triggerToast,
+    fileRevision, initialFile, initialTitle);
 
   // 初始化 Web Audio API 增益节点
   const initAudioGain = useCallback(() => {
@@ -451,7 +373,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     setChapterMarks(marks);
 
     let willResume = false;
-    if (filePath) {
+    if (filePath && !isDownloadPreview) {
       const resumeKey = `maobu_resume_${filePath}`;
       const savedTime = parseFloat(localStorage.getItem(resumeKey) || "0");
       if (savedTime > 5 && savedTime < dur - 5) {
@@ -464,7 +386,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     // 若无需从历史位置继续，且启用了跳过片头，则自动跳过片头
     const curResolved = resolvedSkipRef.current;
     if (
-      !willResume &&
+      !isDownloadPreview && !willResume &&
       curResolved.enabled &&
       canSkipIntro(0, curResolved.introSeconds, dur, hasSkippedIntroRef.current)
     ) {
@@ -478,7 +400,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
 
     video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-  }, [filePath, triggerToast]);
+  }, [filePath, isDownloadPreview, triggerToast]);
 
   // 定时记录播放进度与自动跳过片头片尾
   const handleTimeUpdate = useCallback(() => {
@@ -491,6 +413,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     if (video.buffered.length > 0) {
       setBufferedEnd(video.buffered.end(video.buffered.length - 1));
     }
+
+    if (isDownloadPreview) return;
 
     if (filePath && ct > 3) {
       localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
@@ -533,7 +457,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         }, 1000);
       }
     }
-  }, [duration, filePath, playlist.length]);
+  }, [duration, filePath, isDownloadPreview, playlist.length]);
 
   // 控制栏自动隐藏
   const resetHideControlsTimer = useCallback(() => {
@@ -581,11 +505,21 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   }, [resetHideControlsTimer, triggerOverlay]);
 
   // 切换上一视频
+  const playPlaylistItem = useCallback((path: string, title: string) => {
+    const video = videoRef.current;
+    if (path === filePath && video) {
+      video.currentTime = 0;
+      void video.play().catch(() => triggerToast("无法继续播放，请检查视频文件"));
+    } else {
+      loadAndPlayVideo(path, title, true);
+    }
+  }, [filePath, loadAndPlayVideo, triggerToast]);
+
   const playPrevVideo = useCallback(() => {
     if (playlist.length === 0) {
       if (videoRef.current) {
         videoRef.current.currentTime = 0;
-        videoRef.current.play();
+        void videoRef.current.play().catch(() => triggerToast("无法继续播放，请检查视频文件"));
       }
       return;
     }
@@ -604,18 +538,18 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
     const targetItem = playlist[targetIndex];
     if (targetItem) {
-      loadAndPlayVideo(targetItem.path, targetItem.name);
+      playPlaylistItem(targetItem.path, targetItem.name);
       triggerToast(`上一视频: ${targetItem.name}`);
       triggerOverlay("prev", "上一视频");
     }
-  }, [filePath, loadAndPlayVideo, playMode, playlist, triggerOverlay, triggerToast]);
+  }, [filePath, playPlaylistItem, playMode, playlist, triggerOverlay, triggerToast]);
 
   // 切换下一视频
   const playNextVideo = useCallback((autoTrigger = false) => {
     if (playlist.length === 0) {
       if (videoRef.current) {
         videoRef.current.currentTime = 0;
-        videoRef.current.play();
+        void videoRef.current.play().catch(() => triggerToast("无法继续播放，请检查视频文件"));
       }
       return;
     }
@@ -623,7 +557,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     if (autoTrigger && playMode === "single") {
       if (videoRef.current) {
         videoRef.current.currentTime = 0;
-        videoRef.current.play();
+        void videoRef.current.play().catch(() => triggerToast("无法继续播放，请检查视频文件"));
       }
       return;
     }
@@ -656,11 +590,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
     const targetItem = playlist[targetIndex];
     if (targetItem) {
-      loadAndPlayVideo(targetItem.path, targetItem.name);
+      playPlaylistItem(targetItem.path, targetItem.name);
       triggerToast(`下一视频: ${targetItem.name}`);
       triggerOverlay("next", "下一视频");
     }
-  }, [filePath, loadAndPlayVideo, playMode, playlist, triggerOverlay, triggerToast]);
+  }, [filePath, playPlaylistItem, playMode, playlist, triggerOverlay, triggerToast]);
 
   const playNextVideoRef = useRef(playNextVideo);
   playNextVideoRef.current = playNextVideo;
@@ -912,7 +846,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
       if (isDesktop()) {
         try {
-          const savedPath = await api.playerSaveScreenshot(dataUrl, videoTitle, currentTime, filePath);
+          const savedPath = await api.playerSaveScreenshot(dataUrl, videoTitle, currentTime, isDownloadPreview ? undefined : filePath);
           const fname = savedPath.split(/[\\/]/).pop() || "截图.png";
           triggerToast(`截图已保存: ${fname} (已复制到剪贴板)`);
         } catch (err) {
@@ -939,14 +873,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       console.error("Screenshot error:", err);
       triggerToast(`截图失败: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [currentTime, filePath, triggerToast, videoTitle]);
+  }, [currentTime, filePath, isDownloadPreview, triggerToast, videoTitle]);
 
   // 外部播放器打开
   const openWithExternalPlayer = useCallback(() => {
-    if (filePath) {
+    if (filePath && !isDownloadPreview) {
       api.openPathDirect(filePath).catch((err) => triggerToast(`调用外部播放器失败: ${err}`));
     }
-  }, [filePath, triggerToast]);
+  }, [filePath, isDownloadPreview, triggerToast]);
 
   // 手动添加视频到播放列表
   const handleAddFiles = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1133,21 +1067,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
       const videoExts = [".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".ts", ".m4v", ".rmvb"];
       const droppedVideos: PlaylistItem[] = [];
+      let droppedSubtitle: File | undefined;
 
       for (const file of files) {
         const name = file.name.toLowerCase();
         if (name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".ass") || name.endsWith(".ssa") || name.endsWith(".txt")) {
-          const reader = new FileReader();
-          reader.onload = (event) => {
-            const content = event.target?.result as string;
-            if (content) {
-              const cues = parseAnySubtitles(content, file.name);
-              setSubtitles(cues);
-              setSubtitleName(file.name);
-              triggerToast(`已加载外挂字幕：${file.name} (${cues.length} 条)`);
-            }
-          };
-          reader.readAsText(file);
+          droppedSubtitle = file;
         } else if (videoExts.some((ext) => name.endsWith(ext))) {
           const p = (file as unknown as { path?: string }).path || file.name;
           droppedVideos.push({
@@ -1165,11 +1090,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           droppedVideos.forEach((it) => map.set(it.path, it));
           return Array.from(map.values());
         });
-        loadAndPlayVideo(droppedVideos[0].path, droppedVideos[0].name);
+        loadAndPlayVideo(droppedVideos[0].path, droppedVideos[0].name, true);
         triggerToast(`已添加并播放：${droppedVideos[0].name}`);
       }
+      if (droppedSubtitle) importSubtitle(droppedSubtitle);
     },
-    [loadAndPlayVideo, triggerToast]
+    [loadAndPlayVideo, triggerToast, importSubtitle]
   );
 
   // 计算当前字幕文本
@@ -1177,7 +1103,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   // 构造流播放 URL
   const videoSrc = filePath
-    ? (isDesktop() ? convertFileSrc(filePath) : filePath)
+    ? (isDesktop() ? convertFileSrc(filePath, isDownloadPreview ? "stream" : "asset") : filePath)
     : "";
 
   const renderModeIcon = () => {
@@ -1304,8 +1230,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             onPause={() => setIsPlaying(false)}
             onError={(e) => {
               const err = (e.currentTarget as HTMLVideoElement).error;
-              console.error("Video load error:", err, "src:", videoSrc);
-              triggerToast(err ? `视频加载异常 (代码 ${err.code}): 格式或编解码器限制` : "视频加载失败");
+              triggerToast(isDownloadPreview
+                ? "当前播放位置暂时不可用，请等待更多数据下载后重新打开预览。"
+                : err ? `视频加载异常 (代码 ${err.code}): 格式或编解码器限制` : "视频加载失败");
             }}
             preload="auto"
             playsInline
@@ -1734,9 +1661,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                   subStyle={subStyle}
                   onImportClick={() => subtitleInputRef.current?.click()}
                   onClearSubtitle={() => {
-                    setSubtitles([]);
-                    setSubtitleName("");
-                    setActiveSubtitlePath("");
+                    clearSubtitle();
                     triggerToast("已关闭外挂字幕");
                   }}
                   onLoadSubtitle={loadSubtitleFile}
@@ -1790,14 +1715,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             </button>
 
             {/* 系统默认播放器打开 */}
-            <button
+            {!isDownloadPreview && <button
               type="button"
               onClick={openWithExternalPlayer}
               title="使用系统默认播放器打开"
               className="maobu-player-icon-btn maobu-player-btn-external"
             >
               <ExternalLink size={16} />
-            </button>
+            </button>}
 
             {/* 全屏 */}
             <button
@@ -1839,7 +1764,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           setSortType(nextSort);
           setShowSortMenu(false);
         }}
-        onPlayItem={loadAndPlayVideo}
+        onPlayItem={playPlaylistItem}
         onCopyItemPath={copyItemPath}
         onOpenItemFolder={(e, path) => {
           e.stopPropagation();

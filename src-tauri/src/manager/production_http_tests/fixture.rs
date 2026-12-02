@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::State,
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, Uri},
     response::Response,
     routing::any,
     Router,
@@ -21,6 +21,7 @@ pub const LENGTH: usize = 8 * 1024 * 1024 + 137;
 #[derive(Clone, Copy, Debug)]
 pub enum Mode {
     Good,
+    SuggestedFilename,
     Ignore,
     WrongRange,
     Range416,
@@ -29,6 +30,8 @@ pub enum Mode {
     SilentBody,
     LateExtra,
     NoValidatorBody,
+    QuarkRefresh,
+    UnknownProbeTotal,
 }
 
 #[derive(Clone, Debug)]
@@ -50,10 +53,13 @@ pub struct FixtureState {
     pub peak: AtomicUsize,
     pub expected_parallel: AtomicUsize,
     pub sent: AtomicU64,
+    pub link_expired: AtomicBool,
+    pub link_requests: AtomicUsize,
     cancelled: CancellationToken,
 }
 
 pub struct Fixture {
+    pub origin: String,
     pub url: String,
     pub state: Arc<FixtureState>,
     handle: tokio::task::JoinHandle<()>,
@@ -71,24 +77,31 @@ impl Fixture {
             hits: AtomicUsize::new(0),
             slow: AtomicBool::new(matches!(
                 mode,
-                Mode::SilentHeaders | Mode::SilentBody | Mode::NoValidatorBody
+                Mode::SilentHeaders | Mode::SilentBody | Mode::NoValidatorBody | Mode::QuarkRefresh
             )),
             version: AtomicU64::new(1),
             active: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
             expected_parallel: AtomicUsize::new(1),
             sent: AtomicU64::new(0),
+            link_expired: AtomicBool::new(false),
+            link_requests: AtomicUsize::new(0),
             cancelled: CancellationToken::new(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let router = Router::new()
-            .route("/fixture.bin", any(respond))
-            .with_state(state.clone());
+        let mut router = Router::new().route("/fixture.bin", any(respond));
+        if matches!(mode, Mode::QuarkRefresh) {
+            router = super::quark_refresh_case::mock_metadata_routes(router)
+                .route("/cdn.quark.invalid/old", any(respond))
+                .route("/cdn.quark.invalid/new", any(respond));
+        }
+        let router = router.with_state(state.clone());
         let handle = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
         Self {
+            origin: format!("http://{address}"),
             url: format!("http://{address}/fixture.bin"),
             state,
             handle,
@@ -133,9 +146,15 @@ impl Drop for ActiveBody {
 async fn respond(
     State(state): State<Arc<FixtureState>>,
     method: Method,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
     state.hits.fetch_add(1, Ordering::AcqRel);
+    if matches!(state.mode, Mode::QuarkRefresh) && uri.path().ends_with("/old")
+        && state.link_expired.load(Ordering::Acquire)
+    {
+        return Response::builder().status(StatusCode::FORBIDDEN).body(Body::empty()).unwrap();
+    }
     if matches!(state.mode, Mode::SilentHeaders) && state.slow.load(Ordering::Acquire) {
         tokio::select! { _ = state.cancelled.cancelled() => {}, _ = tokio::time::sleep(Duration::from_secs(60)) => {} }
     }
@@ -170,6 +189,9 @@ async fn respond(
     }
     let version = state.version.load(Ordering::Acquire);
     let mut response = Response::builder().status(StatusCode::from_u16(status).unwrap());
+    if matches!(state.mode, Mode::SuggestedFilename) {
+        response = response.header("content-disposition", "attachment; filename=server-filename.bin");
+    }
     if !matches!(state.mode, Mode::NoValidatorBody) {
         response = response
             .header("etag", if version == 1 { "\"ABC\"" } else { "\"abc\"" })
@@ -187,10 +209,12 @@ async fn respond(
         } else {
             start
         };
-        response = response.header(
-            "content-range",
-            format!("bytes {declared_start}-{end}/{total}"),
-        );
+        let content_range = if probe && matches!(state.mode, Mode::UnknownProbeTotal) {
+            "bytes 0-0/*".into()
+        } else {
+            format!("bytes {declared_start}-{end}/{total}")
+        };
+        response = response.header("content-range", content_range);
     }
     let length = end - start + 1;
     if !matches!(state.mode, Mode::Unknown) && (probe || !matches!(state.mode, Mode::LateExtra)) {
@@ -201,7 +225,8 @@ async fn respond(
     }
     let mask = if version == 1 { 0 } else { 0x5a };
     let slow = !probe
-        && matches!(state.mode, Mode::SilentBody | Mode::NoValidatorBody)
+        && (matches!(state.mode, Mode::SilentBody | Mode::NoValidatorBody)
+            || matches!(state.mode, Mode::QuarkRefresh) && uri.path().ends_with("/old"))
         && state.slow.load(Ordering::Acquire);
     let guard = if probe {
         None

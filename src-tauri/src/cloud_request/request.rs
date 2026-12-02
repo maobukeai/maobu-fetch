@@ -95,7 +95,7 @@ impl CloudRequest {
                 .map_err(|_| "网盘请求地址无效")?;
             let response = tokio::select! {biased;
                 _=self.context.cancel.cancelled()=>return Err("网盘操作已取消".into()),
-                response=self.context.no_redirect.execute(request)=>response.map_err(|error|format!("网盘请求失败：{}",error.without_url()))?,
+                response=self.context.no_redirect.execute(request)=>response.map_err(network_error)?,
             };
             if !self.context.follow_redirects || !redirect(response.status()) {
                 return Ok(response);
@@ -120,6 +120,15 @@ impl CloudRequest {
             }
         }
         Err("网盘重定向达到保护上限".into())
+    }
+}
+fn network_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "连接网盘超时，请检查网络或代理设置后重试".into()
+    } else if error.is_connect() {
+        "无法连接网盘，请检查网络、代理设置和系统时间后重试".into()
+    } else {
+        format!("网盘请求失败：{}", error.without_url())
     }
 }
 fn redirect(status: StatusCode) -> bool {

@@ -1,6 +1,6 @@
 [package]
 name = "maobu-fetch"
-version = "0.10.16"
+version = "0.10.30"
 description = "A clean-room open-source download manager"
 authors = ["Maobu Fetch contributors"]
 license = "MIT"
@@ -84,6 +84,9 @@ pico-args = "0.5"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
+# Match Tauri's existing WebView2 bindings for the per-probe local proxy challenge.
+webview2-com = "=0.38.2"
+windows-core = "=0.61.2"
 winreg = "0.52"
 # 原生 Windows Toast 激活回调：点击通知时在同进程内直接触发 on_activated，
 # 无需 COM Activator 注册。是 notify_rust 的间接依赖，固定同版本避免重复编译。

@@ -1,0 +1,172 @@
+apply plugin: 'com.android.application'
+apply plugin: 'com.chaquo.python'
+
+// The interpreter is loaded only for an explicitly requested enhanced probe.
+// Keep yt-dlp itself out of the APK. The verified wheel lives in app data.
+chaquopy { defaultConfig { version = '3.12' } }
+
+def repoDir = rootProject.projectDir.parentFile
+def version = new groovy.json.JsonSlurper().parse(new File(repoDir, 'package.json')).version
+def versionParts = version.tokenize('.').collect { it as int }
+def supportedAbis = ['arm64-v8a', 'x86_64']
+def requestedAbis = (findProperty('maobuAbis') ?: 'arm64-v8a,x86_64')
+        .toString()
+        .split(',')
+        .collect { it.trim() }
+        .findAll { !it.isEmpty() }
+        .unique()
+if (requestedAbis.isEmpty() || !supportedAbis.containsAll(requestedAbis)) {
+    throw new GradleException("不支持的 Android ABI 列表：${requestedAbis}，仅支持 ${supportedAbis}")
+}
+def androidAbis = requestedAbis
+def webAssets = layout.buildDirectory.dir('generated/webAssets')
+def engineLibraries = layout.buildDirectory.dir('generated/jniLibs')
+def launcherResources = layout.buildDirectory.dir('generated/launcherResources')
+
+// librqbit verifies TLS trackers against Android's system trust store. Use the
+// class library distributed by the exact verifier release in Cargo.lock.
+def findTrackerVerifier = {
+    def cargo = providers.exec {
+        workingDir rootProject.file('native')
+        commandLine 'cargo', 'metadata', '--locked', '--format-version', '1',
+                    '--filter-platform', 'aarch64-linux-android'
+    }
+    def metadata = new groovy.json.JsonSlurper().parseText(cargo.standardOutput.asText.get())
+    def pkg = metadata.packages.find { it.name == 'rustls-platform-verifier-android' }
+    if (!pkg) throw new GradleException('未找到 Android TLS 校验库，请检查 Cargo.lock')
+    def artifact = "maven/rustls/rustls-platform-verifier/${pkg.version}/rustls-platform-verifier-${pkg.version}.aar"
+    return new File(new File(pkg.manifest_path).parentFile, artifact)
+}
+dependencies {
+    implementation files(findTrackerVerifier())
+    // Separate the official anonymous player from the account profile on supported WebViews.
+    implementation 'androidx.webkit:webkit:1.14.0'
+    // The verifier AAR is Kotlin and its embedded POM omits the runtime.
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
+}
+
+android {
+    namespace 'app.maobu.fetch'
+    compileSdk 35
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId 'app.maobu.fetch'
+        minSdk 26
+        targetSdk 35
+        versionCode = (versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2]) * 100 + androidRevision.toInteger()
+        versionName "${version}.${androidRevision}"
+        testInstrumentationRunner 'app.maobu.fetch.EngineSmokeRunner'
+        ndk { abiFilters(*androidAbis) }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+    buildTypes.configureEach {
+        vcsInfo.include = false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main {
+        assets.srcDir(webAssets)
+        jniLibs.srcDir(engineLibraries)
+        res.srcDir(launcherResources)
+    }
+}
+
+def checkWeb = tasks.register('checkWeb', Exec) {
+    workingDir repoDir
+    commandLine 'node', 'node_modules/typescript/bin/tsc', '--noEmit', '-p', 'mobile/ui/tsconfig.json'
+}
+
+def buildWeb = tasks.register('buildWeb', Exec) {
+    dependsOn checkWeb
+    workingDir repoDir
+    commandLine 'node', 'node_modules/vite/bin/vite.js', 'build', '--config', 'mobile/ui/vite.config.ts'
+    inputs.files(rootProject.fileTree('ui') { exclude 'node_modules/**' })
+    inputs.files(new File(repoDir, 'pnpm-lock.yaml'), new File(repoDir, 'package.json'),
+                 new File(repoDir, 'src-tauri/icons/app-icon.svg'))
+    inputs.dir(new File(repoDir, 'src'))
+    outputs.dir(webAssets)
+    doLast {
+        if (!new File(webAssets.get().asFile, 'index.html').isFile()) {
+            throw new GradleException('手机页面构建失败，缺少 index.html')
+        }
+    }
+}
+
+def buildEngine = tasks.register('buildEngine', Exec) {
+    workingDir rootProject.file('native')
+    environment 'ANDROID_NDK_HOME', new File(android.sdkDirectory, 'ndk/' + android.ndkVersion)
+    // NDK r26 lld on Windows cannot read Unicode paths from its response files.
+    def defaultTarget = System.getenv('LOCALAPPDATA')
+            ? new File(System.getenv('LOCALAPPDATA'), 'MaobuFetch/build/android-cargo')
+            : layout.buildDirectory.dir('cargo').get().asFile
+    def cargoTarget = System.getenv('MAOBU_ANDROID_CARGO_TARGET') ?: defaultTarget
+    environment 'CARGO_TARGET_DIR', cargoTarget
+    // r26 的默认 ELF 段对齐为 4 KB，这里同时兼容 16 KB 页大小的手机。
+    def compilerOptions = ['-C', 'link-arg=-Wl,-z,max-page-size=16384',
+                           '-C', 'link-arg=-Wl,-z,common-page-size=16384']
+    def prefixes = [(System.getProperty('user.home')): '/build/home', (repoDir.absolutePath): '/build/project',
+                    (cargoTarget.toString()): '/build/target']
+    def cOptions = []
+    prefixes.each { path, alias ->
+        compilerOptions.add("--remap-path-prefix=${path}=${alias}".toString())
+        cOptions.add(('-ffile-prefix-map=' + path.replace('\\', '/') + '=' + alias))
+    }
+    environment 'CARGO_ENCODED_RUSTFLAGS', compilerOptions.join('\u001f')
+    // CMake and cc consume the C flags independently from rustc.
+    environment 'CC_SHELL_ESCAPED_FLAGS', '1'
+    environment 'CFLAGS', cOptions.collect { '"' + it + '"' }.join(' ')
+    environment 'CXXFLAGS', cOptions.collect { '"' + it + '"' }.join(' ')
+    commandLine(['cargo', 'ndk', '-P', '26'] + androidAbis.collectMany { ['-t', it] } +
+                ['-o', engineLibraries.get().asFile.absolutePath, 'build', '--release', '--locked', '-j', '6'])
+    inputs.property('androidAbis', androidAbis.join(','))
+    inputs.files(rootProject.fileTree('native') { include 'Cargo.*', 'src/**', 'build.rs' })
+    inputs.dir(new File(repoDir, 'src-tauri/src'))
+    inputs.dir(new File(repoDir, 'src-tauri/vendor'))
+    outputs.dir(engineLibraries)
+    doFirst {
+        def outDir = engineLibraries.get().asFile
+        if (outDir.isDirectory()) {
+            outDir.listFiles()?.each { child ->
+                if (child.isDirectory() && !androidAbis.contains(child.name)) {
+                    delete(child)
+                }
+            }
+        }
+    }
+    doLast {
+        androidAbis.each { abi ->
+            if (!new File(engineLibraries.get().asFile, "${abi}/libmaobu_mobile.so").isFile()) {
+                throw new GradleException("下载内核构建失败，缺少 ${abi} 动态库")
+            }
+        }
+    }
+}
+
+// 从唯一设计源 src-tauri/icons/app-icon.svg 生成全套标准 Android Adaptive 桌面图标。
+def copyLauncher = tasks.register('copyLauncher', Exec) {
+    def svgSource = new File(repoDir, 'src-tauri/icons/app-icon.svg')
+    def generator = rootProject.file('scripts/GenerateLauncherIcons.java')
+    inputs.files(svgSource, generator)
+    outputs.dir(launcherResources)
+    doFirst { delete(launcherResources) }
+    commandLine 'java', generator.absolutePath, svgSource.absolutePath, launcherResources.get().asFile.absolutePath
+}
+tasks.named('preBuild').configure { dependsOn buildWeb, buildEngine, copyLauncher }

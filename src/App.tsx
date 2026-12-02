@@ -13,7 +13,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onAction } from "@tauri-apps/plugin-notification";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
-import { open as openUrl } from "@tauri-apps/plugin-shell";
 import {
   AlertCircle,
   AlertTriangle,
@@ -34,6 +33,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Unplug,
   X,
@@ -85,7 +85,7 @@ import {
   EmptyState,
   inferCategory,
 } from "./components/common/EmptyState";
-import { Modal } from "./components/common/Modal";
+import { modalEscapeStack } from "./components/common/Modal";
 import { TaskRow, isVideoFile, isImageFile } from "./components/common/TaskRow";
 import { BulkActionBar } from "./components/common/BulkActionBar";
 import { NavSpeedSpark } from "./components/common/NavSpeedSpark";
@@ -110,10 +110,12 @@ import {
   type DeleteConfirmRequest,
 } from "./components/modals/DeleteConfirmDialog";
 import { NewTaskDialog } from "./components/modals/NewTaskDialog";
+import { LanDropModal } from "./components/modals/LanDropModal";
 import { RenameDialog } from "./components/modals/RenameDialog";
 import { RefreshUrlDialog } from "./components/modals/RefreshUrlDialog";
 import { SpeedLimitDialog } from "./components/modals/SpeedLimitDialog";
 import { UpdateModal } from "./components/UpdateModal";
+import { AboutModal } from "./components/modals/AboutModal";
 import { SettingsPage } from "./components/settings/SettingsPage";
 import {
   arrayBufferToBase64,
@@ -177,7 +179,7 @@ const defaults: AppSettings = {
   archive_threshold: 100,
   notify_on_complete: true,
   completion_notice_mode: "desktop",
-  completion_notice_seconds: 30,
+  completion_notice_seconds: 180,
   progress_window_enabled: true,
   progress_window_always_on_top: true,
   notify_on_failure: true,
@@ -328,6 +330,7 @@ export default function App() {
   >();
   const [detectedUpdate, setDetectedUpdate] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [lanDropOpen, setLanDropOpen] = useState(false);
 
   const dragRef = useRef<{
     taskId: string;
@@ -664,19 +667,6 @@ export default function App() {
         keep(item);
       });
     if (isDesktop()) {
-      const focusTaskFromNotification = (taskId: string) => {
-        pendingNotificationTaskRef.current = taskId;
-        setSelected(new Set([taskId]));
-        setPrimaryTaskId(taskId);
-        requestShowDetails(true);
-        setView(historyTaskIdsRef.current.has(taskId) ? "history" : "main");
-        setFilter("all");
-        setHistoryStatusFilter("all");
-        setHistoryDate(defaultHistoryDateRange);
-        setSettingsOpen(false);
-        setSearch("");
-        setAdvancedFilter({ ...EMPTY_ADVANCED_FILTER });
-      };
       void onAction((notification) => {
         if (appWindow) {
           void appWindow.show();
@@ -686,7 +676,7 @@ export default function App() {
         const taskId = (
           notification as { extra?: { task_id?: string } }
         )?.extra?.task_id;
-        if (taskId) focusTaskFromNotification(taskId);
+        if (taskId) focusWorkspaceTask(taskId);
       }).then((item) => {
         if (item && !disposed)
           unlisten.push(() => {
@@ -695,7 +685,7 @@ export default function App() {
         else if (item) void item.unregister();
       });
       void listen<string>("notification-focus-task", (event) => {
-        focusTaskFromNotification(event.payload);
+        focusWorkspaceTask(event.payload);
       }).then((item) => {
         keep(item);
       });
@@ -717,9 +707,9 @@ export default function App() {
       try {
         const res = await api.appCheckUpdate();
         if (res.has_update && res.latest) {
+          setDetectedUpdate(res.latest);
           const dismissed = sessionStorage.getItem("maobu_dismissed_update");
           if (dismissed !== res.latest.version) {
-            setDetectedUpdate(res.latest);
             setUpdateModalOpen(true);
           }
         }
@@ -1038,11 +1028,24 @@ export default function App() {
   ]);
 
   const lastSelectedTaskId = useRef<string | undefined>(undefined);
-  const lastSelectedCount = useRef(0);
   const skipAutoCollapseRef = useRef(false);
   const requestShowDetails = (value: boolean) => {
     skipAutoCollapseRef.current = true;
     setShowDetails(value);
+  };
+
+  const focusWorkspaceTask = (taskId: string) => {
+    pendingNotificationTaskRef.current = taskId;
+    setSelected(new Set([taskId]));
+    setPrimaryTaskId(taskId);
+    requestShowDetails(true);
+    setView(historyTaskIdsRef.current.has(taskId) ? "history" : "main");
+    setFilter("all");
+    setHistoryStatusFilter("all");
+    setHistoryDate(defaultHistoryDateRange);
+    setSettingsOpen(false);
+    setSearch("");
+    setAdvancedFilter({ ...EMPTY_ADVANCED_FILTER });
   };
 
   const partitioned = useMemo(() => {
@@ -1083,6 +1086,9 @@ export default function App() {
   const visible = useMemo(() => {
     const source =
       view === "history" ? partitioned.historyTasks : partitioned.mainTasks;
+    const query = search.toLowerCase();
+    const categoryFilter = getCategories().some(([key]) => key === filter);
+    const statusFilter = getNav().some(([key]) => key === filter && key !== "all");
     return source
       .filter((task) => {
         if (view === "history") {
@@ -1095,25 +1101,21 @@ export default function App() {
             date &&
             `${task.file_name} ${task.url}`
               .toLowerCase()
-              .includes(search.toLowerCase())
+              .includes(query)
           );
         }
-        const category = getCategories().some(([key]) => key === filter)
+        const category = categoryFilter
           ? filter === "bt"
             ? task.task_kind === "bt" || task.category === "bt"
             : inferCategory(task.file_name, task.category) === filter
           : true;
-        const status = getNav().some(
-          ([key]) => key === filter && key !== "all"
-        )
-          ? task.status === filter
-          : true;
+        const status = !statusFilter || task.status === filter;
         const date =
           filter !== "completed" ||
           matchesHistoryDate(task.completed_at, historyDate);
         const searchOk = `${task.file_name} ${task.url}`
           .toLowerCase()
-          .includes(search.toLowerCase());
+          .includes(query);
         const advancedOk = matchesAdvancedFilter(
           task,
           advancedFilter,
@@ -1166,17 +1168,14 @@ export default function App() {
   // 批量操作只作用于"当前可见列表中被选中"的任务：选择集可以跨过滤保留，
   // 但暂停/恢复/删除/复制链接等操作范围必须收敛到可见项，避免误操作被隐藏的任务。
   const visibleSelection = useMemo(() => {
-    const ids = new Set<string>();
-    for (const task of visible) {
-      if (selected.has(task.id)) ids.add(task.id);
-    }
+    const tasks = visible.filter((task) => selected.has(task.id));
+    const ids = new Set(tasks.map((task) => task.id));
     return {
       ids,
-      tasks: visible.filter((task) => ids.has(task.id)),
+      tasks,
       allSelected: visible.length > 0 && ids.size === visible.length,
     };
   }, [visible, selected]);
-  const selectedTasks = tasks.filter((task) => selected.has(task.id));
 
   // 表头全选框的"半选"状态：部分可见任务被选中时呈现 indeterminate。
   const selectAllRef = useRef<HTMLInputElement | null>(null);
@@ -1188,20 +1187,12 @@ export default function App() {
     }
   }, [visibleSelection]);
   const selectedOne =
-    selectedTasks.length === 1 ? selectedTasks[0] : undefined;
-  const activeTask = useMemo(() => {
-    if (selected.size === 0) return undefined;
-    if (primaryTaskId && selected.has(primaryTaskId)) {
-      const found = tasks.find((t) => t.id === primaryTaskId);
-      if (found) return found;
-    }
-    return selectedTasks.length > 0
-      ? selectedTasks[selectedTasks.length - 1]
-      : undefined;
-  }, [selected, primaryTaskId, tasks, selectedTasks]);
+    visibleSelection.tasks.length === 1 ? visibleSelection.tasks[0] : undefined;
+  const activeTask = visibleSelection.tasks.find((task) => task.id === primaryTaskId)
+    ?? visibleSelection.tasks[visibleSelection.tasks.length - 1];
 
   useEffect(() => {
-    const currentCount = selected.size;
+    const currentCount = visibleSelection.tasks.length;
     const currentTaskId = activeTask?.id;
     const taskIdChanged = currentTaskId !== lastSelectedTaskId.current;
     if (currentCount === 0) {
@@ -1215,14 +1206,13 @@ export default function App() {
         setShowDetails(!settings.detail_default_collapsed);
       }
     }
-    lastSelectedCount.current = currentCount;
     lastSelectedTaskId.current = currentTaskId;
-  }, [selected, activeTask, settings.detail_default_collapsed]);
+  }, [visibleSelection, activeTask, settings.detail_default_collapsed]);
 
   const active = tasks.filter((task) => task.status === "downloading");
   const totalSpeed = active.reduce((sum, task) => sum + task.speed, 0);
-  const notify = (text: string, kind: "ok" | "error" = "ok") =>
-    setToast({ text, kind });
+  const notify = useCallback((text: string, kind: "ok" | "error" = "ok") =>
+    setToast({ text, kind }), []);
   notifyRef.current = notify;
   refreshRef.current = refresh;
 
@@ -1486,6 +1476,8 @@ export default function App() {
     };
     const handler = (event: KeyboardEvent) => {
       if (
+        modalEscapeStack.length > 0 ||
+        event.defaultPrevented ||
         newOpen ||
         settingsOpen ||
         renameTarget ||
@@ -1714,10 +1706,7 @@ export default function App() {
                   setFailureToast(undefined);
                   try {
                     await api.action(taskId, "retry");
-                    setSelected(new Set([taskId]));
-                    requestShowDetails(true);
-                    setView("main");
-                    setFilter("all");
+                    focusWorkspaceTask(taskId);
                   } catch (error) {
                     notify(String(error), "error");
                   }
@@ -1731,10 +1720,7 @@ export default function App() {
                 onClick={() => {
                   const taskId = failureToast.taskId;
                   setFailureToast(undefined);
-                  setSelected(new Set([taskId]));
-                  requestShowDetails(true);
-                  setView("main");
-                  setFilter("all");
+                  focusWorkspaceTask(taskId);
                 }}
               >
                 {t("toasts.viewDetails")}
@@ -1796,6 +1782,16 @@ export default function App() {
           ([key]) => key === filter
         )?.[1] ?? t("nav.allTasks"));
   const showCompletedAt = view === "history" || filter === "completed";
+  const hasListFilters = !!search ||
+    (view === "main" && !isAdvancedFilterEmpty(advancedFilter)) ||
+    (view === "history" && historyStatusFilter !== "all") ||
+    (showCompletedAt && historyDate.preset !== "all");
+  const resetListFilters = () => {
+    setSearch("");
+    if (view === "main") setAdvancedFilter({ ...EMPTY_ADVANCED_FILTER });
+    else setHistoryStatusFilter("all");
+    if (showCompletedAt) setHistoryDate(defaultHistoryDateRange);
+  };
 
   return (
     <div className="app-container">
@@ -1968,6 +1964,16 @@ export default function App() {
                 title={t("toolbar.newTask")}
               >
                 <Plus size={14} />
+              </button>
+
+              <button
+                className={`action-btn-standalone${lanDropOpen ? " active" : ""}`}
+                onClick={() => setLanDropOpen(true)}
+                title="局域网传链接（电脑 ↔ 手机）"
+                aria-label="局域网传链接"
+                aria-pressed={lanDropOpen}
+              >
+                <Smartphone size={14} />
               </button>
 
               {view === "main" && (
@@ -2342,6 +2348,15 @@ export default function App() {
                   ].map(([key, label, widthKey]) => (
                     <span
                       key={key}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={sort.key === key ? t(sort.desc ? "table.sortedDesc" : "table.sortedAsc", { label }) : label}
+                      onKeyDown={event => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          event.currentTarget.click();
+                        }
+                      }}
                       onClick={() =>
                         setSort((current) => ({
                           key: key as keyof DownloadTask,
@@ -2369,6 +2384,7 @@ export default function App() {
                       {widthKey && (
                         <i
                           className="column-resizer"
+                          onClick={event => event.stopPropagation()}
                           onMouseDown={(event) =>
                             beginResize(widthKey, event)
                           }
@@ -2388,6 +2404,7 @@ export default function App() {
                       filter={filter}
                       view={view}
                       onAdd={() => setNewOpen(true)}
+                      onResetFilters={hasListFilters ? resetListFilters : undefined}
                     />
                   ) : (
                     visible.map((task) => (
@@ -2486,7 +2503,7 @@ export default function App() {
                   task={activeTask}
                   onClose={() => setShowDetails(false)}
                   notify={notify}
-                  selectedCount={selected.size}
+                  selectedCount={visibleSelection.ids.size}
                   onOpenProxySettings={() => {
                     setSettingsOpen(true);
                   }}
@@ -2553,10 +2570,18 @@ export default function App() {
               setNewOpen(false);
               setInitialUrlFromClipboard("");
               setDroppedTorrent(null);
-              setSelected(new Set([taskId]));
-              requestShowDetails(true);
-              setView("main");
-              setFilter("all");
+              focusWorkspaceTask(taskId);
+            }}
+            notify={notify}
+          />
+        )}
+        {lanDropOpen && (
+          <LanDropModal
+            onClose={() => setLanDropOpen(false)}
+            onOpenNewTask={(links) => {
+              setLanDropOpen(false);
+              setInitialUrlFromClipboard(links.join("\n"));
+              setNewOpen(true);
             }}
             notify={notify}
           />
@@ -2630,38 +2655,28 @@ export default function App() {
           />
         )}
         {aboutOpen && (
-          <Modal
-            title={t("app.about")}
+          <AboutModal
+            settings={settings}
+            detectedUpdate={detectedUpdate}
+            onUpdateDetected={setDetectedUpdate}
+            onOpenUpdateModal={() => {
+              setAboutOpen(false);
+              setUpdateModalOpen(true);
+            }}
+            onToggleAutoCheck={async (enabled) => {
+              const next = { ...settings, auto_check_app_update: enabled };
+              try {
+                if (isDesktop()) {
+                  await api.saveSettings(next);
+                }
+                setSettings(next);
+              } catch (error) {
+                notify(String(error), "error");
+              }
+            }}
+            onNotify={notify}
             onClose={() => setAboutOpen(false)}
-            style={{ width: "290px" }}
-          >
-            <div className="about-dialog-content">
-              <div className="about-logo">
-                <CatDownloadMark />
-              </div>
-              <h3>{t("app.nameFull")}</h3>
-              <p className="about-version">{t("app.versionNumber")}</p>
-              <p className="about-desc">
-                {t("app.aboutDescLine1")}
-                <br />
-                {t("app.aboutDescLine2")}
-              </p>
-              <div className="about-links">
-                <button
-                  className="about-link-btn"
-                  onClick={() =>
-                    void openUrl(
-                      "https://github.com/maobukeai/maobu-fetch"
-                    )
-                  }
-                >
-                  <ExternalLink size={10} />
-                  <span>{t("app.projectHome")}</span>
-                </button>
-              </div>
-              <p className="about-copyright">{t("app.copyright")}</p>
-            </div>
-          </Modal>
+          />
         )}
 
         {renameTarget && (
@@ -2679,10 +2694,6 @@ export default function App() {
           <RefreshUrlDialog
             task={refreshUrlTarget}
             onClose={() => setRefreshUrlTarget(null)}
-            onRefreshed={(updated) => {
-              setRefreshUrlTarget(null);
-              notify(t("dialogs.urlRefreshed") || "下载链接已更新", "ok");
-            }}
             notify={notify}
           />
         )}

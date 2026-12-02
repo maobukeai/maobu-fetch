@@ -43,6 +43,7 @@ mod bt_creation;
 pub mod category_rules;
 mod cloud_network;
 mod cloud_content;
+mod cloud_refresh;
 mod cloud_shares;
 pub mod completion_action;
 pub mod diagnose;
@@ -50,8 +51,10 @@ pub mod duplicate;
 pub mod filename_cleanup;
 mod history;
 mod task_publication;
+mod telegram_import;
 pub(crate) use task_publication::record_task_publication;
 mod http_progress;
+pub(crate) mod http_preview;
 mod http_redirect;
 mod http_response;
 mod http_segments;
@@ -64,11 +67,16 @@ mod retry_policy;
 mod transport_budget;
 mod worker_lifecycle;
 pub(crate) use cloud_network::cloud_request_context;
+mod media_access;
+use media_access::MediaAccess;
+#[cfg(target_os = "android")]
+mod mobile_queue;
 mod media_publication;
 mod media_source;
 mod redaction;
 mod startup_recovery;
 mod temp_layout;
+pub(crate) mod orphan_cache;
 use startup_recovery::execute_selfcheck;
 mod file_integrity;
 mod file_publication;
@@ -79,7 +87,9 @@ mod notifications;
 use notifications::{completion_notification, failure_notification};
 mod part_cleanup;
 pub(crate) use file_publication::{publish_file_atomically, replace_file_atomically};
-pub(crate) use part_cleanup::{clear_task_parts, remove_task_temp_dir_safely};
+pub(crate) use part_cleanup::{delete_http_task_files, remove_task_temp_dir_safely};
+#[cfg(test)]
+use part_cleanup::clear_task_parts;
 #[cfg(test)]
 mod http_stream_tests;
 #[cfg(all(test, windows))]
@@ -147,15 +157,18 @@ pub struct DownloadManager {
     settings_operation: Mutex<()>,
     client: RwLock<reqwest::Client>,
     controls: Mutex<HashMap<String, Arc<worker_lifecycle::WorkerControl>>>,
+    pub(crate) http_previews: http_preview::Registry,
     task_operations: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub(crate) task_runtime: RwLock<HashMap<String, Arc<RuntimeTaskOptions>>>,
     path_reservation: Mutex<()>,
     power_action: Mutex<PowerActionRuntime>,
     dispatcher: Notify,
     shutting_down: AtomicBool,
-    bandwidth_allocation: Mutex<()>,
+    bandwidth_allocation: Mutex<Option<u64>>,
     pub(crate) app: AppHandle,
     pub(crate) bandwidth_scheduler: BandwidthScheduler,
+    #[cfg(test)]
+    pub(super) quark_refresh_fixture: RwLock<Option<String>>,
     /// 进程内纯 Rust librqbit 会话与稳定任务绑定。
     pub bt: crate::bt::BtEngine,
 }
@@ -173,15 +186,18 @@ impl DownloadManager {
             settings_operation: Mutex::new(()),
             client: RwLock::new(client),
             controls: Mutex::new(HashMap::new()),
+            http_previews: http_preview::Registry::default(),
             task_operations: Mutex::new(HashMap::new()),
             task_runtime: RwLock::new(HashMap::new()),
             path_reservation: Mutex::new(()),
             power_action: Mutex::new(PowerActionRuntime::default()),
             dispatcher: Notify::new(),
             shutting_down: AtomicBool::new(false),
-            bandwidth_allocation: Mutex::new(()),
+            bandwidth_allocation: Mutex::new(None),
             app,
             bandwidth_scheduler: BandwidthScheduler::new(bandwidth_limit),
+            #[cfg(test)]
+            quark_refresh_fixture: RwLock::new(None),
             bt: crate::bt::BtEngine::with_data_dir(bt_data_dir),
         });
         // Mark every Downloading task as Interrupted and validate shard files
@@ -213,7 +229,19 @@ impl DownloadManager {
         path: &str,
         destination: &str,
     ) -> Result<Vec<DownloadTask>, String> {
-        let requests = crate::task_transfer::import_requests(path, destination).await?;
+        Ok(self.import_task_file(path, destination).await?.tasks)
+    }
+
+    pub(crate) async fn import_task_file(
+        self: &SharedManager,
+        path: &str,
+        destination: &str,
+    ) -> Result<crate::task_transfer::portable_tasks::Import, String> {
+        use crate::task_transfer::{self, portable_tasks, TaskImportFile};
+        let requests = match task_transfer::import_requests(path, destination).await? {
+            TaskImportFile::Legacy(requests) => requests,
+            TaskImportFile::Portable(items) => return portable_tasks::restore(self, &items, Some(destination)).await,
+        };
         let mut imported = Vec::with_capacity(requests.len());
         for (index, request) in requests.into_iter().enumerate() {
             match self.add(request).await {
@@ -227,7 +255,7 @@ impl DownloadManager {
                 }
             }
         }
-        Ok(imported)
+        Ok(portable_tasks::Import { tasks: imported, ..Default::default() })
     }
     pub async fn settings(&self) -> AppSettings {
         self.settings.read().await.clone()
@@ -260,19 +288,8 @@ impl DownloadManager {
         }
         *self.client.write().await = new_client;
         *self.settings.write().await = settings.clone();
-        // 分时段限速（2026-08-17）：立即按当前本地时间应用生效限速，
-        // 而不是等下一次窗口轮询；aria2 同步也使用同一生效值。
-        // 非 Windows 环境 local_minute_of_day 返回 None，保持基础限速。
-        let effective = bandwidth::effective_global_limit_kbps(
-            settings.speed_limit_kbps,
-            settings.scheduled_limit.as_ref(),
-            bandwidth::local_minute_of_day(),
-        );
-        // BT 引擎：全局限速/做种策略即时同步（aria2 运行中才生效，未运行时
-        // 由下次启动参数承接）。失败仅记录，不阻断设置保存。
-        let mut bt_settings = settings.clone();
-        bt_settings.speed_limit_kbps = effective;
-        self.bt.apply_settings(&bt_settings).await?;
+        // 保存时立即按设备本地时间为 HTTP 和 BT 重新分配带宽。
+        self.bt.apply_settings(&settings).await?;
         self.rebalance_bandwidth().await?;
         self.dispatcher.notify_waiters();
         let _ = self.app.emit("settings-changed", settings.clone());
@@ -282,25 +299,13 @@ impl DownloadManager {
     }
 
     /// 分时段限速轮询：每 30 秒按本地时间重算生效限速，窗口切换时
-    /// 同步 HTTP 内核调度器与 aria2（§3 全局限速必须覆盖两个内核）。
+    /// 同步 HTTP 和 BT 内核的带宽预算。
     ///
-    /// 生效值未变化时不做任何下发，避免无效 RPC。非 Windows 环境下
-    /// `local_minute_of_day` 返回 `None`，循环空转不干预限速。
+    /// 生效值未变化时沿用当前预算。系统时钟不可用时使用基础限速。
     async fn scheduled_limit_loop(self: Arc<Self>) {
-        let mut applied: Option<u64> = None;
         loop {
-            let settings = self.settings.read().await.clone();
-            let effective = bandwidth::effective_global_limit_kbps(
-                settings.speed_limit_kbps,
-                settings.scheduled_limit.as_ref(),
-                bandwidth::local_minute_of_day(),
-            );
-            if applied != Some(effective) {
-                applied = Some(effective);
-                if let Err(error) = self.rebalance_bandwidth().await {
-                    applied = None;
-                    tracing::error!(error = %redact_sensitive(&error), "同步分时段全局限速失败，下轮重试");
-                }
+            if let Err(error) = self.rebalance_bandwidth_if_limit_changed().await {
+                tracing::error!(error = %redact_sensitive(&error), "同步分时段全局限速失败，下轮重试");
             }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
@@ -367,7 +372,22 @@ impl DownloadManager {
         self.emit_power_action_state(&state);
     }
 
-    pub async fn add(&self, mut request: NewTaskRequest) -> Result<DownloadTask, String> {
+    pub async fn add(&self, request: NewTaskRequest) -> Result<DownloadTask, String> {
+        self.add_with_source_defaults(request, true).await
+    }
+
+    pub(crate) async fn add_from_task_file(
+        &self,
+        request: NewTaskRequest,
+    ) -> Result<DownloadTask, String> {
+        self.add_with_source_defaults(request, false).await
+    }
+
+    async fn add_with_source_defaults(
+        &self,
+        mut request: NewTaskRequest,
+        use_source_defaults: bool,
+    ) -> Result<DownloadTask, String> {
         canonicalize_headers(&mut request.headers);
         let parsed = Url::parse(request.url.trim())
             .map_err(|_| "请输入有效的 HTTP/HTTPS 链接".to_string())?;
@@ -376,7 +396,7 @@ impl DownloadManager {
         }
         // Task 36：URL 解析出域名后尝试匹配任务模板，命中则套用未由用户显式设置的字段。
         // 模板查询失败按"无模板命中"处理，不阻断任务创建（与分类规则一致的安全回退）。
-        if let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) {
+        if let Some(host) = parsed.host_str().filter(|_| use_source_defaults).map(str::to_ascii_lowercase) {
             if let Ok(templates) = self.store.task_template_list().await {
                 if let Some(template) = match_template(&host, &templates) {
                     apply_template_to_request(template, &mut request);
@@ -508,7 +528,7 @@ impl DownloadManager {
         };
 
         // PikPak 裸直链自动注入 Referer 和元数据
-        if task.cloud_refresh.is_none() {
+        if use_source_defaults && task.cloud_refresh.is_none() {
             if let Some(meta) = crate::pikpak::parse_pikpak_direct_link_meta(&task.url) {
                 if !task.headers.contains_key("Referer") {
                     task.headers
@@ -520,6 +540,7 @@ impl DownloadManager {
                     file_id: meta.file_id,
                     pass_code_token: None,
                     device_id: None,
+                    quark: None,
                 });
             }
         }
@@ -620,10 +641,38 @@ impl DownloadManager {
     }
 
     pub async fn action(self: &SharedManager, id: &str, action: &str) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        let start_scheduled_now = action == "start-scheduled-now";
+        #[cfg(target_os = "android")]
+        let action = if start_scheduled_now { "resume" } else { action };
         let operation = self.task_operation(id).await;
         let _guard = operation.lock().await;
         if action == "finish-recording" {
             return self.finish_recording_locked(id).await;
+        }
+        let status = {
+            let current = self.store.get_task(id).await?.ok_or("任务不存在")?;
+            #[cfg(target_os = "android")]
+            if start_scheduled_now
+                && (current.scheduled_at.is_none()
+                    || !matches!(current.status, TaskStatus::Scheduled | TaskStatus::Paused))
+            {
+                return Err("任务的计划已变化，请返回计划列表查看最新状态".into());
+            }
+            current.status
+        };
+        if status == TaskStatus::Completed && matches!(action, "pause" | "cancel" | "resume" | "retry") {
+            return Ok(());
+        }
+        if status == TaskStatus::Downloading && matches!(action, "resume" | "retry")
+            && self.controls.lock().await.contains_key(id)
+        {
+            return Ok(());
+        }
+        if status == TaskStatus::Verifying
+            && matches!(action, "pause" | "resume" | "cancel" | "retry")
+        {
+            return Err("文件正在校验，请等待校验完成后操作".into());
         }
         if matches!(
             action,
@@ -631,15 +680,18 @@ impl DownloadManager {
         ) {
             self.stop_worker_with_policy(id, false).await?;
         }
-        let Some(mut task) = self.store.get_task(id).await? else {
-            return Err("任务不存在".into());
-        };
+        let mut task = self.store.get_task(id).await?.ok_or("任务不存在")?;
+        if task.source == telegram_import::SOURCE
+            && matches!(action, "resume" | "retry" | "redownload" | "clear-shards")
+        {
+            return self.recover_telegram_import(&task).await;
+        }
         if task.status == TaskStatus::Verifying
             && matches!(action, "pause" | "resume" | "cancel" | "retry")
         {
             return Err("文件正在校验，请等待校验完成后操作".into());
         }
-        if task.status == TaskStatus::Completed && matches!(action, "pause" | "cancel" | "resume") {
+        if task.status == TaskStatus::Completed && matches!(action, "pause" | "cancel" | "resume" | "retry") {
             return Ok(());
         }
         let bt_removal =
@@ -664,9 +716,6 @@ impl DownloadManager {
                 }
             }
             "resume" | "retry" => {
-                if matches!(task.status, TaskStatus::Completed) && action == "resume" {
-                    return Ok(());
-                }
                 // Task 32.2：用户从 PausedByMetered 手动恢复，标记 user_resumed_after_metered，
                 // 阻止定时检查在本次计量网络会话内再次自动暂停。
                 // 标记会在网络变为非计量时由 clear_user_resumed_after_metered 清零。
@@ -684,7 +733,6 @@ impl DownloadManager {
                     };
                     let joined = Path::new(&default_dir).join(&task.destination);
                     task.destination = normalize_directory(&joined.to_string_lossy());
-                    let _ = self.store.upsert_task(&task).await;
                 }
                 if was_paused_by_low_disk {
                     let available_opt = precheck::check_disk_space(&task.destination);
@@ -707,17 +755,22 @@ impl DownloadManager {
                         }
                     }
                 }
+                #[cfg(target_os = "android")]
+                if start_scheduled_now {
+                    task.scheduled_at = None;
+                }
                 task.status = if task.scheduled_at.is_some_and(|time| time > now()) {
                     TaskStatus::Scheduled
                 } else {
                     TaskStatus::Queued
                 };
+                task.completed_at = None;
                 task.error = None;
                 task.active_connections = 0;
                 if action == "retry" {
                     task.retry_count = 0;
-                    if task.media.is_some() {
-                        task.media = None;
+                    if let Some(selection) = task.media.as_mut().filter(|s| !cfg!(target_os="android") || s.extractor.as_deref() != Some("native-track-pair")) {
+                        selection.url = None;
                     }
                 }
                 if was_paused_by_metered {
@@ -832,9 +885,40 @@ impl DownloadManager {
         let operation = self.task_operation(id).await;
         let _guard = operation.lock().await;
         self.stop_worker(id).await?;
+        let task = self.store.get_task(id).await?;
+        self.remove_task_after_stop(id, task, delete_file).await
+    }
 
+    #[cfg(target_os = "android")]
+    pub(crate) async fn remove_completed_record(
+        self: &SharedManager,
+        id: &str,
+        completed_at: Option<u64>,
+    ) -> Result<bool, String> {
+        let operation = self.task_operation(id).await;
+        let _guard = operation.lock().await;
+        let is_confirmed = |task: &DownloadTask| {
+            task.status == TaskStatus::Completed && task.completed_at == completed_at
+        };
+        if !self.store.get_task(id).await?.as_ref().is_some_and(is_confirmed) {
+            return Ok(false);
+        }
+        self.stop_worker(id).await?;
+        let Some(task) = self.store.get_task(id).await?.filter(is_confirmed) else {
+            return Ok(false);
+        };
+        self.remove_task_after_stop(id, Some(task), false).await?;
+        Ok(true)
+    }
+
+    async fn remove_task_after_stop(
+        self: &SharedManager,
+        id: &str,
+        task: Option<DownloadTask>,
+        delete_file: bool,
+    ) -> Result<(), String> {
         let mut bt_removal = None;
-        if let Some(task) = self.store.get_task(id).await? {
+        if let Some(task) = task {
             if task.task_kind == TaskKind::Bt {
                 let task = if delete_file {
                     crate::task_file_actions::resolved_task(self, id).await?
@@ -849,16 +933,8 @@ impl DownloadManager {
                 if delete_file {
                     crate::bt::delete_task_files(&task).await?;
                 }
-            } else {
-                // 仅删除记录时保留用户文件与全部恢复数据。
-                if delete_file && is_safe_path_component(&task.file_name) {
-                    let path = PathBuf::from(&task.destination).join(&task.file_name);
-                    file_integrity::remove_optional_file(&path).await?;
-                }
-                if delete_file {
-                    self.clear_parts(&task).await?;
-                    crate::media::cleanup_task_workspace(&task).await?;
-                }
+            } else if delete_file {
+                delete_http_task_files(&task, &self.store).await?;
             }
         }
 
@@ -880,6 +956,8 @@ impl DownloadManager {
 
         let mut bt_removal = None;
         if let Some(mut task) = self.store.get_task(id).await? {
+            let retain_output = !delete_file && task.task_kind == TaskKind::Http
+                && (task.status == TaskStatus::Completed || self.store.retained_archive_output(&task).await? == Some(true));
             if task.task_kind == TaskKind::Bt {
                 let task = if delete_file {
                     crate::task_file_actions::resolved_task(self, id).await?
@@ -894,16 +972,8 @@ impl DownloadManager {
                 if delete_file {
                     crate::bt::delete_task_files(&task).await?;
                 }
-            } else {
-                // 仅删除记录时保留用户文件与全部恢复数据。
-                if delete_file && is_safe_path_component(&task.file_name) {
-                    let path = PathBuf::from(&task.destination).join(&task.file_name);
-                    file_integrity::remove_optional_file(&path).await?;
-                }
-                if delete_file {
-                    self.clear_parts(&task).await?;
-                    crate::media::cleanup_task_workspace(&task).await?;
-                }
+            } else if delete_file {
+                delete_http_task_files(&task, &self.store).await?;
             }
 
             task.status = TaskStatus::Cancelled;
@@ -913,7 +983,7 @@ impl DownloadManager {
             task.speed = 0;
             task.eta_seconds = None;
             task.active_connections = 0;
-            self.store.upsert_task(&task).await?;
+            self.store.save_archive(&task, retain_output).await?;
             self.emit_task("updated", &task);
             self.dispatcher.notify_waiters();
         }
@@ -1041,50 +1111,61 @@ impl DownloadManager {
         Ok(task)
     }
 
-    /// Task 21.2：重命名任务文件名。
-    ///
-    /// 仅 `Queued`（等待中）状态可重命名。其他状态返回 "任务已开始，无法重命名"。
-    /// 校验文件名合法性（非空、无非法字符、无路径分隔符、长度 ≤ 255）后，
-    /// 检查目标目录下是否已存在同名文件或 `.lumaget` 临时文件，存在则拒绝。
-    /// 不修改磁盘上的文件——`Queued` 状态尚未创建任何分片或目标文件。
+    /// 桌面端仅允许为排队任务改名。
     pub async fn rename(&self, id: &str, new_filename: &str) -> Result<DownloadTask, String> {
+        validate_rename_filename(new_filename.trim())?;
+        self.rename_task(id, new_filename.trim(), false).await
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) async fn rename_inactive(&self, id: &str, new_filename: &str) -> Result<DownloadTask, String> {
+        self.rename_task(id, new_filename.trim(), true).await
+    }
+
+    async fn rename_task(&self, id: &str, name: &str, allow_inactive: bool) -> Result<DownloadTask, String> {
         let operation = self.task_operation(id).await;
         let _guard = operation.lock().await;
-        let trimmed = new_filename.trim();
-        if let Err(reason) = validate_rename_filename(trimmed) {
-            return Err(reason);
-        }
-
-        let Some(mut task) = self.store.get_task(id).await? else {
-            return Err("任务不存在".into());
-        };
-        if task.status != TaskStatus::Queued {
+        let task = self.store.get_task(id).await?.ok_or("任务不存在")?;
+        if !allow_inactive && task.status != TaskStatus::Queued {
             return Err("任务已开始，无法重命名".into());
         }
-        // 同名检查（不区分大小写，匹配 Windows 文件系统语义）
-        let target_path = PathBuf::from(&task.destination).join(trimmed);
-        if target_path.exists() {
-            return Err(format!("目标目录已存在同名文件：{trimmed}"));
+        if self.controls.lock().await.contains_key(id)
+            || matches!(task.status, TaskStatus::Downloading | TaskStatus::Verifying | TaskStatus::WaitingNetwork)
+        {
+            return Err("任务正在进行中，请先暂停后再重命名".into());
         }
-        let temp_path = PathBuf::from(format!("{}.lumaget", target_path.to_string_lossy()));
-        if temp_path.exists() {
-            return Err(format!("目标目录已存在同名临时文件：{trimmed}"));
+        if task.status == TaskStatus::Queued {
+            if allow_inactive {
+                validate_rename_filename(name)?;
+            }
+        } else {
+            if task.status == TaskStatus::Completed {
+                return Err("任务已完成，无法修改原文件名，可使用「另存到手机」".into());
+            }
+            if task.task_kind == TaskKind::Bt {
+                return Err("BT 任务开始后暂不支持重命名".into());
+            }
+            crate::task_transfer::portable_tasks::validate_filename(name)?;
         }
-        // 同目录其他任务若已使用该文件名，也拒绝（避免两条 Queued 任务争抢同一目标路径）
+        let _reservation = self.path_reservation.lock().await;
+        let directory = Path::new(&task.destination);
+        if directory.join(name).exists() {
+            return Err(format!("目标目录已存在同名文件：{name}"));
+        }
+        if directory.join(format!("{name}.lumaget")).exists() {
+            return Err(format!("目标目录已存在同名临时文件：{name}"));
+        }
         for other in self.store.list_tasks().await? {
-            if other.id == task.id {
-                continue;
-            }
-            if other.destination == task.destination
-                && other.file_name.eq_ignore_ascii_case(trimmed)
+            if other.id != task.id && other.destination == task.destination
+                && other.file_name.eq_ignore_ascii_case(name)
             {
-                return Err(format!("另一任务已使用该文件名：{trimmed}"));
+                return Err(format!("另一任务已使用该文件名：{name}"));
             }
         }
-
-        task.file_name = trimmed.to_string();
-        task.category = category(&task.file_name);
-        self.store.upsert_task(&task).await?;
+        if task.task_kind == TaskKind::Http {
+            temp_layout::preserve_for_rename(&task, &self.store).await?;
+        }
+        let task = self.store.rename_task_output(id, name, &category(name)).await?;
         self.emit_task("updated", &task);
         self.dispatcher.notify_waiters();
         Ok(task)
@@ -1100,29 +1181,63 @@ impl DownloadManager {
         new_url: &str,
         headers: Option<HashMap<String, String>>,
     ) -> Result<DownloadTask, String> {
+        self.refresh_url_with_header_updates(id, new_url, headers, None).await
+    }
+
+    pub async fn refresh_url_with_header_updates(
+        &self,
+        id: &str,
+        new_url: &str,
+        headers: Option<HashMap<String, String>>,
+        header_updates: Option<HashMap<String, String>>,
+    ) -> Result<DownloadTask, String> {
         let trimmed_url = new_url.trim();
         if trimmed_url.is_empty() {
             return Err("下载地址不能为空".into());
         }
-        if !trimmed_url.starts_with("http://")
-            && !trimmed_url.starts_with("https://")
-            && !trimmed_url.starts_with("magnet:?")
-        {
-            return Err("仅支持 http://、https:// 或 magnet:? 链接".into());
+        let target = Url::parse(trimmed_url).map_err(|_| "请输入有效的 HTTP(S) 下载链接")?;
+        if !matches!(target.scheme(), "http" | "https") || target.host_str().is_none()
+            || !target.username().is_empty() || target.password().is_some() {
+            return Err("请输入有效且不含账号密码的 HTTP(S) 下载链接".into());
         }
 
+        let operation = self.task_operation(id).await;
+        let _guard = operation.lock().await;
         let Some(mut task) = self.store.get_task(id).await? else {
             return Err("任务不存在".into());
         };
 
-        if matches!(task.status, TaskStatus::Downloading | TaskStatus::Verifying) {
+        if task.task_kind == TaskKind::Bt {
+            return Err("BT 任务不能更换下载链接，请新建磁力或种子任务".into());
+        }
+        if task.status == TaskStatus::Completed {
+            return Err("任务已完成，请新建任务下载其他链接".into());
+        }
+        if matches!(task.status, TaskStatus::Downloading | TaskStatus::Verifying | TaskStatus::WaitingNetwork)
+            || self.controls.lock().await.contains_key(id)
+        {
             return Err("任务正在下载或校验中，请先暂停任务后再刷新链接".into());
         }
 
-        task.url = trimmed_url.to_string();
-        if let Some(h) = headers {
-            task.headers = h;
+        if task.body.is_some() && !Url::parse(&task.url).is_ok_and(|source| source.origin() == target.origin()) {
+            return Err("含请求正文的任务不能跨站点换链，请重新创建下载任务".into());
         }
+        task.headers = headers.unwrap_or_else(|| request_headers::retarget(&task.headers, &task.url, trimmed_url));
+        canonicalize_headers(&mut task.headers);
+        if let Some(updates) = header_updates {
+            request_headers::merge_refresh_updates(&mut task.headers, updates, &target)?;
+        }
+        if task.url != trimmed_url {
+            if cloud_refresh::quark_details(&task).is_some() {
+                task.cloud_refresh = None;
+            }
+            task.final_url = None;
+            task.response_status = None;
+            if let Some(selection) = &mut task.media {
+                selection.url = None;
+            }
+        }
+        task.url = trimmed_url.to_string();
         // 清理历史错误，重置为暂停状态以待用户恢复
         task.error = None;
         task.status = TaskStatus::Paused;
@@ -1154,6 +1269,7 @@ impl DownloadManager {
             return Ok(false);
         };
         match meta.platform.as_str() {
+            "quark" => self.refresh_quark_link(task, &meta, cancel).await,
             "pikpak" => {
                 // 沿用首次解析的设备指纹；缺失时生成并固化，后续刷新保持一致
                 let device_id = meta
@@ -1457,8 +1573,11 @@ impl DownloadManager {
         let active_count = self.controls.lock().await.len();
         let all_tasks = self.store.list_tasks().await?;
 
-        let yt_dlp_available = crate::media_tools::resolve_yt_dlp(&self.app, &settings).is_some();
-        let ffmpeg_available = crate::media_tools::resolve_ffmpeg(&self.app, &settings).is_some();
+        // Android resolves media choices before queueing and uses its native transfer paths.
+        let yt_dlp_available = cfg!(target_os = "android")
+            || crate::media_tools::resolve_yt_dlp(&self.app, &settings).is_some();
+        let ffmpeg_available = cfg!(target_os = "android")
+            || crate::media_tools::resolve_ffmpeg(&self.app, &settings).is_some();
 
         Ok(compute_wait_reason(
             &task,
@@ -1482,23 +1601,19 @@ impl DownloadManager {
     }
 
     async fn evaluate_power_action(&self) -> Result<(), String> {
-        let (phase, target_ids) = {
-            let runtime = self.power_action.lock().await;
-            (runtime.state.phase, runtime.target_ids.clone())
-        };
-        if phase == PowerActionPhase::Idle || target_ids.is_empty() {
+        let mut runtime = self.power_action.lock().await;
+        if runtime.state.phase == PowerActionPhase::Idle || runtime.target_ids.is_empty() {
             return Ok(());
         }
         let tasks = self.store.list_tasks().await?;
         let statuses: HashMap<_, _> = tasks
             .into_iter()
-            .filter(|task| target_ids.contains(&task.id))
+            .filter(|task| runtime.target_ids.contains(&task.id))
             .map(|task| (task.id, task.status))
             .collect();
-        let decision = power_action_decision(&target_ids, &statuses);
+        let decision = power_action_decision(&runtime.target_ids, &statuses);
         let current = now();
         let mut execute = None;
-        let mut runtime = self.power_action.lock().await;
         let previous = runtime.state.clone();
         match decision {
             PowerActionDecision::Waiting => {
@@ -1561,29 +1676,16 @@ impl DownloadManager {
         if active >= concurrent_downloads {
             return Ok(());
         }
-        let current = now();
-        let mut candidates: Vec<_> = self
-            .store
-            .list_tasks()
-            .await?
-            .into_iter()
-            .filter(|task| {
-                task.status == TaskStatus::Queued
-                    || (task.status == TaskStatus::Scheduled
-                        && task.scheduled_at.is_some_and(|t| t <= current))
-            })
-            .collect();
-        sort_download_candidates(&mut candidates);
-        for task in candidates.into_iter().take(concurrent_downloads - active) {
-            self.spawn_worker(task).await;
+        for id in self.store.dispatch_candidates(now(), concurrent_downloads - active).await? {
+            self.spawn_worker(&id).await;
         }
         Ok(())
     }
 
-    async fn spawn_worker(self: &SharedManager, mut task: DownloadTask) {
-        let operation = self.task_operation(&task.id).await;
+    async fn spawn_worker(self: &SharedManager, id: &str) {
+        let operation = self.task_operation(id).await;
         let _guard = operation.lock().await;
-        task = match self.store.get_task(&task.id).await {
+        let mut task = match self.store.get_task(id).await {
             Ok(Some(current))
                 if current.status == TaskStatus::Queued
                     || (current.status == TaskStatus::Scheduled
@@ -1604,7 +1706,9 @@ impl DownloadManager {
                 "磁盘空间不足（可用 {} 字节，需要 {} 字节），已自动暂停",
                 available, required
             ));
-            let _ = self.store.upsert_task(&task).await;
+            if !self.save_worker_state(&mut task).await {
+                return;
+            }
             self.emit_task("updated", &task);
             let _ = self.app.emit(
                 "merge-blocked-by-low-disk",
@@ -1640,7 +1744,12 @@ impl DownloadManager {
         task.error = None;
         // 只有实际数据响应开始后才报告活动连接；解析与磁力元数据阶段保持未知/0。
         task.active_connections = 0;
-        let _ = self.store.upsert_task(&task).await;
+        if !self.save_worker_state(&mut task).await {
+            self.controls.lock().await.remove(id);
+            self.task_runtime.write().await.remove(id);
+            control.finish();
+            return;
+        }
         self.emit_task("updated", &task);
         if let Err(error) = self.rebalance_bandwidth().await {
             self.controls.lock().await.remove(&task.id);
@@ -1759,9 +1868,13 @@ impl DownloadManager {
                     };
                     match committed {
                         Ok(Some(current)) => finished = current,
-                        Ok(None) => break,
+                        Ok(None) => {
+                            attempt_token.cancel();
+                            break;
+                        }
                         Err(error) => {
                             tracing::error!(task_id = %id, error = %redact_sensitive(&error), "完成文件已保存，但提交任务完成状态失败");
+                            attempt_token.cancel();
                             let _ = manager.app.emit(
                                 "notification-error",
                                 "完成文件已保存，但任务状态保存失败，请检查磁盘或数据库权限",
@@ -1771,6 +1884,7 @@ impl DownloadManager {
                     }
                     if needs_file_verify {
                         if let Err(error) = manager.verify_checksum(&id).await {
+                            attempt_token.cancel();
                             tracing::warn!(task_id = %id, error = %redact_sensitive(&error), "下载完成后的校验失败");
                             if let Ok(Some(failed)) = manager.store.get_task(&id).await {
                                 if failed.status == TaskStatus::Failed {
@@ -1864,7 +1978,7 @@ impl DownloadManager {
 
                                 task.status = TaskStatus::Downloading;
                                 task.error = Some(format!(
-                                    "下载直链已过期，已自动刷新（第 {} 次），正在续传",
+                                    "下载直链已不可用，已自动刷新（第 {} 次），正在重新验证文件",
                                     link_refreshes
                                 ));
                                 task.speed = 0;
@@ -2017,7 +2131,7 @@ impl DownloadManager {
                     task.retry_count = attempt;
                     task.active_connections = 0;
                     task.status = TaskStatus::Downloading;
-                    if let Some(selection) = task.media.as_mut() {
+                    if let Some(selection) = task.media.as_mut().filter(|s| !cfg!(target_os="android") || s.extractor.as_deref() != Some("native-track-pair")) {
                         selection.url = None;
                     }
                     task.error = Some(format!("{}，将在稍后重试", error));
@@ -2072,17 +2186,19 @@ impl DownloadManager {
         }
     }
 
-    async fn download_once(
+    async fn download_attempt(
         self: SharedManager,
         mut task: DownloadTask,
         token: CancellationToken,
+        access: MediaAccess,
     ) -> Result<DownloadTask, String> {
         if let Some(completed) = task_publication::recover(&task, &token).await? {
             return Ok(completed);
         }
         self.resolve_cloud_share_task(&mut task, &token).await?;
 
-        let automatic_name = self.store.get_task_name_intent(&task.id).await? == Some(false);
+        let name_intent = self.store.get_task_name_intent(&task.id).await?;
+        let automatic_name = name_intent == Some(false);
         let baidu_browser_file = cloud_content::is_baidu_browser_download(&task);
         let baidu_direct_file = task.media.is_none()
             && !cloud_shares::is_raw_share_url(&task.url)
@@ -2091,6 +2207,7 @@ impl DownloadManager {
         let detected_platform = crate::media_platforms::detect_platform(&task.url);
         let platform = if baidu_browser_file
             || baidu_direct_file
+            || is_listed_pan123_attachment(&task)
             || should_skip_browser_media_probe(&task, detected_platform)
         {
             crate::media_platforms::MediaPlatform::Unknown
@@ -2123,14 +2240,12 @@ impl DownloadManager {
                         | "gif"
                 )
             });
+        let has_selected_url = task.media.as_ref().and_then(|m|m.url.as_deref()).is_some_and(|u| !u.is_empty());
         if platform != crate::media_platforms::MediaPlatform::Unknown
-            && (task.media.is_none()
-                || !has_media_ext
-                || task.file_name == "download"
-                || task.file_name.is_empty())
+            && !has_selected_url && (task.media.is_none() || !has_media_ext || task.file_name == "download" || task.file_name.is_empty())
         {
-            let settings = self.settings().await;
-            inject_media_credentials(&mut task, &self.store).await;
+            let settings = self.media_access_settings(access).await;
+            inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
             match crate::media::probe_for_task(&self.app, &settings, &task, &token, self.as_ref())
                 .await
             {
@@ -2148,6 +2263,16 @@ impl DownloadManager {
                         {
                             crate::media::select_original_file_format(&media)
                                 .map_err(|error| format!("MEDIA_PROBE_ERROR:{error}"))?
+                        } else if matches!(media.extractor.as_deref(),Some("FxEmbed"|"TikTokPublic"|"KuaishouPublic"|"XiguaPublic"|"WeiboPublic"|"TelegramPublic")) {
+                            if media.extractor.as_deref()==Some("FxEmbed") && media.formats.iter().any(|f| !f.id.starts_with("fx-1-")) {
+                                return Err("此 X 帖包含多个媒体，请先分析并选择要下载的文件".into());
+                            }
+                            let missing = if media.extractor.as_deref() == Some("TelegramPublic") {
+                                "这条 Telegram 消息没有可下载的公开视频"
+                            } else {
+                                "此帖子没有可下载的完整视频原片"
+                            };
+                            crate::media::public_original(&media.formats).ok_or(missing)?
                         } else if media.media_type == crate::models::MediaType::Audio {
                             media
                                 .formats
@@ -2225,13 +2350,16 @@ impl DownloadManager {
             }
         }
 
-        if task.media.is_some() && task.downloaded_bytes == 0 && task.segments.is_empty() && !live_recording::is_native_hls(&task) {
-            inject_media_credentials(&mut task, &self.store).await;
+        if live_recording::use_selected_live_source(&mut task)? {
+            self.store.upsert_task(&task).await?;
+        }
+        if task.media.is_some() && task.downloaded_bytes == 0 && task.segments.is_empty() && !live_recording::is_native_manifest(&task) {
+            inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
             let templates = self.store.platform_naming_template_list().await?;
             if crate::media::need_native_naming_probe(&task, &templates, &self.store).await? {
                 crate::media::probe_for_task(
                     &self.app,
-                    &self.settings().await,
+                    &self.media_access_settings(access).await,
                     &task,
                     &token,
                     self.as_ref(),
@@ -2244,11 +2372,17 @@ impl DownloadManager {
         let mut is_resolved_direct_media = false;
         let media_sel_opt = task.media.clone();
         if let Some(media_sel) = media_sel_opt {
+            let telegram_public = media_sel.extractor.as_deref() == Some("TelegramPublic");
+            if telegram_public {
+                task.source = "telegram".into();
+            }
             // HLS m3u8 流切片需要特定解析器或 FFmpeg 拼接，其他直接 HTTP FLV/MP4 流统一走原生 download_stream。
             let is_m3u8_live = task.url.contains("pull-hls-") || task.url.contains(".m3u8");
-            if !media_sel.requires_ffmpeg && !is_m3u8_live && !live_recording::is_native_hls(&task) {
-                inject_media_credentials(&mut task, &self.store).await;
-                let settings = self.settings().await;
+            if !media_sel.requires_ffmpeg && !is_m3u8_live && !live_recording::is_native_manifest(&task) {
+                let lookup_credentials = access == MediaAccess::Standard
+                    && media_sel.extractor.as_deref() != Some("WeiboPublic");
+                inject_media_credentials(&mut task, &self.store, lookup_credentials).await;
+                let settings = self.media_access_settings(access).await;
 
                 let mut probe_task = task.clone();
                 probe_task.url = media_source::probe_source(
@@ -2299,6 +2433,12 @@ impl DownloadManager {
                 };
 
                 if let Some(purl) = play_url {
+                    let public_headers = media_source::verified_public_headers(media_sel.extractor.as_deref(), &purl)?;
+                    if let Some((ua,referer))=public_headers {
+                        clear_auth_headers(&mut task.headers);
+                        task.headers.insert("User-Agent".into(),ua.into());
+                        task.headers.insert("Referer".into(),referer.into());
+                    }
                     if task.final_url.is_none()
                         && crate::media_platforms::detect_platform(&task.url)
                             != crate::media_platforms::MediaPlatform::Unknown
@@ -2389,18 +2529,21 @@ impl DownloadManager {
                             is_resolved_direct_media = true;
                         }
                     }
-                    if !is_resolved_direct_media && is_douyin_cdn {
+                    if !is_resolved_direct_media && (is_douyin_cdn || public_headers.is_some()) {
                         task.headers = request_headers::retarget(&task.headers, &task.url, &purl);
                         task.url = purl;
                         is_resolved_direct_media = true;
                     }
                 }
             }
+            if telegram_public && !is_resolved_direct_media {
+                return Err("MEDIA_PROBE_ERROR:Telegram 暂未提供可下载的公开视频，请重新解析原帖".into());
+            }
         }
 
-        if task.media.is_some() && !is_resolved_direct_media && !live_recording::is_native_hls(&task) {
+        if task.media.is_some() && !is_resolved_direct_media && !live_recording::is_native_manifest(&task) {
             self.reserve_output_path(&mut task).await?;
-            let settings = self.settings().await;
+            let settings = self.media_access_settings(access).await;
             task.connection_count = effective_connection_count(&settings, task.connection_count);
             task.active_connections = 0;
             self.store.upsert_task(&task).await?;
@@ -2409,8 +2552,8 @@ impl DownloadManager {
             // Cookie/Referer/User-Agent。前端通过 task.headers 显式传入的值优先；
             // 仅当对应头不存在时才用数据库存储值填充。
             // 解密失败时安全降级为"无凭证"，不阻塞下载。
-            inject_media_credentials(&mut task, &self.store).await;
-            let settings = self.settings().await;
+            inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
+            let settings = self.media_access_settings(access).await;
             // Task 43：加载平台命名模板列表传给 media::download。
             // 加载失败时降级为空列表（不应用任何模板），不阻塞下载。
             let naming_templates = self
@@ -2437,18 +2580,38 @@ impl DownloadManager {
             }
             return download_res;
         }
-        if task.media.is_some() && task.downloaded_bytes == 0 && task.segments.is_empty() && !live_recording::is_native_hls(&task) {
+        if task.media.is_some() && task.downloaded_bytes == 0 && task.segments.is_empty() && !live_recording::is_native_manifest(&task) {
             let templates = self.store.platform_naming_template_list().await?;
             crate::media::prepare_native_output_name(&mut task, &templates, &self.store).await?;
         }
         // 下载使用逐跳请求；共享客户端仍服务于允许自动重定向的独立订阅查询。
         let is_private = is_task_lan_or_tailscale(&task);
         let client = build_task_client_with_redirect_policy(
-            &self.settings().await,
+            &self.media_access_settings(access).await,
             &task,
             reqwest::redirect::Policy::none(),
         )?;
-        inject_media_credentials(&mut task, &self.store).await;
+        let recording = task.media.as_ref().and_then(|m|m.extractor.as_deref()) == Some("native-live-flv");
+        #[cfg(target_os="android")]
+        let native_pair = task.media.as_ref().and_then(|m|m.extractor.as_deref()) == Some("native-track-pair");
+        #[cfg(not(target_os="android"))]
+        let native_pair = false;
+        if recording || native_pair {
+            self.reserve_output_path(&mut task).await?;
+            let temp = temp_layout::ensure_owned(&task, &self.store).await?;
+            let (completed, verified) = crate::m3u8::downloader::download_with(
+                &self, task, &client, &temp, token.clone(), Arc::new(RateLimiter::new()), false,
+                |options, path, _task| {
+                    #[cfg(target_os="android")]
+                    if _task.media.as_ref().and_then(|m|m.extractor.as_deref()) == Some("native-track-pair") {
+                        return Box::pin(crate::track_pair::transfer(options,path,_task));
+                    }
+                    Box::pin(crate::live_flv::transfer(options,path))
+                }
+            ).await?;
+            return self.publish_native_media(completed, &temp, &token, verified).await;
+        }
+        inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
 
         if crate::landisk_zip::is_landisk_batch_task(&task) {
             return self
@@ -2578,19 +2741,21 @@ impl DownloadManager {
         let probe_url = diagnostic_url(probe.url());
         let probe_status = probe.status();
         let probe_is_partial = probe_status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let supports_range = probe_is_partial
+            && matches!(parse_content_range(&probe), Some((0, 0, length)) if length > 0);
 
         task.final_url = Some(probe_url.clone());
         task.response_status = Some(probe_status.as_u16());
         task.content_type =
             header_string(&probe, CONTENT_TYPE).map(|value| truncate_text(value, 256));
-        task.accepts_ranges = Some(probe_is_partial);
+        task.accepts_ranges = Some(supports_range);
 
         let client = if task.proxy_override.is_none()
             && crate::proxy::is_private_or_tailscale_url(&probe_url)
             && !is_private
         {
             let settings = self.settings().await;
-            tracing::info!(task_id = %task.id, probe_url = %probe_url, "探针重定向至局域网/Tailscale 目标，自动切换为直连客户端");
+            tracing::info!(task_id = %task.id, "探针重定向至局域网/Tailscale 目标，自动切换为直连客户端");
             build_task_client_with_redirect_policy(
                 &settings,
                 &task,
@@ -2601,20 +2766,14 @@ impl DownloadManager {
         };
         self.store.upsert_task(&task).await?;
         self.emit_task("updated", &task);
+        cloud_content::validate_response(&task, &probe)?;
         if !probe_status.is_success() && !probe_is_partial {
             return Err(format!("服务器返回 HTTP {}", probe_status));
         }
-        cloud_content::validate_response(&task, &probe)?;
 
-        let is_m3u8_stream = !baidu_browser_file
-            && (task.url.contains(".m3u8")
-                || task.url.contains("pull-hls-")
-                || task.content_type.as_deref().is_some_and(|content_type| {
-                    content_type.contains("mpegurl") || content_type.contains("m3u8")
-                }));
-
-        if is_m3u8_stream {
-            if task.file_name.ends_with(".m3u8")
+        let response_actions = http_response_actions(&task, baidu_browser_file);
+        if response_actions.convert_hls || response_actions.convert_dash {
+            if task.file_name.ends_with(".m3u8") || task.file_name.ends_with(".mpd")
                 || task.file_name == "download"
                 || task.file_name.is_empty()
             {
@@ -2631,7 +2790,7 @@ impl DownloadManager {
                 task.category = category(&task.file_name);
             }
 
-            inject_media_credentials(&mut task, &self.store).await;
+            inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
             self.reserve_output_path(&mut task).await?;
             let temp = temp_layout::ensure_owned(&task, &self.store).await?;
             let task_limiter = Arc::new(crate::manager::RateLimiter::new());
@@ -2641,6 +2800,12 @@ impl DownloadManager {
                 &task,
                 reqwest::redirect::Policy::none(),
             )?;
+            #[cfg(target_os = "android")]
+            if response_actions.convert_dash {
+                let (completed, verified_av_mp4) = crate::dash::download(self.as_ref(), task, &hls_client, &temp,
+                    token.clone(), task_limiter).await?;
+                return self.publish_native_media(completed, &temp, &token, verified_av_mp4).await;
+            }
             let download_res = crate::m3u8::downloader::download_m3u8_task(
                 &self,
                 task.clone(),
@@ -2651,11 +2816,11 @@ impl DownloadManager {
             )
             .await;
 
-            let completed = download_res?;
-            return self.publish_native_media(completed, &temp, &token).await;
+            let (completed, verified_av_mp4) = download_res?;
+            return self.publish_native_media(completed, &temp, &token, verified_av_mp4).await;
         }
 
-        let total = probe_total_bytes(&probe);
+        let total = cloud_refresh::quark_total(&task, probe_total_bytes(&probe))?;
         let etag = header_string(&probe, ETAG);
         let last_modified = header_string(&probe, LAST_MODIFIED);
         // Resume integrity check: if we previously recorded ETag/Last-Modified
@@ -2712,7 +2877,7 @@ impl DownloadManager {
         task.etag = etag;
         task.last_modified = last_modified;
         task.total_bytes = total;
-        if task.file_name == "download" || !task.file_name.contains('.') {
+        if name_intent != Some(true) && response_actions.use_disposition_name {
             if let Some(name) = disposition_name(&probe) {
                 // Task 20: 服务器 Content-Disposition 提供的文件名也属于"未手动编辑"来源，
                 // 应用清理规则后再做 safe_name 规范化。失败时静默回退到 disposition 原始名。
@@ -2743,11 +2908,10 @@ impl DownloadManager {
         self.store.upsert_task(&task).await?;
         self.emit_task("updated", &task);
         // 零成本探针已经通过 GET Range: bytes=0-0 探测过 Range 支持状态：
-        // 1. 若服务端返回 206 Partial Content：已实锤支持 Range 且总长度确切（total > 0），
+        // 1. 只有匹配探针的 206 Content-Range 才能确认 Range 与总长度，
         //    无需发起冗余二次 Range 请求（彻底避免二次请求作废一次性签名/直链）。
         // 2. 若服务端返回 200 OK：服务端忽略 Range 请求并返回了自字节 0 起的完整响应流，
         //    此时不支持 Range，且该 probe 响应流可直接用于单连接流式下载！
-        let supports_range = probe_is_partial && total > 0;
         let initial_stream_response = if !supports_range
             && probe_status == reqwest::StatusCode::OK
             && task.downloaded_bytes == 0
@@ -2776,12 +2940,14 @@ impl DownloadManager {
             && fs::metadata(&temp)
                 .await
                 .is_ok_and(|meta| meta.is_file() && meta.len() == total);
+        let mut preview = None;
         if complete_temp {
             // 上一轮已落盘但发布失败/崩溃：探针已核验资源身份，无需请求 bytes=total- 导致416。
             task.downloaded_bytes = total;
             task.active_connections = 0;
         } else if supports_range && total >= 4 * 1024 * 1024 && connections > 1 {
             let resolved_url = (probe_resolved_url != task.url).then_some(probe_resolved_url.as_str());
+            preview = self.http_previews.begin(&task, &temp, total, &token, Some(&self.app)).await;
             task = self
                 .download_segments(
                     task.clone(),
@@ -2792,9 +2958,15 @@ impl DownloadManager {
                     resolved_url,
                     token.clone(),
                     task_limiter,
+                    preview.as_ref().map(http_preview::Registration::reader),
                 )
                 .await?;
         } else {
+            if !supports_range && has_progress && task.segments.len() > 1
+                && cloud_refresh::quark_details(&task).is_some()
+            {
+                return Err("夸克地址未返回有效的分段范围，已保留原分片，请重试或手动换链".into());
+            }
             task.connection_count = 1;
             task.active_connections = 0;
             task.segments = vec![DownloadSegment {
@@ -2829,8 +3001,9 @@ impl DownloadManager {
             return Err("任务已暂停".into());
         }
         if token.is_cancelled() {
-            return self.publish_native_media(task, &temp, &token).await;
+            return self.publish_native_media(task, &temp, &token, false).await;
         }
+        cloud_refresh::validate_quark_file_size(&task)?;
         let final_output = if output.exists() && task.collision_policy == CollisionPolicy::Rename {
             self.reserve_output_path(&mut task).await?
         } else {
@@ -2854,6 +3027,9 @@ impl DownloadManager {
         )
         .await?;
         file_integrity::validate_regular_file_length(&final_output, task.downloaded_bytes).await?;
+        if let Some(preview) = preview {
+            preview.promote(&final_output).await;
+        }
 
         Ok(task)
     }
@@ -2929,6 +3105,7 @@ impl DownloadManager {
         resolved_url: Option<&str>,
         token: CancellationToken,
         task_limiter: Arc<RateLimiter>,
+        preview: Option<Arc<http_preview::Reader>>,
     ) -> Result<DownloadTask, String> {
         http_segments::download(
             self,
@@ -2940,6 +3117,7 @@ impl DownloadManager {
             resolved_url,
             token,
             task_limiter,
+            preview,
         )
         .await
     }
@@ -3374,6 +3552,29 @@ impl DownloadManager {
     pub(crate) fn emit_task(&self, event: &str, task: &DownloadTask) {
         let mut task = task.clone();
         task.error = task.error.as_deref().map(redact_sensitive);
+        if task.status == TaskStatus::Completed && task.downloaded_bytes > 0 {
+            if let Some(platform) = crate::store::platform_compatibility::detect_platform_key_for_task(&task) {
+                let store = self.store.clone();
+                let app = self.app.clone();
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        if let Ok(Some(updated)) = store
+                            .record_platform_verification_if_needed(
+                                platform,
+                                "download",
+                                "passed",
+                                env!("CARGO_PKG_VERSION"),
+                                "builtin",
+                                "本地真实下载完成",
+                            )
+                            .await
+                        {
+                            let _ = app.emit("platform-compatibility-updated", updated);
+                        }
+                    });
+                }
+            }
+        }
         let _ = self.app.emit(
             &format!("task-{event}"),
             TaskProgressEvent {
@@ -4579,8 +4780,8 @@ pub(crate) fn apply_preset_to_task_fields(
 
 fn validate_settings(s: &AppSettings) -> Result<(), String> {
     retry_policy::validate(&s.default_retry_policy)?;
-    if !matches!(s.completion_notice_seconds, 0 | 15 | 30 | 60) {
-        return Err("完成提醒停留时间请选择 15 秒、30 秒、60 秒或手动关闭".into());
+    if !matches!(s.completion_notice_seconds, 0 | 15 | 30 | 60 | 180) {
+        return Err("完成提醒停留时间请选择 15 秒、30 秒、60 秒、180 秒或手动关闭".into());
     }
     if s.concurrent_downloads == 0 || s.concurrent_downloads > 16 {
         return Err("同时下载任务必须为 1–16".into());
@@ -4660,6 +4861,13 @@ pub(crate) fn build_client_with_redirect_policy(
     s: &AppSettings,
     redirect: reqwest::redirect::Policy,
 ) -> Result<reqwest::Client, String> {
+    client_builder(s, redirect)?.build().map_err(|e| e.to_string())
+}
+
+fn client_builder(
+    s: &AppSettings,
+    redirect: reqwest::redirect::Policy,
+) -> Result<reqwest::ClientBuilder, String> {
     // Task 14: 连接超时由全局默认 RetryPolicy 决定。
     let connection_timeout_secs =
         retry_policy::for_runtime(&s.default_retry_policy).connection_timeout_secs;
@@ -4685,22 +4893,13 @@ pub(crate) fn build_client_with_redirect_policy(
     } else if s.proxy_mode == "none" {
         builder = builder.no_proxy()
     } else if s.proxy_mode == "system" {
-        let eff = crate::proxy::get_effective_system_proxy();
-        if let Some(sys_proxy) = eff {
-            let normalized = crate::proxy::normalize_proxy_scheme(&sys_proxy);
-            match reqwest::Proxy::all(&normalized) {
-                Ok(proxy) => {
-                    builder = builder.proxy(proxy);
-                }
-                Err(_) => {
-                    tracing::error!("build_client 附加系统代理失败");
-                }
-            }
-        } else {
-            tracing::warn!("build_client 未探测到系统代理，无代理可用");
+        match crate::proxy::system_proxy_rule() {
+            Ok(Some(proxy)) => builder = builder.proxy(proxy),
+            Ok(None) => tracing::warn!("build_client 未探测到系统代理，无代理可用"),
+            Err(_) => tracing::error!("build_client 附加系统代理失败"),
         }
     }
-    builder.build().map_err(|e| e.to_string())
+    Ok(builder)
 }
 
 /// 判断任务的目标 URL 或最终重定向 URL 是否属于局域网或 Tailscale 私网。
@@ -4748,6 +4947,14 @@ fn build_task_client_with_redirect_policy(
     task: &DownloadTask,
     redirect: reqwest::redirect::Policy,
 ) -> Result<reqwest::Client, String> {
+    task_client_builder(s, task, redirect)?.build().map_err(|e| e.to_string())
+}
+
+fn task_client_builder(
+    s: &AppSettings,
+    task: &DownloadTask,
+    redirect: reqwest::redirect::Policy,
+) -> Result<reqwest::ClientBuilder, String> {
     let mut connection_timeout_secs = effective_retry_policy(task, s).connection_timeout_secs;
     if is_task_tailscale(task) {
         // Tailscale 跨公网握手或 DERP 中继穿透需要足够时间，防止过早超时
@@ -4765,6 +4972,12 @@ fn build_task_client_with_redirect_policy(
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_adaptive_window(true);
+    #[cfg(target_os = "android")]
+    if crate::track_pair::bilibili_task(task) {
+        // Some CDN/proxy combinations fail HTTP/2 flow control as the receive window grows.
+        // Keep normal ALPN negotiation, with a fixed receive window for these tracks.
+        builder = builder.http2_adaptive_window(false);
+    }
     let is_private = is_task_lan_or_tailscale(task);
     match task.proxy_override.as_deref() {
         Some(url) if !url.is_empty() => {
@@ -4788,7 +5001,7 @@ fn build_task_client_with_redirect_policy(
             // 自动绕过代理直连（builder = builder.no_proxy()），
             // 避免公网代理（如 Clash/v2ray 127.0.0.1:7890）无法路由私有/Tailscale IP。
             if is_private {
-                tracing::info!(task_id = %task.id, url = %task.url, final_url = ?task.final_url, "局域网/Tailscale 目标且未指定任务代理，自动绕过代理直连");
+                tracing::info!(task_id = %task.id, "局域网/Tailscale 目标且未指定任务代理，自动绕过代理直连");
                 builder = builder.no_proxy();
             } else if s.proxy_mode == "manual" && !s.proxy_url.is_empty() {
                 let normalized = crate::proxy::normalize_proxy_scheme(&s.proxy_url);
@@ -4800,16 +5013,13 @@ fn build_task_client_with_redirect_policy(
             } else if s.proxy_mode == "none" {
                 builder = builder.no_proxy();
             } else if s.proxy_mode == "system" {
-                if let Some(sys_proxy) = crate::proxy::get_effective_system_proxy() {
-                    let normalized = crate::proxy::normalize_proxy_scheme(&sys_proxy);
-                    if let Ok(proxy) = reqwest::Proxy::all(&normalized) {
-                        builder = builder.proxy(proxy);
-                    }
+                if let Ok(Some(proxy)) = crate::proxy::system_proxy_rule() {
+                    builder = builder.proxy(proxy);
                 }
             }
         }
     }
-    builder.build().map_err(|e| e.to_string())
+    Ok(builder)
 }
 pub(crate) fn safe_name(input: &str) -> String {
     let value: String = input
@@ -4928,6 +5138,67 @@ fn probe_total_bytes(response: &reqwest::Response) -> u64 {
             .unwrap_or(0)
     }
 }
+pub(crate) const PAN123_ATTACHMENT_SOURCE: &str = "pan123";
+
+fn is_listed_pan123_attachment(task: &DownloadTask) -> bool {
+    task.source == PAN123_ATTACHMENT_SOURCE && task.media.is_none()
+}
+
+struct HttpResponseActions {
+    convert_hls: bool,
+    convert_dash: bool,
+    use_disposition_name: bool,
+}
+
+fn http_response_actions(task: &DownloadTask, baidu_browser_file: bool) -> HttpResponseActions {
+    let listed_attachment = is_listed_pan123_attachment(task);
+    let allow_stream_conversion = !baidu_browser_file && !listed_attachment;
+    let content_type = task.content_type.as_deref().unwrap_or_default();
+    HttpResponseActions {
+        convert_hls: allow_stream_conversion
+            && (live_recording::is_native_hls(task)
+                || task.url.contains(".m3u8")
+                || task.url.contains("pull-hls-")
+                || content_type.contains("mpegurl")
+                || content_type.contains("m3u8")),
+        convert_dash: cfg!(target_os = "android")
+            && allow_stream_conversion
+            && (task.media.as_ref().and_then(|media| media.extractor.as_deref()) == Some("native-dash")
+                || Url::parse(&task.url)
+                    .is_ok_and(|url| url.path().to_ascii_lowercase().ends_with(".mpd"))
+                || content_type.to_ascii_lowercase().contains("application/dash+xml")),
+        use_disposition_name: !listed_attachment
+            && (task.file_name == "download" || !task.file_name.contains('.')),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn listed_pan123_files_preserve_manifest_bytes_and_extensionless_names() {
+    let mut task = tests::test_task(Path::new("unused"), "原始文件", CollisionPolicy::Rename);
+    for (url, mime, hls, dash) in [
+        ("https://cdn.example/index.m3u8", "application/octet-stream", true, false),
+        ("https://cdn.example/download", "application/vnd.apple.mpegurl", true, false),
+        ("https://cdn.example/manifest.mpd", "application/octet-stream", false, cfg!(target_os = "android")),
+        ("https://cdn.example/download", "application/dash+xml", false, cfg!(target_os = "android")),
+    ] {
+        task.url = url.into();
+        task.content_type = Some(mime.into());
+        task.source = PAN123_ATTACHMENT_SOURCE.into();
+        let listed = http_response_actions(&task, false);
+        assert!(!listed.convert_hls && !listed.convert_dash && !listed.use_disposition_name);
+
+        task.source = "desktop".into();
+        let ordinary = http_response_actions(&task, false);
+        assert_eq!((ordinary.convert_hls, ordinary.convert_dash), (hls, dash));
+        assert!(ordinary.use_disposition_name);
+
+        let baidu = http_response_actions(&task, true);
+        assert!(!baidu.convert_hls && !baidu.convert_dash);
+        assert!(baidu.use_disposition_name);
+    }
+}
+
 fn disposition_name(response: &reqwest::Response) -> Option<String> {
     let cd = response.headers().get(CONTENT_DISPOSITION)?.to_str().ok()?;
     precheck::parse_content_disposition_filename(cd).map(|v| safe_name(&v))
@@ -4985,6 +5256,7 @@ fn path_key(path: &Path) -> String {
     normalized.to_string_lossy().to_ascii_lowercase()
 }
 
+#[cfg(test)]
 fn sort_download_candidates(candidates: &mut [DownloadTask]) {
     // Task 16: 数字越小越优先。先按 priority 升序，同优先级内按 queue_position 升序（创建更早）。
     candidates.sort_by(|left, right| {
@@ -5068,8 +5340,14 @@ fn compute_wait_reason(
 /// 当 `format_id` 缺失时，yt-dlp 默认使用 `bestvideo*+bestaudio/best`，
 /// 该格式包含 `+`，因此需要 ffmpeg 合并。
 fn media_task_tool_requirements(task: &DownloadTask) -> (bool, bool) {
-    if live_recording::is_native_hls(task) { return (false,false); }
+    if live_recording::is_native_manifest(task) { return (false,false); }
     if let Some(media) = &task.media {
+        if !media.requires_ffmpeg && media.url.as_deref().is_some_and(|source| {
+            matches!(media_source::verified_public_headers(media.extractor.as_deref(), source), Ok(Some(_)))
+        })
+        {
+            return (false, false);
+        }
         let format = media
             .format_id
             .as_deref()
@@ -5087,12 +5365,22 @@ fn media_task_tool_requirements(task: &DownloadTask) -> (bool, bool) {
 /// 前端显式传入的头始终优先。解密失败（换机器/密文损坏）时安全降级为
 /// "无凭证"，不阻塞下载流程。
 ///
-async fn inject_media_credentials(task: &mut DownloadTask, store: &Arc<Store>) {
+async fn inject_media_credentials(task: &mut DownloadTask, store: &Arc<Store>, lookup:bool) {
     // A browser takeover uses only the request context captured for the actual file URL.
-    if cloud_content::is_baidu_browser_download(task) {
+    if cloud_content::is_baidu_browser_download(task) || cloud_refresh::quark_details(task).is_some() {
         return;
     }
     let platform = crate::media_platforms::detect_platform(&task.url);
+    if platform == crate::media_platforms::MediaPlatform::Telegram || task.source == "telegram" {
+        clear_auth_headers(&mut task.headers);
+        if let Ok(Some((user_agent, referer))) =
+            media_source::verified_public_headers(Some("TelegramPublic"), &task.url)
+        {
+            task.headers.insert("User-Agent".into(), user_agent.into());
+            task.headers.insert("Referer".into(), referer.into());
+        }
+        return;
+    }
     let is_douyin = platform == crate::media_platforms::MediaPlatform::Douyin
         || task.url.contains("douyin.com")
         || task.url.contains("douyinvod.com")
@@ -5113,7 +5401,7 @@ async fn inject_media_credentials(task: &mut DownloadTask, store: &Arc<Store>) {
         .keys()
         .any(|k| k.eq_ignore_ascii_case("user-agent"));
 
-    if let Some(domain) = crate::media_cookies::extract_domain(&task.url) {
+    if let Some(domain) = crate::media_cookies::extract_domain(&task.url).filter(|_| lookup && !crate::media::guest::public_cdn(&task.url)) {
         let mut lookup_domains = vec![domain.clone()];
         if is_baidu {
             lookup_domains.push("pan.baidu.com".to_string());
@@ -5182,13 +5470,12 @@ async fn inject_media_credentials(task: &mut DownloadTask, store: &Arc<Store>) {
 /// （AGENTS.md §3、§5）。比较使用大小写不敏感的 header name。
 /// 移除后 `task.headers` 仍保留其他自定义头（如 X-Custom 等）。
 pub(crate) fn clear_auth_headers(headers: &mut std::collections::HashMap<String, String>) {
-    headers.retain(|name, _| {
-        let lower = name.to_ascii_lowercase();
-        !matches!(
-            lower.as_str(),
-            "cookie" | "referer" | "referrer" | "user-agent"
-        )
-    });
+    headers.retain(|name, _| !is_temporary_request_header(name));
+}
+
+pub(crate) fn is_temporary_request_header(name: &str) -> bool {
+    request_headers::sensitive_name(name)
+        || matches!(name.to_ascii_lowercase().as_str(), "referer" | "referrer" | "user-agent")
 }
 
 /// Task 45：判断 `task.headers` 是否包含认证相关头（Cookie/Referer/User-Agent）。
@@ -5198,13 +5485,7 @@ pub(crate) fn clear_auth_headers(headers: &mut std::collections::HashMap<String,
 /// 此函数为 Rust 侧行为可测试性而保留。
 #[cfg(test)]
 pub(crate) fn has_auth_headers(headers: &std::collections::HashMap<String, String>) -> bool {
-    headers.keys().any(|name| {
-        let lower = name.to_ascii_lowercase();
-        matches!(
-            lower.as_str(),
-            "cookie" | "referer" | "referrer" | "user-agent"
-        )
-    })
+    headers.keys().any(|name| is_temporary_request_header(name))
 }
 
 /// 统计排在目标任务前面且状态为 Queued 的任务数。
@@ -5305,6 +5586,10 @@ fn parse_expected_checksum(expected: &str) -> Option<(ChecksumAlgorithm, String)
     Some((algorithm, cleaned.to_string()))
 }
 
+pub(crate) fn importable_expected_checksum(expected: &str) -> bool {
+    parse_expected_checksum(expected).is_some()
+}
+
 /// 流式计算文件摘要（1MB 缓冲），按需只维护所选算法的哈希状态。
 async fn digest_file(path: &Path, algorithm: ChecksumAlgorithm) -> Result<String, String> {
     let mut file = fs::File::open(path).await.map_err(|e| e.to_string())?;
@@ -5340,6 +5625,12 @@ fn should_skip_browser_media_probe(
     task: &DownloadTask,
     platform: crate::media_platforms::MediaPlatform,
 ) -> bool {
+    // Android routes source pages through its resolver before queueing a transfer.
+    // A resulting Douyin CDN file still matches the desktop Douyin platform detector.
+    #[cfg(target_os = "android")]
+    if task.source == "mobile" && (task.media.is_none() || live_recording::is_native_manifest(task)) {
+        return true;
+    }
     task.source == "browser"
         && task.media.is_none()
         && matches!(

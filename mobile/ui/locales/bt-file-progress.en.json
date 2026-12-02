@@ -1,0 +1,8 @@
+{
+  "title": "Torrent files",
+  "verified": "{done} / {total} verified ({percent}%)",
+  "progress": "Verified progress for {file}",
+  "failed": "Could not read torrent files.",
+  "stale": "Could not refresh file progress. Showing the last reading.",
+  "retry": "Refresh torrent files"
+}

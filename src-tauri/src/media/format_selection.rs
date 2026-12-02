@@ -47,6 +47,11 @@ fn compare_quality(left: &MediaFormat, right: &MediaFormat) -> Ordering {
         .then(left.file_size.cmp(&right.file_size))
 }
 
+pub(crate) fn public_original(formats:&[MediaFormat])->Option<&MediaFormat> {
+    formats.iter().filter(|f| f.has_video && f.url.is_some() && f.image_url.is_none() && !f.requires_ffmpeg)
+        .max_by(|a,b|compare_quality(a,b))
+}
+
 /// 只有实际解析到分离音轨与视频流时才提供合并候选。
 pub(super) fn append_merged_format(formats: &mut Vec<MediaFormat>) {
     let Some(video) = formats

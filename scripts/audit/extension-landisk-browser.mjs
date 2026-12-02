@@ -15,6 +15,7 @@ async function approvalPage(browser, extensionId) {
   const target = await browser.waitForTarget((item) => item.type() === "page"
     && item.url().startsWith(`chrome-extension://${extensionId}/src/landisk-approval.html#`), { timeout: 10000 });
   const page = await target.page();
+  await page.bringToFront();
   await page.waitForFunction(() => !document.getElementById("accept").disabled);
   return page;
 }
@@ -43,6 +44,11 @@ export async function probeLanDisk(browser, extensionId, echo, token, outputDire
   await browser.defaultBrowserContext().setCookie({ name: "audit_lan_session", value: "LAN_SYNTHETIC", url: source });
   try {
     await page.goto(source);
+    await page.evaluate(() => {
+      window.addEventListener("message", ({ data }) => {
+        if (data?.type === "LANDISK_BATCH_RESULT") window.__lastBatchResult = { ok: data.ok, error: data.error };
+      });
+    });
     await delay(1200); // 原网页的动态 FileBatchManager 安装由现有钩子识别。
     await page.evaluate((url) => window.postMessage({
       source: "maobu-landisk-main", type: "SEND_LANDISK_BATCH_TASK", reqId: "forged-page",
@@ -68,15 +74,17 @@ export async function probeLanDisk(browser, extensionId, echo, token, outputDire
     await delay(150);
     assert.equal(await worker.evaluate(() => globalThis.__maobuAuditTasks.length), 0, "synthetic clicks must not approve");
     await declined.click("#decline");
-    await delay(150);
+    await page.bringToFront();
+    await page.waitForFunction(() => window.__lastBatchResult?.ok === false, { polling: 50 });
+    await page.evaluate(() => { window.__lastBatchResult = null; });
 
     await page.click("#btn-batch-zip");
     const accepted = await approvalPage(browser, extensionId);
     await accepted.click("#accept");
-    await worker.evaluate(async () => {
-      const deadline = Date.now() + 3000;
-      while (!globalThis.__maobuAuditTasks.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await page.bringToFront();
+    await page.waitForFunction(() => window.__lastBatchResult != null, { polling: 50 });
+    const result = await page.evaluate(() => window.__lastBatchResult);
+    assert.ok(result.ok, result.error);
     const tasks = await worker.evaluate(() => globalThis.__maobuAuditTasks);
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0].url, apiUrl);

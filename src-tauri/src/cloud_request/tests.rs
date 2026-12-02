@@ -12,6 +12,50 @@ use std::{
 };
 
 #[tokio::test]
+async fn cloud_credentials_are_only_loaded_after_an_access_refusal() {
+    use std::cell::{Cell, RefCell};
+    for (first, expected, lookups) in [
+        (Ok("guest file"), Ok("guest file"), 0),
+        (Err("网盘接口返回 HTTP 403，请检查网络、代理和访问权限"), Ok("account file"), 1),
+        (Err("123 云盘分享要求登录或付费权限"), Ok("account file"), 1),
+        (Err("网盘接口返回 HTTP 429，请检查网络、代理和访问权限"),
+         Err("网盘接口返回 HTTP 429，请检查网络、代理和访问权限"), 0),
+        (Err("提取码错误"), Err("提取码错误"), 0),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let reads = Cell::new(0);
+        let result = share_with_account(
+            || async {
+                reads.set(reads.get() + 1);
+                Some("synthetic-account".to_owned())
+            },
+            |cookie| {
+                calls.borrow_mut().push(cookie.clone());
+                std::future::ready(match cookie.as_deref() {
+                    None => first.map_err(str::to_owned),
+                    Some("synthetic-account") => Ok("account file"),
+                    _ => panic!("unexpected credential"),
+                })
+            },
+        ).await;
+        assert_eq!(result.as_deref().map_err(String::as_str), expected);
+        assert_eq!(calls.borrow().first(), Some(&None));
+        assert_eq!(calls.borrow().len(), 1 + lookups);
+        assert_eq!(reads.get(), lookups);
+    }
+}
+
+#[tokio::test]
+async fn compressed_provider_page_is_decoded_by_metadata_client() {
+    let fixture = ProxyFixture::start(Mode::Normal).await;
+    let context = fixture.app_network(CancellationToken::new());
+    let url = "https://cloud.example/compressed";
+    let response = context.get(url).header("Accept-Encoding", "identity").send().await.unwrap();
+    assert_eq!(context.text(response).await.unwrap(), "share listing");
+    fixture.require("/cloud.example/compressed");
+}
+
+#[tokio::test]
 async fn five_cloud_platforms_all_phases_use_the_same_authenticated_proxy() {
     let fixture = ProxyFixture::start(Mode::Normal).await;
     let context = fixture.app_network(CancellationToken::new());
@@ -96,18 +140,19 @@ async fn five_cloud_platforms_all_phases_use_the_same_authenticated_proxy() {
     )
     .await
     .unwrap();
-    let lanzou = crate::lanzou::inspect_lanzou_share_with_context(
-        "https://wwfixture.lanzouq.com/synthetic",
-        None,
-        &context,
-    )
-    .await
-    .unwrap();
+    let share = "https://wwfixture.lanzouq.com/synthetic";
+    let guest_error = crate::lanzou::inspect_lanzou_share_with_context(share, None, &context)
+        .await.unwrap_err();
+    assert!(guest_error.starts_with("LANZOU_SESSION_REQUIRED:"));
+    let saved_session = Some("acw_sc__v2=completed-in-official-page");
+    let lanzou = crate::lanzou::inspect_lanzou_share_with_session(share, None, saved_session, &context)
+        .await.unwrap();
     assert_eq!(lanzou.files.len(), 1);
-    crate::lanzou::resolve_lanzou_file_with_context(
-        "https://wwfixture.lanzouq.com/synthetic",
+    crate::lanzou::resolve_lanzou_file_with_session(
+        share,
         "synthetic",
         None,
+        saved_session,
         &context,
     )
     .await
@@ -120,7 +165,6 @@ async fn five_cloud_platforms_all_phases_use_the_same_authenticated_proxy() {
         "/drive.quark.cn/1/clouddrive/share/sharepage/token",
         "/drive.quark.cn/1/clouddrive/share/sharepage/detail",
         "/drive-pc.quark.cn/1/clouddrive/file/download",
-        "/user.mypikpak.com/v1/shield/captcha/init",
         "/api-drive.mypikpak.com/drive/v1/share",
         "/api-drive.mypikpak.com/drive/v1/share/file_info",
         "/www.123684.com/api/share/get",
@@ -222,12 +266,13 @@ async fn pcs_no_redirect_and_quark_save_poll_paths_keep_proxy_authentication() {
     assert_eq!(fixture.state.rejected.load(Ordering::Acquire), 0);
     let fixture = ProxyFixture::start(Mode::QuarkSaved).await;
     let context = fixture.network(CancellationToken::new(), "fixture-password");
-    crate::quark::resolve_quark_file_with_context(
+    crate::quark::resolve_quark_file_with_save_option(
         "synthetic",
         "1",
         Some("synthetic-sign"),
         None,
-        Some("synthetic-cookie"),
+        Some("sid=synthetic-cookie"),
+        true,
         &context,
     )
     .await

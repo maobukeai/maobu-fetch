@@ -1,0 +1,11 @@
+{
+  "infoHash": "种子信息哈希",
+  "copyHash": "复制种子信息哈希",
+  "hashCopied": "已复制种子信息哈希",
+  "copy": "复制",
+  "seedingState": "做种状态",
+  "seeding": "做种中",
+  "notSeeding": "未做种",
+  "uploaded": "累计上传",
+  "shareRatio": "分享率"
+}

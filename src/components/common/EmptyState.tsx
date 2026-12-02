@@ -110,12 +110,22 @@ export function EmptyState({
   filter,
   view,
   onAdd,
+  onResetFilters,
 }: {
   filter: FilterKey;
   view: "main" | "history";
   onAdd: () => void;
+  onResetFilters?: () => void;
 }) {
   useLocale();
+  if (onResetFilters) {
+    return (
+      <div className="empty-state">
+        <h2>{t("empty.noMatches")}</h2>
+        <button onClick={onResetFilters}>{t("historyFilter.reset")}</button>
+      </div>
+    );
+  }
   if (view === "history") {
     return (
       <div className="empty-state">

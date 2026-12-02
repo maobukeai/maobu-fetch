@@ -53,12 +53,12 @@ impl MediaParser {
             if !self.segments.is_empty() {
                 return Err("M3U8 媒体序列号必须先于媒体切片".into());
             }
-            self.media_sequence = value.parse().map_err(|_| "M3U8 媒体序列号无效")?;
+            self.media_sequence = value.trim().parse().map_err(|_| "M3U8 媒体序列号无效")?;
         } else if let Some(value) = line.strip_prefix("#EXT-X-DISCONTINUITY-SEQUENCE:") {
             if !self.segments.is_empty() {
                 return Err("M3U8 不连续序列号必须先于媒体切片".into());
             }
-            self.discontinuity = value.parse().map_err(|_| "M3U8 不连续序列号无效")?;
+            self.discontinuity = value.trim().parse().map_err(|_| "M3U8 不连续序列号无效")?;
         } else if line == "#EXT-X-DISCONTINUITY" {
             self.discontinuity = self
                 .discontinuity

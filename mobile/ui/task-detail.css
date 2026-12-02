@@ -1,0 +1,63 @@
+.taskDetailSheet .sheetBody,
+.taskDetailSheet .detailPane,
+.taskDetailSheet .facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.taskDetailSheet .factAction > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.taskDetailSheet .hash {
+  word-break: break-all;
+}
+
+.taskAuthContext {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 13px;
+}
+
+.taskAuthContext > svg { color: var(--blue); }
+.taskAuthContext p { margin: 2px 0 0; color: var(--muted); overflow-wrap: break-word; }
+
+.taskRefreshFields > summary {
+  min-height: 44px;
+}
+
+.taskRefreshHeaderGrid,
+.taskNetworkGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.taskRefreshHeaderGrid .field input,
+.taskNetworkGrid .field :is(input, select) {
+  min-height: 42px;
+}
+
+.taskNetworkSection > form > .tools {
+  margin-bottom: 10px;
+}
+
+.taskProxyAuth,
+.taskProxyClear {
+  display: grid;
+  gap: 8px;
+}
+
+.taskProxyClear {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 40px;
+  font-size: 13px;
+}

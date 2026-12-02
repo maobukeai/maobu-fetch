@@ -1,0 +1,830 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ClipboardPaste, Inbox, ListChecks, MoreVertical, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import icon from "../../src-tauri/icons/app-icon.svg";
+import {
+  applyThemeMode, call, copyToClipboard, message, type BtFileEntry, type DownloadTask, type ExportResult, type Incoming,
+  type MobileAppSettings, type SavedFilterView, type Snapshot, type StartupRecoveryReport, type Tag, type TaskTagsMap, type ThemeMode,
+} from "./bridge";
+import {
+  active, applyEvents, bytes, canPauseTask, canResumeTask, computeStatusCounts, FILE_TYPE_TABS, isTaskEvent, matchesFileType,
+  matchesStatusTab, parseUpdateProgress, previewKind, queueMoveAvailability, recoverTaskAction, sortTasksByKey, STATUS_TABS,
+  taskDomain, taskName, taskSearchTerm, type FileTypeTab, type QueueDirection, type StatusTab, type TaskControlAction,
+} from "./model";
+import { loadQualityPreference } from "./media";
+import { BottomNav, panelId, tabId, type MainTab } from "./BottomNav";
+import { SpeedSpark } from "./SpeedSpark";
+import { SegmentedSlider } from "./components/SegmentedSlider";
+import { TaskQuickMenu } from "./components/ActionMenu";
+import { TaskSelectionBar } from "./TaskSelectionBar";
+import { QueuePrioritySheet, type QueuePriorityAction } from "./QueuePrioritySheet";
+import { QueuePositionSheet, type QueuePlacement, type QueuePlacementStatus } from "./QueuePositionSheet";
+import { HistoryRedownloadSheet, canBatchRedownloadHistoryTask } from "./HistoryRedownloadSheet";
+import { saveTaskListJson } from "./task-list-files";
+import { loadTaskLinks } from "./task-links";
+import { ActiveFilterBar, FilterSheet, SavedViewsStrip } from "./FilterSheet";
+import { countActiveFilters, EMPTY_FILTER, matchesMobileMetadataFilter, normalizeSavedFilter, taskDateField, taskDateMatcher, type MobileFilter } from "./task-filter-model";
+import { completedHistoryIds, loadCompletedHistoryPolicy, saveCompletedHistoryPolicy, type CompletedHistoryPolicy } from "./completed-history";
+import { Composer } from "./Composer";
+import { useComposerQueue } from "./useComposerQueue";
+import { Settings, type SettingsSubPage } from "./Settings";
+import { TaskRow } from "./TaskRow";
+import { TaskDetail } from "./TaskDetail";
+import { singleTaskMediaFile, taskFileArgs, taskMediaFiles, taskMediaKey, type TaskMediaFile } from "./task-media-file";
+import { LanDropSheet } from "./LanDropSheet";
+import { Sheet } from "./Sheet";
+import { MediaLibraryView } from "./library/MediaLibraryView";
+import { MobilePlayerView } from "./player/MobilePlayerView";
+import { isNativePlayerBridgeAvailable, type DownloadPreview } from "./player/native-player";
+import { pickLocalVideos, type PlayerItem } from "./player/local-videos";
+import { MobileImageViewer } from "./viewer/MobileImageViewer";
+import { pickLocalImages, type ViewerItem } from "./viewer/local-images";
+import { AboutPage } from "./about/AboutPage";
+import { UpdateModal } from "./about/UpdateModal";
+import type { AppInfo, AppUpdateCheckResult, UpdatePrefs, UpdateProgressEvent } from "./about/update-model";
+import { MediaSessionsPage } from "./settings-sub/MediaSessionsPage";
+import { RulesAndPresetsPage } from "./settings-sub/RulesAndPresetsPage";
+import { CategoryAndTemplatesPage } from "./settings-sub/CategoryAndTemplatesPage";
+import { ScheduleAndStatsPage } from "./settings-sub/ScheduleAndStatsPage";
+import { setMobileLocale, useMobileLocale } from "./locale";
+import { FILE_TYPE_LABELS, PAGE_LABELS, STATUS_LABELS, useWorkspaceText, workspaceText } from "./workspace-text";
+import "./style.css";
+
+type CompletedRecord = { id: string; completed_at: number | null };
+type HistoryRedownloadRecord = Pick<DownloadTask, "id" | "status" | "completed_at">;
+
+function App() {
+  const locale = useMobileLocale();
+  const t = useWorkspaceText();
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
+  const [mainTab, setMainTab] = useState<MainTab>("tasks");
+  const [settingsSub, setSettingsSub] = useState<SettingsSubPage | null>(null);
+  const [completedHistory, setCompletedHistory] = useState(loadCompletedHistoryPolicy);
+  const [tasks, setTasks] = useState<DownloadTask[]>([]);
+  const [queueSettingsRevision, setQueueSettingsRevision] = useState(0);
+  const [statusTab, setStatusTab] = useState<StatusTab>("全部");
+  const [typeTab, setTypeTab] = useState<FileTypeTab>("全部");
+  const [filter, setFilter] = useState<MobileFilter>(EMPTY_FILTER);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [taskTags, setTaskTags] = useState<TaskTagsMap>({});
+  const [savedViews, setSavedViews] = useState<SavedFilterView[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [startupRecovery, setStartupRecovery] = useState<StartupRecoveryReport>();
+  const [online, setOnline] = useState(true);
+  const [metered, setMetered] = useState(false);
+  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+  const [systemMediaOpen, setSystemMediaOpen] = useState(false);
+  const [version, setVersion] = useState("");
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [autoCheckUpdate, setAutoCheckUpdate] = useState(true);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | number>("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [updateModal, setUpdateModal] = useState<AppUpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const { draft, waiting, rejected, present: presentComposer, close: closeComposer } = useComposerQueue();
+  const [copied, setCopied] = useState<Incoming>();
+  const [detailView, setDetailView] = useState<{ id: string; confirmRestart?: boolean } | null>(null);
+  const details = detailView?.id ?? "";
+  const setDetails = useCallback((id: string) => setDetailView(id ? { id } : null), []);
+  const [menuTaskId, setMenuTaskId] = useState("");
+  const [search, setSearch] = useState(false); const [query, setQuery] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false); const [batchMenu, setBatchMenu] = useState(false);
+  const [selecting, setSelecting] = useState(false); const [selected, setSelected] = useState<string[]>([]);
+  const [queuePriorityIds, setQueuePriorityIds] = useState<string[]>([]);
+  const [queuePlacement, setQueuePlacement] = useState<{ id: string; priority: number } | null>(null);
+  const [deleting, setDeleting] = useState<string[]>([]);
+  const [completedClear, setCompletedClear] = useState<CompletedRecord[]>([]);
+  const [historyRedownload, setHistoryRedownload] = useState<HistoryRedownloadRecord[]>([]);
+  const [archiveOnly, setArchiveOnly] = useState(false);
+  const [working, setWorking] = useState(false); const [toast, setToast] = useState("");
+  const workInProgress = useRef(false);
+  const backupBackRef = useRef<(() => boolean) | null>(null);
+  const [playerState, setPlayerState] = useState<{ task: PlayerItem; playlist: PlayerItem[]; downloadPreview?: DownloadPreview } | null>(null);
+  const [pickingLibraryVideos, setPickingLibraryVideos] = useState(false);
+  const [viewerState, setViewerState] = useState<{ image: ViewerItem; images: ViewerItem[] } | null>(null);
+  const [pickingLibraryImages, setPickingLibraryImages] = useState(false);
+  const [completionPreviewId, setCompletionPreviewId] = useState("");
+  const [lanDrop, setLanDrop] = useState<{ uri?: string; sendText?: string } | null>(null);
+  const timer = useRef(0);
+
+  const notify = useCallback((s: string) => { window.clearTimeout(timer.current); setToast(s); timer.current = window.setTimeout(() => setToast(""), 5000); }, []);
+
+  useEffect(() => {
+    if (rejected) notify(workspaceText("shareInboxFull"));
+  }, [rejected, notify]);
+
+  const loadTags = useCallback(async () => {
+    const [list, map] = await Promise.all([call<Tag[]>("tags_list").catch((): Tag[] => []), call<TaskTagsMap>("task_tags_map").catch((): TaskTagsMap => ({}))]);
+    if (Array.isArray(list)) setTags(list);
+    if (map && typeof map === "object" && !Array.isArray(map)) setTaskTags(map);
+  }, []);
+  const loadSavedViews = useCallback(async () => {
+    const list = await call<SavedFilterView[]>("saved_views_list").catch((): SavedFilterView[] => []);
+    if (Array.isArray(list)) setSavedViews(list);
+  }, []);
+  const checkAppUpdate = useCallback(async (silent = false): Promise<AppUpdateCheckResult | null> => {
+    setCheckingUpdate(true);
+    try {
+      const res = await call<AppUpdateCheckResult>("app_check_update");
+      if (!res || typeof res !== "object") return null;
+      setUpdateResult(res); setLastCheckedAt(res.checked_at || Date.now());
+      if (res.has_update) setUpdateBannerDismissed(false);
+      else if (!silent && !res.error) notify(workspaceText("latest", { version: res.current_version || version }));
+      return res;
+    } catch (e) { if (!silent) throw e; return null; } finally { setCheckingUpdate(false); }
+  }, [notify, version]);
+  const toggleAutoCheck = useCallback(async (enabled: boolean) => {
+    setAutoCheckUpdate(enabled);
+    try { await call("update_prefs_set", { auto_check_update: enabled }); notify(workspaceText(enabled ? "autoCheckOn" : "autoCheckOff")); }
+    catch (e) { setAutoCheckUpdate(!enabled); notify(message(e)); }
+  }, [notify]);
+
+  const shared = useCallback((input: Incoming) => {
+    if (input.error) { notify(input.error); return; }
+    if (input.clipboard) { setCopied(input); return; }
+    setCompletedClear([]);
+    setHistoryRedownload([]);
+    setCopied(undefined); setPlayerState(null); setViewerState(null); setBatchMenu(false); setFilterOpen(false); setSettingsSub(null); setMenuTaskId("");
+    setSelecting(false); setSelected([]);
+    if (input.lanDrop) { setMainTab("tasks"); setDetails(""); setDeleting([]); setLanDrop({ uri: input.lanDrop }); return; }
+    if (input.taskId || input.telegramShared) {
+      setMainTab("tasks"); setLanDrop(null); setDeleting([]); setDetails(input.taskId || "");
+      if (input.telegramShared) { setSearch(false); setQuery(""); setStatusTab("已完成"); }
+      return;
+    }
+    setMainTab("tasks"); setDetails(""); setLanDrop(null); setDeleting([]);
+    presentComposer(input, input.torrent ? "replace" : "share");
+  }, [notify, presentComposer]);
+
+  useEffect(() => {
+    if (!ready || !copied || draft || details || menuTaskId || queuePlacement || lanDrop || deleting.length || completedClear.length || historyRedownload.length || filterOpen || batchMenu || selecting || search || playerState || viewerState || updateModal) return;
+    setMainTab("tasks"); presentComposer(copied, "open"); setCopied(undefined);
+  }, [ready, copied, draft, details, menuTaskId, queuePlacement, lanDrop, deleting.length, completedClear.length, historyRedownload.length, filterOpen, batchMenu, selecting, search, playerState, viewerState, updateModal, presentComposer]);
+
+  async function load() {
+    setLoadError(null);
+    try {
+      const value = await call<Snapshot>("bootstrap");
+      if (value.language !== undefined) setMobileLocale(value.language);
+      setSystemMediaOpen(value.openFileAction === "system");
+      setTasks(value.tasks); setVersion(value.version); setReady(true);
+      const recovery = value.startup_recovery;
+      setStartupRecovery(recovery && (recovery.interrupted_count > 0 || recovery.dropped_shards > 0) ? recovery : undefined);
+      setOnline(value.online !== false); setMetered(value.metered === true);
+      if (value.theme_mode) { setThemeMode(value.theme_mode); applyThemeMode(value.theme_mode); }
+      void loadQualityPreference(); void loadTags(); void loadSavedViews();
+      void call<AppInfo>("app_info").then(info => { if (info && typeof info === "object") setAppInfo(info); }).catch(() => {});
+      void call<UpdatePrefs>("update_prefs_get").then(prefs => {
+        const auto = prefs?.auto_check_update !== false;
+        setAutoCheckUpdate(auto);
+        const checked = prefs?.last_check_at ?? prefs?.last_checked_at;
+        if (checked) setLastCheckedAt(checked);
+        if (auto && value.online !== false) void checkAppUpdate(true);
+      }).catch(() => {});
+      if (value.incoming) shared(value.incoming);
+      if (Array.isArray(value.incomingQueue)) value.incomingQueue.forEach(shared);
+      if (value.warning) notify(value.warning);
+    } catch (e) { setLoadError(message(e)); setReady(false); }
+  }
+
+  useEffect(() => {
+    let settingsRevision = 0;
+    window.maobuIncoming = shared;
+    window.maobuEvents = events => {
+      const relevant = events.filter(isTaskEvent);
+      if (relevant.length) setTasks(ts => applyEvents(ts, relevant));
+      for (const e of events) {
+        if (e.name === "fault") notify(String(e.payload));
+        if (e.name === "network") setOnline(e.payload === true);
+        if (e.name === "metered") setMetered(e.payload === true);
+        if (e.name === "settings-updated") {
+          setQueueSettingsRevision(revision => revision + 1);
+          if (e.payload && typeof e.payload === "object") {
+            settingsRevision += 1;
+            if ("open_file_action" in e.payload) setSystemMediaOpen(e.payload.open_file_action === "system");
+            if ("language" in e.payload && typeof e.payload.language === "string") setMobileLocale(e.payload.language);
+          }
+        }
+        if (e.name === "snapshot") {
+          const revision = ++settingsRevision;
+          void call<MobileAppSettings>("settings_get").then(settings => {
+            if (revision !== settingsRevision) return;
+            setSystemMediaOpen(settings.open_file_action === "system");
+            if (settings.language !== undefined) setMobileLocale(settings.language);
+          }).catch(() => {});
+        }
+        if (e.name === "update-progress") { const p = parseUpdateProgress(e.payload); if (p) setUpdateProgress(p); }
+        if (e.name === "preview-completed" && e.payload && typeof e.payload === "object" && "id" in e.payload
+          && typeof e.payload.id === "string") setCompletionPreviewId(e.payload.id);
+        if (e.name === "http-preview-availability") {
+          window.dispatchEvent(new CustomEvent("maobu-http-preview-availability", { detail: e.payload }));
+        }
+        if (e.name === "task-connections") {
+          window.dispatchEvent(new CustomEvent("maobu-task-connections", { detail: e.payload }));
+        }
+        if (["native-player-state", "orientation-changed", "platform-compatibility-updated", "pip-changed"].includes(e.name)) {
+          window.dispatchEvent(new CustomEvent("maobu-" + e.name, { detail: e.payload }));
+        }
+        if (e.name === "metered-paused" && e.payload && typeof e.payload === "object") {
+          const n = Number((e.payload as { paused_count?: number }).paused_count) || 0;
+          if (n > 0) notify(workspaceText("autoPausedMetered", { count: n }));
+        }
+      }
+    };
+    void load();
+    return () => clearTimeout(timer.current);
+  }, []);
+
+  const closeSelection = () => { setSelecting(false); setSelected([]); setQueuePriorityIds([]); };
+
+  useEffect(() => {
+    if (playerState || viewerState) return;
+    window.maobuBack = () => {
+      if (working) return true;
+      if (updateModal) { setUpdateModal(null); setUpdateProgress(null); return true; }
+      if (completedClear.length) { setCompletedClear([]); return true; }
+      if (historyRedownload.length) { setHistoryRedownload([]); return true; }
+      if (deleting.length) { setDeleting([]); return true; }
+      if (menuTaskId) { setMenuTaskId(""); return true; }
+      if (queuePlacement) { setQueuePlacement(null); return true; }
+      if (lanDrop) { setLanDrop(null); return true; }
+      if (batchMenu) { setBatchMenu(false); return true; }
+      if (queuePriorityIds.length) { setQueuePriorityIds([]); return true; }
+      if (filterOpen) { setFilterOpen(false); return true; }
+      if (details) { setDetails(""); return true; }
+      if (draft && mainTab === "tasks") { closeComposer(draft.key); return true; }
+      if (selecting) { closeSelection(); return true; }
+      if (search) { setSearch(false); setQuery(""); return true; }
+      if (mainTab === "settings" && backupBackRef.current?.()) return true;
+      if (mainTab === "settings" && settingsSub) { setSettingsSub(null); return true; }
+      if (mainTab !== "tasks") { setMainTab("tasks"); return true; }
+      return false;
+    };
+  }, [working, updateModal, deleting.length, completedClear.length, historyRedownload.length, menuTaskId, queuePlacement, lanDrop, batchMenu, queuePriorityIds.length, filterOpen, draft, details, selecting, search, mainTab, settingsSub, playerState, viewerState, closeComposer]);
+
+  const archived = useMemo(() => completedHistoryIds(tasks, completedHistory), [tasks, completedHistory, mainTab]);
+  const counts = useMemo(() => computeStatusCounts(tasks, archived), [tasks, archived]);
+  const confirmedCompleted = useMemo(() => {
+    if (!completedClear.length) return [];
+    const current = new Map(tasks.filter(task => matchesStatusTab(task, "已完成", archived))
+      .map(task => [task.id, task.completed_at ?? null] as const));
+    return completedClear.filter(record => current.get(record.id) === record.completed_at);
+  }, [completedClear, tasks, archived]);
+  const statusOptions = useMemo(() => STATUS_TABS.map(item => ({ value: item, label: t(STATUS_LABELS[item]), badge: counts[item] > 99 ? "99+" : counts[item],
+    ariaLabel: item === "历史" ? t("tab.historyAria") : undefined })), [counts, t]);
+  const completedMedia = useMemo(() => {
+    const completed: TaskMediaFile[] = [];
+    for (const task of tasks) {
+      if (task.status !== "completed") continue;
+      for (const file of taskMediaFiles(task)) {
+        if (previewKind(file.file_name) !== null) completed.push(file);
+      }
+    }
+    return completed;
+  }, [tasks]);
+  const playableQueue = useMemo(() => completedMedia.filter(t => { const k = previewKind(t.file_name); return k === "video" || k === "audio"; }), [completedMedia]);
+  const imageGallery = useMemo(() => completedMedia.filter(t => previewKind(t.file_name) === "image"), [completedMedia]);
+  const domains = useMemo(() => Array.from(new Set(tasks.map(taskDomain).filter(Boolean))).sort(), [tasks]);
+  const sources = useMemo(() => Array.from(new Set(tasks.map(task => task.source).filter(Boolean))).sort(), [tasks]);
+  const dateField = taskDateField(statusTab);
+  const visible = useMemo(() => {
+    const needle = taskSearchTerm(query);
+    const matchesDate = taskDateMatcher(filter, dateField);
+    return sortTasksByKey(tasks.filter(task => matchesStatusTab(task, statusTab, archived) && matchesFileType(task, typeTab)
+      && matchesMobileMetadataFilter(task, filter, taskTags) && matchesDate(task)
+      && (!needle || [taskName(task), taskDomain(task), task.url, task.final_url, ...(taskTags[task.id] ?? []).map(tag => tag.name)]
+        .some(value => value?.toLowerCase().includes(needle)))), filter.sort, filter.sortDirection);
+  }, [tasks, statusTab, typeTab, filter, dateField, taskTags, query, archived]);
+
+  function saveHistoryPolicy(next: CompletedHistoryPolicy) {
+    if (next.enabled === completedHistory.enabled && next.days === completedHistory.days
+      && next.keepCompleted === completedHistory.keepCompleted) return;
+    saveCompletedHistoryPolicy(next);
+    setCompletedHistory(next);
+  }
+
+  function dismissStartupRecovery() {
+    setStartupRecovery(undefined);
+    void call("startup_recovery_dismiss").catch(e => notify(message(e)));
+  }
+
+  function openStartupRecovery() {
+    const recoveredIds = new Set(startupRecovery?.recovered_tasks);
+    const task = tasks.find(item => item.status === "interrupted" && recoveredIds.has(item.id));
+    setStatusTab("未完成");
+    setTypeTab("全部");
+    setSearch(false);
+    setQuery("");
+    setFilter(EMPTY_FILTER);
+    if (task) setDetails(task.id);
+    dismissStartupRecovery();
+  }
+
+  function locateComposerTask(id: string) {
+    const task = tasks.find(item => item.id === id);
+    if (!task) { notify(workspaceText("missingTask")); return; }
+    setMainTab("tasks");
+    setStatusTab(matchesStatusTab(task, "历史", archived) ? "历史" : "全部");
+    setTypeTab("全部");
+    setSearch(false);
+    setQuery("");
+    setFilter(EMPTY_FILTER);
+    setFilterOpen(false);
+    setBatchMenu(false);
+    setMenuTaskId("");
+    closeSelection();
+    setDetails(id);
+  }
+
+  const chosen = tasks.find(t => t.id === details);
+  const queueKey = chosen?.status === "queued"
+    ? JSON.stringify([queueSettingsRevision, tasks.filter(active).map(task => [task.id, task.status, task.priority, task.queue_position])]) : "";
+  const menuTask = tasks.find(t => t.id === menuTaskId);
+  const initialRestart = detailView?.confirmRestart === true;
+  useEffect(() => {
+    if (initialRestart && chosen && !deleting.length) {
+      setDetailView(current => current?.id === chosen.id ? { id: current.id } : current);
+    }
+  }, [chosen, initialRestart, deleting.length]);
+  const menuQueue = menuTask ? queueMoveAvailability(tasks, menuTask) : null;
+  const activeTasks = useMemo(() => tasks.filter(active), [tasks]);
+  const pauseableCount = useMemo(() => tasks.filter(canPauseTask).length, [tasks]);
+  const resumableCount = useMemo(() => tasks.filter(canResumeTask).length, [tasks]);
+  const speed = activeTasks.reduce((sum, t) => sum + t.speed, 0);
+  const meteredPaused = tasks.filter(t => t.status === "paused-by-metered").map(t => t.id);
+  const activeFilterCount = countActiveFilters(filter);
+  const hasUpdate = Boolean(updateResult?.has_update && updateResult.latest);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedTasks = selecting ? visible.filter(task => selectedSet.has(task.id)) : [];
+  const selectedIds = selectedTasks.map(task => task.id);
+  const toPause = selectedTasks.filter(canPauseTask).map(task => task.id);
+  const toResume = selectedTasks.filter(canResumeTask).map(task => task.id);
+  const historySelected = statusTab === "历史";
+  const toRedownload = historySelected ? selectedTasks.filter(canBatchRedownloadHistoryTask) : [];
+  const confirmedRedownload = useMemo(() => {
+    if (!historySelected || !historyRedownload.length) return [];
+    const snapshot = new Map(historyRedownload.map(task => [task.id, task]));
+    return visible.filter(task => {
+      const record = snapshot.get(task.id);
+      return record && record.status === task.status && record.completed_at === task.completed_at && canBatchRedownloadHistoryTask(task);
+    });
+  }, [historySelected, historyRedownload, visible]);
+  const canPrioritize = selectedTasks.some(task => task.status !== "completed" && task.status !== "cancelled");
+  const allVisibleSelected = visible.length > 0 && selectedIds.length === visible.length;
+  const canArchive = useMemo(() => {
+    if (!deleting.length) return false;
+    const ids = new Set(deleting);
+    return tasks.filter(task => ids.has(task.id) && task.status !== "cancelled").length === ids.size;
+  }, [deleting, tasks]);
+  const toggle = (id: string) => setSelected(old => old.includes(id) ? old.filter(key => key !== id) : [...old, id]);
+  const selectVisible = () => {
+    const ids = new Set(visible.map(task => task.id));
+    setSelected(previous => allVisibleSelected ? previous.filter(id => !ids.has(id)) : [...new Set([...previous, ...ids])]);
+  };
+
+  function beginWork() {
+    if (workInProgress.current) return false;
+    workInProgress.current = true;
+    setWorking(true);
+    return true;
+  }
+
+  function finishWork() {
+    workInProgress.current = false;
+    setWorking(false);
+  }
+
+  async function batch(ids: string[], action: string, deleteFiles = false) {
+    if (!ids.length || !beginWork()) return;
+    const succeeded = new Set<string>();
+    const retries = action === "resume"
+      ? new Set(tasks.filter(task => recoverTaskAction(task) === "retry").map(task => task.id)) : undefined;
+    let firstError = "";
+    try {
+      for (const id of ids) {
+        try {
+          if (action === "remove") await call("task_remove", { id, deleteFiles });
+          else if (action === "archive") await call("task_archive", { id });
+          else await call("task_action", { id, action: retries?.has(id) ? "retry" : action });
+          succeeded.add(id);
+        } catch (error) {
+          firstError ||= message(error);
+        }
+      }
+      setSelected(previous => previous.filter(id => !succeeded.has(id)));
+      if (action === "remove" || action === "archive") {
+        setDeleting(previous => previous.filter(id => !succeeded.has(id)));
+        setDetailView(previous => previous && succeeded.has(previous.id) ? null : previous);
+      }
+      if (firstError) {
+        notify(ids.length === 1 ? firstError : workspaceText("partialBatch", { done: succeeded.size, failed: ids.length - succeeded.size, error: firstError }));
+      } else if (action === "remove") {
+        notify(workspaceText(deleteFiles ? "removedWithFiles" : "removedRecords"));
+      } else if (action === "archive") {
+        notify(workspaceText("archived", { count: succeeded.size }));
+      } else if (action === "finish") {
+        notify(workspaceText("finishing"));
+      } else if (action === "redownload") {
+        notify(workspaceText("redownloadQueued", { count: succeeded.size }));
+      } else if (ids.length > 1) {
+        notify(workspaceText(action === "pause" ? "paused" : "resumed", { count: succeeded.size }));
+      }
+    } finally { finishWork(); }
+  }
+
+  function runTaskControl(id: string, action: TaskControlAction | "finish") {
+    if (action === "redownload") {
+      setToast("");
+      setDetailView({ id, confirmRestart: true });
+    } else void batch([id], action);
+  }
+
+  async function runGlobalBatch(action: "pause_all" | "resume_all") {
+    if (!beginWork()) return;
+    setBatchMenu(false);
+    try {
+      const res = await call<{ affected?: number; schedule_failures?: number }>("batch_action", { action, delete_files: false });
+      const summary = workspaceText(action === "pause_all" ? "paused" : "resumed", { count: res?.affected ?? 0 });
+      notify(res?.schedule_failures ? workspaceText("systemWakeFailed", { summary, count: res.schedule_failures }) : summary);
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  function reviewCompletedClear() {
+    const records = tasks.filter(task => matchesStatusTab(task, "已完成", archived))
+      .map(task => ({ id: task.id, completed_at: task.completed_at ?? null }));
+    if (records.length === 0) return;
+    setToast("");
+    setBatchMenu(false);
+    setCompletedClear(records);
+  }
+
+  async function clearCompletedRecords() {
+    if (!confirmedCompleted.length || !beginWork()) return;
+    try {
+      const { affected, skipped, failed } = await call<{ affected: number; skipped: number; failed: number }>("batch_action", {
+        action: "clear_completed_records", records: confirmedCompleted,
+      });
+      setCompletedClear([]);
+      const results = [workspaceText("clearedRecords", { count: affected })];
+      if (skipped) results.push(workspaceText("changedRecords", { count: skipped }));
+      if (failed) results.push(workspaceText("failedRecords", { count: failed }));
+      notify(results.join(workspaceText("separator")));
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function moveQueue(id: string, direction: QueueDirection) {
+    if (!beginWork()) return;
+    try {
+      const ids = await call<string[]>("queue_reorder", { id, direction });
+      setTasks(current => applyEvents(current, [{ name: "queue-updated", payload: ids }]));
+      setFilter(current => ({ ...current, sort: "队列顺序", sortDirection: "default" }));
+      notify(workspaceText("queueOrderUpdated"));
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function placeQueueTask(anchor: string, placement: QueuePlacement): Promise<QueuePlacementStatus | undefined> {
+    if (!queuePlacement || !beginWork()) return;
+    try {
+      const { status } = await call<{ status: QueuePlacementStatus }>("queue_reorder", {
+        id: queuePlacement.id,
+        expected_priority: queuePlacement.priority,
+        anchor_id: anchor,
+        placement,
+      });
+      if (status === "stale") return status;
+      setQueuePlacement(null);
+      if (status === "moved") setFilter(current => ({ ...current, sort: "队列顺序", sortDirection: "default" }));
+      notify(workspaceText(status === "moved" ? "queueOrderUpdated" : "queueMoveUnchanged"));
+      return status;
+    } finally {
+      finishWork();
+    }
+  }
+
+  async function changeSelectedPriority(change: QueuePriorityAction) {
+    if (!queuePriorityIds.length || !beginWork()) return;
+    try {
+      const { affected, skipped } = await call<{ affected: number; skipped: number }>("queue_priority_batch", { ids: queuePriorityIds, ...change });
+      setQueuePriorityIds([]);
+      if (affected) setFilter(current => ({ ...current, sort: "队列顺序", sortDirection: "default" }));
+      notify(workspaceText("priorityUpdated", { count: affected, skipped: skipped ? workspaceText("prioritySkipped", { count: skipped }) : "" }));
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function exportLinks(ids?: string[]) {
+    if (ids?.length === 0 || !beginWork()) return;
+    setBatchMenu(false);
+    try {
+      const { text, count } = await loadTaskLinks(ids);
+      if (!text) { notify(workspaceText("noLinks")); return; }
+      await copyToClipboard(workspaceText("exportClipboard"), text);
+      notify(workspaceText("exportCopied", { count }));
+      closeSelection();
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function handleTaskDownloadLink(id: string, destination: "clipboard" | "computer") {
+    if (!beginWork()) return;
+    try {
+      const { text } = await loadTaskLinks([id]);
+      if (!text) { notify(workspaceText("noLinks")); return; }
+      if (destination === "computer") {
+        setDetails("");
+        setLanDrop({ sendText: text });
+      } else {
+        await copyToClipboard(workspaceText("downloadLink"), text);
+        notify(workspaceText("copiedLink"));
+      }
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function exportSelectedTasks(ids: string[]) {
+    if (!ids.length || !beginWork()) return;
+    setBatchMenu(false);
+    try {
+      const notice = await saveTaskListJson(ids);
+      if (notice) notify(notice);
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
+  async function saveFilterView(name: string, nextFilter: MobileFilter) {
+    try { await call("saved_view_save", { name, filter: nextFilter }); await loadSavedViews(); notify(workspaceText("savedView", { name })); } catch (e) { notify(message(e)); }
+  }
+  async function deleteFilterView(id: string, name: string) {
+    try { await call("saved_view_delete", { id }); await loadSavedViews(); notify(workspaceText("deletedView", { name })); } catch (e) { notify(message(e)); }
+  }
+  async function exportTask(task: TaskMediaFile) {
+    const file = singleTaskMediaFile(task);
+    if (!file) { setDetails(task.id); return; }
+    try {
+      const res = await call<ExportResult | boolean | null>("export", taskFileArgs(file));
+      if (res !== null) notify(typeof res === "object" && res?.name ? workspaceText("savedFileAs", { name: res.name }) : workspaceText("savedFile"));
+    } catch (e) { notify(message(e)); }
+  }
+  const shareTask = (task: TaskMediaFile) => {
+    const file = singleTaskMediaFile(task);
+    if (file) void call("share_file", taskFileArgs(file)).then(() => notify(workspaceText("systemShare"))).catch(e => notify(message(e)));
+  };
+  const openExternalTask = (task: TaskMediaFile) => void call("open", taskFileArgs(task)).catch(e => notify(message(e)));
+  const paste = () => void call<string>("clipboard").then(text => { presentComposer({ text }, "open"); if (!text) notify(workspaceText("emptyClipboard")); }).catch(e => notify(message(e)));
+  const confirmRemove = (ids: string[], archive = false) => {
+    if (ids.length) { setArchiveOnly(archive); setDeleting(ids); }
+  };
+  function openPlayerFor(task: TaskMediaFile, queue?: TaskMediaFile[]) {
+    const file = singleTaskMediaFile(task);
+    if (!file) { setDetails(task.id); return; }
+    setPlayerState({ task: file, playlist: mediaQueueFor(file, queue, playableQueue) });
+  }
+  async function openLocalPlayer() {
+    if (pickingLibraryVideos || pickingLibraryImages) return;
+    setPickingLibraryVideos(true);
+    try {
+      const { videos, skipped } = await pickLocalVideos();
+      if (videos.length > 0) setPlayerState({ task: videos[0], playlist: videos });
+      if (skipped) notify(workspaceText("localVideosSkipped", { count: skipped }));
+    } catch (error) { notify(message(error)); }
+    finally { setPickingLibraryVideos(false); }
+  }
+  async function openLocalImages() {
+    if (pickingLibraryImages || pickingLibraryVideos) return;
+    setPickingLibraryImages(true);
+    try {
+      const { images, skipped } = await pickLocalImages();
+      if (images.length > 0) setViewerState({ image: images[0], images });
+      if (skipped) notify(workspaceText("localImagesSkipped", { count: skipped }));
+    } catch (error) { notify(message(error)); }
+    finally { setPickingLibraryImages(false); }
+  }
+  const openBtPreview = (task: DownloadTask, file: BtFileEntry) => {
+    setDetails("");
+    const preview = { ...task, file_name: file.path, total_bytes: file.length_bytes, downloaded_bytes: file.downloaded_bytes ?? 0 };
+    setPlayerState({ task: preview, playlist: [preview], downloadPreview: { kind: "bt", fileIndex: file.index } });
+  };
+  const openHttpPreview = (task: DownloadTask) => {
+    setDetails("");
+    setPlayerState({ task, playlist: [task], downloadPreview: { kind: "http" } });
+  };
+  function openViewerFor(task: TaskMediaFile, images?: TaskMediaFile[]) {
+    const file = singleTaskMediaFile(task);
+    if (!file) { setDetails(task.id); return; }
+    setViewerState({ image: file, images: mediaQueueFor(file, images, imageGallery) });
+  }
+  function openMediaFromRow(file: TaskMediaFile, kind: "audio" | "image" | "video") {
+    if (systemMediaOpen) openExternalTask(file);
+    else if (kind === "image") openViewerFor(file);
+    else openPlayerFor(file);
+  }
+  const openUpdateModal = (res: AppUpdateCheckResult) => { setUpdateProgress(null); setUpdateModal(res); };
+  const inSubPage = mainTab === "settings" && settingsSub !== null;
+
+  useEffect(() => {
+    if (!completionPreviewId || draft) return;
+    const completed = tasks.find(item => item.id === completionPreviewId && item.status === "completed");
+    const task = completed ? singleTaskMediaFile(completed) : undefined;
+    setCompletionPreviewId("");
+    if (!task || document.hidden || mainTab !== "tasks" || playerState || viewerState || details || menuTaskId || queuePlacement
+      || lanDrop || filterOpen || batchMenu || deleting.length || completedClear.length || historyRedownload.length || selecting || search || working || updateModal) return;
+    const kind = previewKind(task.file_name);
+    if (kind === "image") setViewerState({ image: task, images: imageGallery });
+    else if (kind === "video" || kind === "audio") setPlayerState({ task, playlist: playableQueue });
+  }, [completionPreviewId, draft, tasks, mainTab, playerState, viewerState, details, menuTaskId, queuePlacement,
+    lanDrop, filterOpen, batchMenu, deleting.length, completedClear.length, historyRedownload.length, selecting, search, working, updateModal, imageGallery, playableQueue]);
+
+  return <main className="app" data-has-update={hasUpdate ? "true" : undefined}>
+    {!inSubPage && <header className="topBar">
+      <div className={"topBrand" + (mainTab === "tasks" && activeTasks.length > 0 ? " topBrandWithSpeed" : "")}>
+        <img src={icon} width="26" height="26" alt="" />
+        <h1 key={`${mainTab}:${locale}`}>{t(PAGE_LABELS[mainTab])}</h1>
+        {mainTab === "tasks" && activeTasks.length > 0 && <span className="speedPill num">
+          <SpeedSpark speed={speed} active={activeTasks.length > 0} variant="inline" />{bytes(speed)}/s
+        </span>}
+        {mainTab === "settings" && version && <small className="verPill">v{version}</small>}
+      </div>
+      {mainTab === "tasks" && <div className="iconGroup">
+        <button className="icon" aria-label={t("searchButton")} aria-pressed={search} onClick={() => { setSearch(!search); setQuery(""); }}><Search /></button>
+        <button className="icon badgeHost" aria-label={t("filterButton")} aria-pressed={activeFilterCount > 0} onClick={() => setFilterOpen(true)}>
+          <SlidersHorizontal />{activeFilterCount > 0 && <em className="dotBadge">{activeFilterCount}</em>}
+        </button>
+        <button className="icon" aria-label={t("multiSelect")} aria-pressed={selecting} disabled={working || (!selecting && !visible.length)}
+          onClick={() => selecting ? closeSelection() : setSelecting(true)}><ListChecks /></button>
+        <button className="icon" aria-label={t("batch")} disabled={!ready} onClick={() => setBatchMenu(true)}><MoreVertical /></button>
+      </div>}
+    </header>}
+
+    {mainTab === "tasks" && hasUpdate && !updateBannerDismissed && updateResult && <div className="updateBanner" role="status">
+      <div className="updateBannerInfo"><i className="updateDot" /><span>{t("newVersion", { version: updateResult.latest!.version })}</span></div>
+      <div className="tools">
+        <button type="button" className="miniBtn" onClick={() => openUpdateModal(updateResult)}>{t("viewUpdate")}</button>
+        <button type="button" className="icon searchClear" aria-label={t("dismissUpdate")} onClick={() => setUpdateBannerDismissed(true)}><X /></button>
+      </div>
+    </div>}
+
+    {mainTab === "tasks" && <div className="mainTabPanel" id={panelId("tasks")} role="tabpanel"
+      aria-labelledby={selecting ? undefined : tabId("tasks")} aria-label={selecting ? t("page.tasks") : undefined}>
+      {search && <div className="search"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
+        {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
+        {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
+      <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="underline" ariaLabel={t("taskCategories")}
+        onChange={item => { setStatusTab(item); closeSelection(); }} />
+      {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
+        {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
+          aria-pressed={typeTab === item} onClick={() => setTypeTab(item)}>{t(FILE_TYPE_LABELS[item])}</button>)}
+      </div>}
+      <SavedViewsStrip views={savedViews} filter={filter} onApply={v => setFilter(normalizeSavedFilter(v.filter))} />
+      <ActiveFilterBar filter={filter} dateField={dateField} tags={tags} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />
+      {startupRecovery && !selecting && <section className="startupRecovery" aria-label={t("startupCheck")}>
+        <p role="status">
+          {startupRecovery.interrupted_count > 0 && t("interrupted", { count: startupRecovery.interrupted_count })}
+          {startupRecovery.interrupted_count > 0 && startupRecovery.dropped_shards > 0 && t("separator")}
+          {startupRecovery.dropped_shards > 0 && t("droppedParts", { count: startupRecovery.dropped_shards })}
+        </p>
+        <button type="button" className="textBtn compactBtn" onClick={openStartupRecovery}>{t("viewRecovery")}</button>
+        <button type="button" className="icon" aria-label={t("dismissRecovery")} onClick={dismissStartupRecovery}><X /></button>
+      </section>}
+      {!online && <p className="offline" role="status">{t("offline")}</p>}
+      {online && metered && meteredPaused.length > 0 && <div className="meteredBar" role="status">
+        <span>{t("meteredPaused", { count: meteredPaused.length })}</span>
+        <button type="button" className="textBtn compactBtn" disabled={working} onClick={() => void batch(meteredPaused, "resume")}>{t("continueAnyway")}</button>
+      </div>}
+      <section className="list" aria-label={t("downloadList")}>
+        {!ready ? <div className="empty"><p>{loadError ?? t("loading")}</p>{loadError !== null && <button onClick={load}>{t("retry")}</button>}</div> :
+          visible.length ? visible.map(t => <TaskRow key={t.id} task={t} tags={taskTags[t.id]} selecting={selecting} selected={selecting && selectedSet.has(t.id)}
+            open={() => selecting ? !working && toggle(t.id) : setDetails(t.id)} action={action => runTaskControl(t.id, action)}
+            onLongSelect={() => { if (!working) { setSelecting(true); setSelected([t.id]); } }}
+            onOpenMedia={openMediaFromRow}
+            systemMediaOpen={systemMediaOpen} onMenu={() => setMenuTaskId(t.id)} />) :
+            <div className="empty"><span className="emptyIcon"><Inbox strokeWidth={1.3} /></span>
+              <h2>{t(query || activeFilterCount > 0 || typeTab !== "全部" ? "noMatches"
+                : statusTab === "历史" ? "noHistory" : tasks.length ? "nothingInCategory" : "noDownloads")}</h2>
+              <p>{t(query || activeFilterCount > 0 || typeTab !== "全部" ? "changeFilters" : tasks.length ? "checkOtherCategories" : "createHint")}</p>
+              {!tasks.length && <button className="paste" onClick={paste}><ClipboardPaste />{t("pasteLink")}</button>}
+            </div>}
+      </section>
+      {ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /></button>}
+    </div>}
+
+    {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel" aria-labelledby={tabId("media")}>
+      <MediaLibraryView tasks={tasks}
+        onOpenPlayer={systemMediaOpen ? openExternalTask : openPlayerFor}
+        onOpenViewer={systemMediaOpen ? openExternalTask : openViewerFor}
+        onOpenLocalVideos={isNativePlayerBridgeAvailable() ? () => void openLocalPlayer() : undefined} pickingLocalVideos={pickingLibraryVideos}
+        onOpenLocalImages={isNativePlayerBridgeAvailable() ? () => void openLocalImages() : undefined} pickingLocalImages={pickingLibraryImages}
+        onExport={t => void exportTask(t)} onInspectTask={t => { setMainTab("tasks"); setDetails(t.id); }} onGoTasks={() => setMainTab("tasks")} />
+    </section>}
+
+    {mainTab === "settings" && <section className={"mainPane" + (inSubPage ? " subHost" : "")} id={panelId("settings")} role="tabpanel" aria-labelledby={tabId("settings")}>
+      {settingsSub === "about" ? <AboutPage version={version} appInfo={appInfo} updateResult={updateResult}
+        autoCheckUpdate={autoCheckUpdate} checkingUpdate={checkingUpdate} lastCheckedAt={lastCheckedAt}
+        onBack={() => setSettingsSub(null)} onCheckUpdate={() => checkAppUpdate(false)}
+        onToggleAutoCheck={toggleAutoCheck} onOpenUpdateModal={openUpdateModal} onNotify={notify} />
+      : settingsSub === "categories" ? <CategoryAndTemplatesPage onBack={() => setSettingsSub(null)} onNotify={notify} />
+      : settingsSub === "sessions" ? <MediaSessionsPage onBack={() => setSettingsSub(null)} onNotify={notify} />
+      : settingsSub === "rules" ? <RulesAndPresetsPage onBack={() => setSettingsSub(null)} onNotify={notify} />
+      : settingsSub === "schedule" ? <ScheduleAndStatsPage tasks={tasks} onBack={() => setSettingsSub(null)} onNotify={notify} />
+      : <Settings version={version} themeMode={themeMode} onThemeChange={setThemeMode} tags={tags} online={online} metered={metered}
+        onTagsReload={loadTags} onSavedViewsReload={loadSavedViews} discardClipboard={() => setCopied(undefined)} appInfo={appInfo}
+        onReview={() => setToast("")} backupBackRef={backupBackRef}
+        completedHistory={completedHistory} onCompletedHistorySave={saveHistoryPolicy}
+        updateResult={updateResult} onOpenSubPage={setSettingsSub} onOpenUpdateModal={openUpdateModal}
+        onOpenLanDrop={() => setLanDrop({})} onNotify={notify} />}
+    </section>}
+
+    {selecting && mainTab === "tasks" ? <TaskSelectionBar count={selectedIds.length} visibleCount={visible.length}
+      allSelected={allVisibleSelected} working={working} canPause={toPause.length > 0}
+      resumeMode={historySelected ? "redownload" : "continue"} canResume={historySelected ? toRedownload.length > 0 : toResume.length > 0}
+      canPrioritize={canPrioritize} onPriority={() => { setToast(""); setQueuePriorityIds(selectedIds); }}
+      onToggleAll={selectVisible} onClose={closeSelection} onPause={() => void batch(toPause, "pause")}
+      onResume={() => {
+        if (!historySelected) { void batch(toResume, "resume"); return; }
+        setToast("");
+        setHistoryRedownload(toRedownload.map(({ id, status, completed_at }) => ({ id, status, completed_at })));
+      }} onExport={() => void exportLinks(selectedIds)} onRemove={() => confirmRemove(selectedIds)} />
+      : <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); setMainTab(t); }}
+      activeCount={activeTasks.length} mediaCount={completedMedia.length} />}
+
+    {toast && <div className="toast" role="status" onClick={() => setToast("")}>{toast}</div>}
+    {draft && <Composer key={draft.key} input={draft.input} close={() => closeComposer(draft.key)} waitingShares={waiting}
+      suspended={!!(chosen || playerState || viewerState || lanDrop || queuePlacement) || mainTab !== "tasks"} onLocateTask={locateComposerTask}
+      onConfirmation={() => setToast("")}
+      added={n => { closeComposer(draft.key); setMainTab("tasks"); setStatusTab("全部"); notify(workspaceText("added", { count: n })); }} />}
+    {chosen && !deleting.length && <TaskDetail key={chosen.id} task={chosen} initialRestart={initialRestart}
+      queueKey={queueKey} allTags={tags} taskTags={taskTags[chosen.id] || []}
+      onTagsChanged={(id, next) => setTaskTags(prev => ({ ...prev, [id]: next }))}
+      onTagCreated={tag => setTags(prev => [...prev.filter(item => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name)))}
+      onOpenPlayer={openPlayerFor} onOpenViewer={openViewerFor} systemMediaOpen={systemMediaOpen}
+      onOpenBtPreview={openBtPreview} onOpenHttpPreview={openHttpPreview}
+      onOpenSettings={() => { setSettingsSub(null); setMainTab("settings"); }}
+      onCopyLink={() => void handleTaskDownloadLink(chosen.id, "clipboard")} onSendToDesktop={() => void handleTaskDownloadLink(chosen.id, "computer")}
+      close={() => setDetails("")} remove={() => confirmRemove([chosen.id])} />}
+    {menuTask && <TaskQuickMenu task={menuTask} close={() => setMenuTaskId("")} onDetail={() => setDetails(menuTask.id)}
+      onAction={a => runTaskControl(menuTask.id, a)} onPlay={() => openPlayerFor(menuTask)} onViewImage={() => openViewerFor(menuTask)}
+      systemMediaOpen={systemMediaOpen} onOpenSystem={openExternalTask}
+      onPinTop={() => void call("task_update_advanced", { id: menuTask.id, move_to_top: true }).then(() => notify(workspaceText("pinned"))).catch(e => notify(message(e)))}
+      queue={menuQueue ? { ...menuQueue, up: menuQueue.up && !working, down: menuQueue.down && !working,
+        onMove: direction => void moveQueue(menuTask.id, direction),
+        onPickPlacement: () => { setToast(""); setQueuePlacement({ id: menuTask.id, priority: menuTask.priority }); } } : null}
+      onShare={() => shareTask(menuTask)} onExport={() => void exportTask(menuTask)}
+      onSendToDesktop={() => void handleTaskDownloadLink(menuTask.id, "computer")} onCopyUrl={() => void handleTaskDownloadLink(menuTask.id, "clipboard")}
+      onArchive={() => confirmRemove([menuTask.id], true)} onRemove={() => confirmRemove([menuTask.id])} />}
+    {lanDrop && <LanDropSheet initialUri={lanDrop.uri} initialSendText={lanDrop.sendText} close={() => setLanDrop(null)}
+      onPullLinks={(pulledLinks, device) => { setLanDrop(null); setMainTab("tasks"); presentComposer({ text: pulledLinks.join("\n") }, "share"); notify(workspaceText("pulledLinks", { device, count: pulledLinks.length })); }} />}
+    {filterOpen && <FilterSheet filter={filter} dateField={dateField} tags={tags} domains={domains} sources={sources} savedViews={savedViews} onChange={setFilter}
+      onClear={() => setFilter(EMPTY_FILTER)} onSaveView={saveFilterView} onDeleteView={deleteFilterView} close={() => setFilterOpen(false)} />}
+    {queuePriorityIds.length > 0 && <QueuePrioritySheet count={queuePriorityIds.length} working={working}
+      close={() => setQueuePriorityIds([])} onSelect={change => void changeSelectedPriority(change)} />}
+    {queuePlacement && <QueuePositionSheet tasks={tasks} id={queuePlacement.id} priority={queuePlacement.priority}
+      working={working} close={() => setQueuePlacement(null)} onMove={placeQueueTask} />}
+    {historyRedownload.length > 0 && <HistoryRedownloadSheet tasks={confirmedRedownload}
+      skippedCount={historyRedownload.length - confirmedRedownload.length} working={working}
+      close={() => setHistoryRedownload([])} onConfirm={ids => { setHistoryRedownload([]); void batch(ids, "redownload"); }} />}
+    {batchMenu && <Sheet title={t("batch")} close={() => setBatchMenu(false)}>
+      <button className="sortItem" onClick={() => { setBatchMenu(false); setLanDrop({}); }}>{t("lanDrop")}</button>
+      <button className="sortItem" disabled={!tasks.length || working} onClick={() => void exportLinks()}>{t("exportAll", { count: tasks.length })}</button>
+      {selectedIds.length > 0 && <button type="button" className="sortItem" disabled={working}
+        onClick={() => void exportSelectedTasks(selectedIds)}>{t("exportSelected", { count: selectedIds.length })}</button>}
+      <button className="sortItem" disabled={!pauseableCount || working} onClick={() => void runGlobalBatch("pause_all")}>{t("pauseAll", { count: pauseableCount })}</button>
+      <button className="sortItem" disabled={!resumableCount || working} onClick={() => void runGlobalBatch("resume_all")}>{t("resumeAll", { count: resumableCount })}</button>
+      <button className="sortItem" disabled={!counts["已完成"] || working} onClick={reviewCompletedClear}>{t("clearCompletedMenu", { count: counts["已完成"] })}</button>
+    </Sheet>}
+    {completedClear.length > 0 && <Sheet title={t("clearCompleted")} close={() => setCompletedClear([])} dismissible={!working}>
+      {working ? <p role="status">{t("clearingCompleted")}</p> : confirmedCompleted.length > 0
+        ? <p>{t("clearCompletedHint", { count: confirmedCompleted.length })}</p>
+        : <p>{t("clearCompletedChanged")}</p>}
+      <div className="tools">
+        <button type="button" disabled={working} onClick={() => setCompletedClear([])}>{t("cancel")}</button>
+        <button type="button" className="danger" disabled={working || confirmedCompleted.length === 0}
+          onClick={() => void clearCompletedRecords()}>{t("confirmClear")}</button>
+      </div>
+    </Sheet>}
+    {deleting.length > 0 && <Sheet title={t(archiveOnly ? "archiveTasks" : "removeTasks", { count: deleting.length })}
+      close={() => { if (!working) setDeleting([]); }} dismissible={!working}>
+      <p>{t(archiveOnly ? "archiveHint" : "removeHint")}</p>
+      {canArchive && <button className={archiveOnly ? "primary full" : "full"} disabled={working} onClick={() => void batch(deleting, "archive")}>{t("archiveKeep")}</button>}
+      {!archiveOnly && <>
+        <button className="full" disabled={working} onClick={() => void batch(deleting, "remove")}>{t("removeRecords")}</button>
+        <button className="danger full" disabled={working} onClick={() => void batch(deleting, "remove", true)}>{t("deleteFiles")}</button>
+      </>}
+      {working && <p role="status">{t(archiveOnly ? "archiving" : "processing")}</p>}
+    </Sheet>}
+    {updateModal && <UpdateModal result={updateModal} progress={updateProgress} onClose={() => { setUpdateModal(null); setUpdateProgress(null); }} onNotify={notify} />}
+    {playerState && <MobilePlayerView task={playerState.task} playlist={playerState.playlist} downloadPreview={playerState.downloadPreview} onClose={() => setPlayerState(null)}
+      onSelectTask={next => setPlayerState(prev => prev ? { ...prev, task: next } : null)}
+      onOpenExternal={playerState.downloadPreview ? undefined : openExternalTask}
+      onExport={playerState.downloadPreview ? undefined : t => void exportTask(t)} />}
+    {viewerState && <MobileImageViewer image={viewerState.image} images={viewerState.images} onClose={() => setViewerState(null)}
+      onSelectImage={next => setViewerState(prev => prev ? { ...prev, image: next } : null)} onOpenExternal={openExternalTask}
+      onExport={t => void exportTask(t)} onInspectTask={t => { setViewerState(null); setMainTab("tasks"); setDetails(t.id); }} />}
+  </main>;
+}
+
+function mediaQueueFor(file: TaskMediaFile, explicit: TaskMediaFile[] | undefined, all: TaskMediaFile[]): TaskMediaFile[] {
+  const queue = explicit?.length ? explicit : file.fileRelative ? all.filter(item => item.id === file.id) : all;
+  const active = taskMediaKey(file.id, file.fileRelative);
+  if (!queue.some(item => taskMediaKey(item.id, item.fileRelative) === active)) return [file, ...queue];
+  return queue.map(item => taskMediaKey(item.id, item.fileRelative) === active ? file : item);
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

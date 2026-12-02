@@ -10,9 +10,10 @@ import { assertNoInternalCompletion, checkCompletionEvents, checkSystemNotificat
 const output = process.env.MAOBU_AUDIT_OUTPUT || await mkdtemp(path.join(tmpdir(), "maobu-ui-audit-"));
 await mkdir(output, { recursive: true });
 const executablePath = [
+  process.env.MAOBU_AUDIT_BROWSER,
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
-].find(existsSync);
+].find(candidate => candidate && existsSync(candidate));
 assert.ok(executablePath, "需要已安装的 Chrome 或 Edge；测试不下载浏览器");
 const server = await createAuditServer(output);
 let browser;
@@ -23,9 +24,10 @@ try {
   await server.listen();
   const address = server.httpServer.address();
   const base = "http://127.0.0.1:" + address.port + "/__audit.html";
-  browser = await puppeteer.launch({ executablePath, headless: true });
+  browser = await puppeteer.launch({ executablePath, headless: true, pipe: true, timeout: 120000 });
   const page = await browser.newPage();
-  page.setDefaultTimeout(30000);
+  page.setDefaultNavigationTimeout(120000);
+  page.setDefaultTimeout(60000);
   const errors = [];
   page.on("pageerror", error => { errors.push(error.message); console.error("Page error:", error.message); });
   page.on("console", message => { if (message.type() === "error") console.error("Browser:", message.text()); });
@@ -61,9 +63,25 @@ try {
   assert.equal(await page.$$eval(".task-row.selected", rows => rows.length), 500);
   await page.click(".table-header input");
   record("500 条可见任务、多选、半选及全选");
+  const firstCheckbox = '.task-row[data-task-id="audit-0"] input';
+  await page.focus(firstCheckbox);
+  await page.keyboard.press("Space");
+  assert.equal(await page.$eval(firstCheckbox, el => el.checked), true);
+  await page.type(".search-box input", "no-matching-task");
+  await page.waitForSelector(".task-row", { hidden: true });
+  await page.$eval(".search-box input", el => el.blur());
+  await page.keyboard.down("Control");
+  await page.keyboard.press("KeyO");
+  await page.keyboard.up("Control");
+  assert.equal(await page.evaluate(() => window.audit.calls.some(([name]) => name === "openFolder")), false);
+  await page.click(".search-box button");
+  await page.waitForSelector(firstCheckbox);
+  assert.equal(await page.$eval(firstCheckbox, el => el.checked), true);
+  record("键盘选择与过滤后隐藏任务的操作隔离");
   await page.click(".table-header > span:first-of-type");
   const ascending = await page.$$eval(".task-row", rows => rows.map(row => row.dataset.taskId));
-  await page.click(".table-header > span:first-of-type");
+  await page.focus(".table-header > span:first-of-type");
+  await page.keyboard.press("Enter");
   const descending = await page.$$eval(".task-row", rows => rows.map(row => row.dataset.taskId));
   assert.deepEqual(descending, ascending.toReversed());
   record("任务文件名双向排序");
@@ -74,6 +92,9 @@ try {
   record("空任务页面");
   assert.deepEqual(errors, [], "浏览器不应产生未捕获异常");
   console.log("Output:", output);
+} catch (error) {
+  console.error("UI audit failed:", error);
+  throw error;
 } finally {
   await writeFile(path.join(output, "results.json"), JSON.stringify({ date: new Date().toISOString(), results }, null, 2));
   if (browser) await browser.close();

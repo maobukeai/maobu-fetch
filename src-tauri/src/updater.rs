@@ -15,6 +15,8 @@ use reqwest::Client;
 use std::cmp::Ordering;
 use std::time::Duration;
 
+pub mod android;
+
 // 与 package.json、tauri.conf.json、extension/manifest.json 及 git remote 保持一致；
 // 发布流程中需验证 GitHub Releases API 可访问（见 AGENTS.md §10）。
 const GITHUB_OWNER: &str = "maobukeai";
@@ -193,7 +195,8 @@ fn parse_release(json: &serde_json::Value) -> Option<UpdateInfo> {
         .unwrap_or("")
         .to_owned();
     let sha256 = parse_sha256_from_body(&release_notes);
-    let assets = parse_assets(json.get("assets"));
+    let mut assets = parse_assets(json.get("assets"));
+    android::backfill_asset_sha256_from_notes(&release_notes, &mut assets);
     Some(UpdateInfo {
         version,
         release_date,
@@ -642,6 +645,8 @@ pub fn parse_assets_from_feed_content(
             });
         }
     }
+
+    android::append_android_assets_from_feed(version, content, &mut assets);
 
     assets
 }

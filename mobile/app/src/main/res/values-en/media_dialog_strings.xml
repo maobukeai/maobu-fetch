@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_web_address_required">Enter an HTTP or HTTPS webpage address</string>
+    <string name="media_x_title">X / Twitter</string>
+    <string name="media_x_loading">Reading media from this post…</string>
+    <string name="media_choose_contents">Choose what to download</string>
+    <string name="media_choose_images">Choose images</string>
+    <string name="media_choose_image_count">Choose images (%1$d)</string>
+    <string name="media_extractor_install_title">Install enhanced extraction</string>
+    <string name="media_extractor_install_message">Download yt-dlp %1$s (3.1 MB) from PyPI. Once verified, the component can read media from webpages on this device.</string>
+    <string name="media_extractor_install_start">Install and extract</string>
+    <string name="media_extractor_progress_title">Enhanced media extraction</string>
+    <string name="media_extractor_preparing">Preparing the media component…</string>
+    <string name="media_extractor_parsing">Reading the webpage…</string>
+    <string name="media_extractor_installing">Installing the media component · %1$s%%</string>
+    <string name="media_extractor_retry_session">Retrying with the site session on this device…</string>
+    <string name="media_extractor_failed">Extraction incomplete</string>
+    <string name="media_extractor_retry">Retry</string>
+    <string name="media_extractor_open_source">Open source page</string>
+    <string name="media_extractor_choose_format">Choose a download format</string>
+    <string name="media_extractor_disconnected">The extraction service disconnected</string>
+    <string name="media_extractor_start_failed">Unable to start the extraction service</string>
+    <string name="media_extractor_no_response">The extraction service is not responding</string>
+    <string name="media_extractor_no_formats">No downloadable formats</string>
+    <string name="media_extractor_read_formats_failed">Could not read media formats. Try again.</string>
+    <string name="media_extractor_no_download_url">No download link is available for this media</string>
+    <string name="media_extractor_no_audio_track">Unable to read the separate audio track</string>
+</resources>

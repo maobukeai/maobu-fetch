@@ -69,7 +69,7 @@ pub(super) async fn download_with_manager(
         &token,
     )
     .await?;
-    let mut command = create_hidden_tokio_command(yt);
+    let mut command = create_hidden_tokio_command(&yt);
     traffic_proxy::configure_command(&mut command, proxy.address());
     command
         .env("PYTHONIOENCODING", "utf-8")
@@ -141,6 +141,8 @@ pub(super) async fn download_with_manager(
         options.push(("--add-headers", format!("{name}:{value}")));
     }
     if detect_platform(&task.url) == MediaPlatform::YouTube {
+        #[cfg(windows)]
+        super::youtube_runtime::enable(&mut command, &yt, manager.store.data_dir(), &token).await?;
         options.push((
             "--extractor-args",
             build_youtube_extractor_arg(&settings.youtube_po_token, auth.path().is_some()),

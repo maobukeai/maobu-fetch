@@ -20,6 +20,18 @@ pub struct BtProgress {
     pub num_seeds: u32,
     pub seeds_known: bool,
     pub num_peers: u32,
+    /// 当前 DHT 路由表节点数。
+    pub dht_nodes: u32,
+    /// 当前活跃 peer 数。
+    pub live_peers: u32,
+    /// 排队等待拨号的 peer 数。
+    pub queued_peers: u32,
+    /// 正在握手连接中的 peer 数。
+    pub connecting_peers: u32,
+    /// 原始已拉取分片缓冲字节（未通过哈希校验，不得计入 `downloaded_bytes`）。
+    pub fetched_bytes: u64,
+    /// 已配置 Tracker 数量。
+    pub tracker_count: u32,
     /// 是否处于做种状态。
     pub seeder: bool,
     pub metadata_fetching: bool,

@@ -220,6 +220,19 @@ export function filterSettingsSections<T extends { key: SettingsSectionId; label
   });
 }
 
+/** Keep unsaved edits while adopting unrelated changes from another window. */
+export function mergeSettingsDraft<T extends object>(draft: T, previous: T, incoming: T): T {
+  const next = { ...incoming };
+  const keys = new Set([...Object.keys(draft), ...Object.keys(previous)] as (keyof T)[]);
+  for (const key of keys) {
+    if (JSON.stringify(draft[key]) !== JSON.stringify(previous[key])) {
+      if (key in draft) next[key] = draft[key];
+      else delete next[key];
+    }
+  }
+  return next;
+}
+
 export function countDirtySettings(
   draft: Record<string, unknown>,
   saved: Record<string, unknown>

@@ -13,6 +13,14 @@ pub(super) async fn rapid_pause_resume(app: &AppHandle) {
     let mut sent = 0;
     for round in 0..4 {
         await_started(&fixture, sent).await;
+        if round == 0 {
+            let worker = harness.manager.controls.lock().await[&task.id].clone();
+            for action in ["resume", "retry"] {
+                harness.manager.action(&task.id, action).await.unwrap();
+                assert!(!worker.token.is_cancelled(), "late actions must leave the live worker alone");
+            }
+            assert!(harness.manager.refresh_url(&task.id, &fixture.url, None).await.is_err());
+        }
         harness.pause(&task.id).await;
         stable_after_pause(&harness, &fixture, &task).await;
         sent = fixture.state.sent.load(Ordering::Acquire);
@@ -23,6 +31,9 @@ pub(super) async fn rapid_pause_resume(app: &AppHandle) {
     fixture.resume();
     harness.resume(&task.id).await;
     harness.check_output(&task.id, &fixture.expected()).await;
+    harness.manager.action(&task.id, "retry").await.unwrap();
+    assert_eq!(harness.row(&task.id).await.status, TaskStatus::Completed);
+    assert!(harness.manager.refresh_url(&task.id, &fixture.url, None).await.is_err());
     assert!(
         fixture.state.peak.load(Ordering::Acquire) <= 4,
         "no overlapping worker generations"
@@ -69,11 +80,15 @@ pub(super) async fn reopen_and_resume(app: &AppHandle) {
         old,
         "opening/recovery cannot alter shard bytes"
     );
+    let renamed = harness.manager.rename_inactive(&task.id, "resumed-custom.bin").await.unwrap();
+    assert_eq!(renamed.status, TaskStatus::Interrupted);
+    assert_eq!(harness.fingerprints(&task).await, old, "renaming preserves each verified shard");
     harness.manager.action(&task.id, "resume").await.unwrap();
     assert_eq!(harness.row(&task.id).await.status, TaskStatus::Queued);
     fixture.resume();
     harness.manager.dispatch_once().await.unwrap();
-    harness.check_output(&task.id, &fixture.expected()).await;
+    let resumed = harness.check_output(&task.id, &fixture.expected()).await;
+    assert_eq!(resumed.file_name, "resumed-custom.bin");
     assert!(
         fixture.state.requests.lock().unwrap()[old_requests..]
             .iter()

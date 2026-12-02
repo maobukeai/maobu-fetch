@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { api } from "../api";
 import type { AppSettings, ToolStatus } from "../types";
@@ -59,8 +59,38 @@ export function BtSettingsSection({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [portError, setPortError] = useState<string | null>(null);
 
   const seedEnabled = settings.bt_seed_enabled ?? false;
+  const dhtEnabled = settings.bt_dht_enabled ?? true;
+  const listenPort = settings.bt_listen_port ?? 0;
+  const [portDraft, setPortDraft] = useState(String(listenPort));
+
+  useEffect(() => {
+    setPortDraft(String(listenPort));
+    setPortError(null);
+  }, [listenPort]);
+
+  const handleListenPortChange = (raw: string) => {
+    setPortDraft(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setPortError(null);
+      onUpdate({ bt_listen_port: 0 });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+      setPortError("端口须为 0（随机）或 1024–65535 之间的整数");
+      return;
+    }
+    if (parsed !== 0 && (parsed < 1024 || parsed === 17433)) {
+      setPortError(parsed === 17433 ? "端口 17433 为本地扩展桥接保留端口，请更换其他端口" : "自定义端口须在 1024–65535 之间（0 为随机）");
+      return;
+    }
+    setPortError(null);
+    onUpdate({ bt_listen_port: parsed });
+  };
 
   const currentUrl =
     settings.bt_tracker_subscribe_url ?? TRACKER_PRESETS[0].value;
@@ -137,6 +167,43 @@ export function BtSettingsSection({
             checked={settings.bt_intercept_magnet ?? true}
             onChange={(checked) => onUpdate({ bt_intercept_magnet: checked })}
           />
+
+          <Toggle
+            label="启用 DHT 网络"
+            sub="无 Tracker 或弱网环境下通过分布式节点发现 peers，默认开启。"
+            checked={dhtEnabled}
+            onChange={(checked) => onUpdate({ bt_dht_enabled: checked })}
+          />
+
+          <SettingRow
+            label="BT 监听端口"
+            sub="0 为自动随机端口；自定义端口范围为 1024–65535，不可占用 17433。"
+          >
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+              <input
+                type="number"
+                min="0"
+                max="65535"
+                value={portDraft}
+                disabled={disabled}
+                onChange={(event) => handleListenPortChange(event.target.value)}
+                onBlur={() => {
+                  if (portError) {
+                    setPortDraft(String(listenPort));
+                    setPortError(null);
+                  }
+                }}
+                style={{ width: "100px" }}
+                aria-label="BT 监听端口"
+                aria-invalid={Boolean(portError)}
+              />
+              {portError && (
+                <span role="alert" style={{ color: "var(--danger)", fontSize: "11px" }}>
+                  {portError}
+                </span>
+              )}
+            </div>
+          </SettingRow>
         </div>
       </SettingsGroup>
 

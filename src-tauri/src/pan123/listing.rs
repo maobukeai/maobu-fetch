@@ -87,6 +87,7 @@ impl Source for Pan123Source<'_> {
             })
             .collect();
         Ok(Page {
+            omitted: 0,
             entries,
             next,
             total,

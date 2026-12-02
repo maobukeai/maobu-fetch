@@ -16,20 +16,15 @@ pub(super) struct ProbeSession<'a> {
     pub data_dir: &'a Path,
 }
 impl ProbeSession<'_> {
+    fn no_redirect_client(&self) -> Result<reqwest::Client, String> {
+        no_redirect_client(self.proxy_address)
+    }
     pub(super) fn cloud_context(
         &self,
     ) -> Result<crate::cloud_request::CloudRequestContext, String> {
-        let no_redirect = reqwest::Client::builder()
-            .no_proxy()
-            .proxy(reqwest::Proxy::all(self.proxy_address).map_err(|_| "媒体网盘代理配置失败")?)
-            .timeout(std::time::Duration::from_secs(12))
-            .connect_timeout(std::time::Duration::from_secs(6))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| "创建媒体网盘连接失败")?;
         Ok(crate::cloud_request::CloudRequestContext::new(
             self.client.clone(),
-            no_redirect,
+            self.no_redirect_client()?,
             self.cancel.clone(),
         ))
     }
@@ -55,30 +50,18 @@ impl ProbeSession<'_> {
     }
 }
 
-pub async fn probe(
-    app: &AppHandle,
-    settings: &AppSettings,
-    url: &str,
-    cookie: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-) -> Result<MediaProbeResult, String> {
-    probe_with_options(app, settings, url, cookie, referer, user_agent, false).await
+fn no_redirect_client(proxy: &str) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .proxy(reqwest::Proxy::all(proxy).map_err(|_| "媒体代理配置失败")?)
+        .timeout(std::time::Duration::from_secs(12))
+        .connect_timeout(std::time::Duration::from_secs(6))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "创建媒体连接失败".into())
 }
 
-/// 桌面用户明确分析合集；扩展和自动任务仍只分析当前视频。
-pub async fn probe_collection(
-    app: &AppHandle,
-    settings: &AppSettings,
-    url: &str,
-    cookie: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-) -> Result<MediaProbeResult, String> {
-    probe_with_options(app, settings, url, cookie, referer, user_agent, true).await
-}
-
-async fn probe_with_options(
+pub(super) async fn probe_with_options(
     app: &AppHandle,
     settings: &AppSettings,
     url: &str,
@@ -86,6 +69,7 @@ async fn probe_with_options(
     referer: Option<&str>,
     user_agent: Option<&str>,
     include_collection: bool,
+    data_dir: &Path,
 ) -> Result<MediaProbeResult, String> {
     probe_controlled(
         app,
@@ -99,7 +83,7 @@ async fn probe_with_options(
         &CancellationToken::new(),
         None,
         None,
-        None,
+        Some(data_dir),
     )
     .await
 }
@@ -242,15 +226,44 @@ async fn probe_inner(
     let platform = detect_platform(&extracted_url);
     // Task 37.3 / Task 41.1：短链先跟随重定向到最终 URL，再传给 yt-dlp。
     // 失败时不阻断流程（yt-dlp 自身也能处理部分短链），仅在错误信息中体现。
-    let expanded =
+    let expanded = if matches!(platform, MediaPlatform::Kuaishou | MediaPlatform::Xiaohongshu) {
+        extracted_url.clone()
+    } else {
         match crate::media_platforms::expand_short_url_with_client(&extracted_url, client).await {
             Ok(final_url) => final_url,
             Err(_) => extracted_url.clone(),
-        };
+        }
+    };
     // Task 41.3：剥离跟踪参数（utm_* / fbclid / gclid 等白名单），
     // 保留业务必需参数（sign / token / auth / X-Amz-Signature 等）。
     let effective_url =
         crate::media_platforms::normalize_bilibili_video_url(&strip_tracking_params(&expanded));
+    if cookie.is_some() && detect_platform(&effective_url) != platform {
+        return Err("分享链接已跳转到其他站点，已停止使用原站凭证".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    if platform == MediaPlatform::Twitter && cookie.is_none() {
+        if let Some(public) = crate::fxembed::through_proxy(&effective_url, proxy_address).await {
+            match public {
+                Ok((result, metadata)) => {
+                    if let Some(task) = metadata_task {
+                        output::record_probe_metadata(task, &metadata, platform).await?;
+                    } else {
+                        probe_cache::save(
+                            data_dir,
+                            url,
+                            None,
+                            &probe_cache::minimal(&metadata, platform),
+                        )
+                        .await?;
+                    }
+                    return Ok(result);
+                }
+                Err(error) if super::guest::is_drm(&error) => return Err(error),
+                Err(_) => {} // Retry on the original site when the public service is unavailable.
+            }
+        }
+    }
     // 抖音优先走直连解析（绕过 byted_acrawler 反爬）。
     // 抖音 web 页面首次访问会返回 JS 挑战页，yt-dlp 无法获取元数据；
     // 而抖音 aweme_detail API 仅需 ttwid + UA + Referer，无需复杂签名。
@@ -273,6 +286,11 @@ async fn probe_inner(
         ),
         _ => (referer, user_agent),
     };
+    let account_client = if cookie.is_some() && super::guest::applies(&effective_url) {
+        Some(no_redirect_client(proxy_address)?)
+    } else {
+        None
+    };
     let session = ProbeSession {
         app,
         settings,
@@ -282,13 +300,67 @@ async fn probe_inner(
         referer,
         user_agent,
         include_collection,
-        client,
+        client: account_client.as_ref().unwrap_or(client),
         proxy_address,
         cancel,
         metadata_task,
         data_dir,
     };
     let value = match platform {
+        #[cfg(not(target_os = "android"))]
+        MediaPlatform::Bilibili if include_collection && cookie.is_none() => {
+            let public = session.no_redirect_client()?;
+            match Box::pin(crate::media_platforms::bilibili_ugc::inspect(&public, &effective_url)).await? {
+                Some(collection) => collection,
+                None => session.yt_dlp(&effective_url).await?,
+            }
+        }
+        #[cfg(target_os="windows")]
+        MediaPlatform::Xigua if cookie.is_none() => {
+            let public=session.no_redirect_client()?;
+            let web=Box::pin(crate::media_platforms::xigua_public::inspect(session.app,&public,
+                    &extracted_url,session.proxy_address,session.cancel)).await?;
+            match web {Some(media)=>media,None=>session.yt_dlp(&effective_url).await?}
+        }
+        #[cfg(not(target_os = "android"))]
+        MediaPlatform::TikTok if cookie.is_none() => {
+            let public = session.no_redirect_client()?;
+            let original = Box::pin(crate::media_platforms::tiktok::inspect(&public,&effective_url)).await?;
+            match original {
+                Some(value) => value,
+                None => session.yt_dlp(&effective_url).await?,
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        MediaPlatform::Weibo if cookie.is_none() => {
+            let public = session.no_redirect_client()?;
+            match Box::pin(crate::media_platforms::weibo_public::inspect(&public, &effective_url)).await? {
+                Some(value) => value,
+                None => session.yt_dlp(&effective_url).await?,
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        MediaPlatform::Telegram => {
+            let public = session.no_redirect_client()?;
+            Box::pin(crate::media_platforms::telegram::inspect(&public, &effective_url))
+                .await?
+                .ok_or("Telegram 暂未公开这条消息的视频。请在 Telegram 原帖中查看。")?
+        }
+        #[cfg(not(target_os = "android"))]
+        MediaPlatform::Kuaishou => {
+            let client = session.no_redirect_client()?;
+            let post = Box::pin(crate::media_platforms::kuaishou_public::inspect(
+                &client, &extracted_url, cookie,
+            )).await?;
+            let post = match post {
+                Some(value) => Some(value),
+                None if cookie.is_none() => Box::pin(crate::media_platforms::kuaishou_public::atlas::inspect(
+                    app, &client, &extracted_url, proxy_address, cancel,
+                )).await?,
+                None => None,
+            };
+            post.ok_or("MEDIA_ACCESS_REQUIRED: 快手没有为该链接返回可下载媒体，请确认作品权限或重新复制完整分享链接")?
+        }
         MediaPlatform::Douyin => super::probe_platforms::douyin(&session, &effective_url).await?,
         MediaPlatform::Twitter if !is_twitter_space(&effective_url) => {
             super::probe_platforms::twitter(&session, &effective_url).await?
@@ -341,7 +413,7 @@ async fn probe_via_yt_dlp(
 ) -> Result<Value, String> {
     let yt = resolve_yt_dlp(app, settings)
         .ok_or("MEDIA_YT_DLP_MISSING: 分析媒体需要先安装 yt-dlp 基础组件")?;
-    let mut command = create_hidden_tokio_command(yt);
+    let mut command = create_hidden_tokio_command(&yt);
     traffic_proxy::configure_command(&mut command, proxy_address);
     command
         .env("PYTHONIOENCODING", "utf-8")
@@ -370,6 +442,8 @@ async fn probe_via_yt_dlp(
         ("--socket-timeout", "15".into()),
     ];
     if platform == MediaPlatform::YouTube {
+        #[cfg(windows)]
+        super::youtube_runtime::enable(&mut command, &yt, data_dir, cancel).await?;
         options.push((
             "--extractor-args",
             build_youtube_extractor_arg(&settings.youtube_po_token, cookie_guard.path().is_some()),
@@ -397,13 +471,7 @@ async fn probe_via_yt_dlp(
         // AGENTS.md §3：认证信息不得泄露；stderr 在分类前由 redact_sensitive 脱敏。
         let redacted = crate::manager::redact_sensitive(&stderr);
 
-        let platform_error = classify_platform_error(platform, &redacted);
-        let chinese = platform_error_to_chinese_with_evidence(platform_error, platform, &redacted);
-        // DrmProtected 错误前缀加 MEDIA_DRM_ 以便前端识别并拒绝（AGENTS.md §6）
-        if platform_error == crate::manager::diagnose::MediaPlatformError::DrmProtected {
-            return Err(format!("MEDIA_DRM_PROTECTED: {chinese}"));
-        }
-        return Err(chinese);
+        return Err(super::guest::tool_error(platform, &redacted));
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|_| "媒体工具返回的探测数据不是有效JSON，请更新组件后重试".into())

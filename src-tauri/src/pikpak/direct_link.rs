@@ -1,4 +1,4 @@
-//! A blank media entry must not hide the original file's download link.
+//! Select the original file address supplied by the share.
 use serde_json::Value;
 
 pub(super) fn select(json: &Value) -> Result<String, String> {
@@ -6,21 +6,20 @@ pub(super) fn select(json: &Value) -> Result<String, String> {
         .get("file_info")
         .filter(|file| file.is_object())
         .or_else(|| json.get("file").filter(|file| file.is_object()));
-    let media = file
-        .and_then(|file| file.get("medias"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|media| media.get("link"))
-        .filter_map(|link| link.get("url"));
     let original = file.and_then(|file| file.get("web_content_link"));
-    let selected = media
-        .chain(original)
+    let linked_original =
+        file.and_then(|file| file.pointer("/links/application~1octet-stream/url"));
+    let selected = original
+        .into_iter()
+        .chain(linked_original)
         .chain(json.get("web_content_link"))
         .filter_map(Value::as_str)
         .map(str::trim)
         .find(|candidate| !candidate.is_empty())
-        .ok_or("PikPak 未返回该文件的有效下载直链，请重新解析分享或检查访问权限")?;
+        .ok_or(concat!(
+            "PikPak 未返回该文件的有效下载直链。请打开官方分享页确认权限。",
+            "如分享允许下载，可按页面提示登录并保存到自己的 PikPak，再从网盘下载。"
+        ))?;
     let parsed =
         url::Url::parse(selected).map_err(|_| "PikPak 返回的文件下载地址无效，请重新解析分享")?;
     if !matches!(parsed.scheme(), "http" | "https")

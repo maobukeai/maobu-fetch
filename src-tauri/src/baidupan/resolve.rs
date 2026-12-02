@@ -11,11 +11,10 @@ fn normalize_cookie_header_for_url(cookie_header: &str, target_url: &str) -> Str
     if crate::media_cookies::is_netscape_format(trimmed) {
         return crate::media_cookies::header_for_url(trimmed, target_url, target_url);
     }
-    crate::media_cookies::parse_cookie_header(trimmed)
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("; ")
+    if !url::Url::parse(target_url).is_ok_and(|url| is_browser_download_target(&url)) {
+        return String::new();
+    }
+    crate::media_cookies::header_for_url(trimmed, target_url, target_url)
 }
 
 pub(super) fn has_valid_bduss(cookie_header: &str) -> bool {
@@ -113,6 +112,9 @@ pub(super) async fn resolve_baidu_file_impl(
     }
 
     if !has_bduss {
+        #[cfg(target_os = "android")]
+        return Err("百度网盘要求登录后下载。请返回链接，点“在分享页中选择下载”，在百度网盘官方页面登录后重试。".into());
+        #[cfg(not(target_os = "android"))]
         Err(
             "该百度网盘文件需要登录凭证，请在设置中添加或在浏览器中登录百度网盘并同步 Cookie"
                 .to_string(),
@@ -508,23 +510,21 @@ async fn probe_baidu_download_candidate(
     cookie_header: &str,
     referer: Option<&str>,
 ) -> bool {
-    let target_origin = url::Url::parse(url)
-        .ok()
-        .map(|u| format!("{}://{}", u.scheme(), u.host_str().unwrap_or_default()))
-        .unwrap_or_else(|| BAIDU_API_HOST.to_string());
-    let probe_net = if crate::media_cookies::is_netscape_format(cookie_header) {
-        network.clone()
+    // 仅允许手工填写的百度凭证随受支持的官方 HTTPS 下载端点传输。
+    let scoped_cookie = if crate::media_cookies::is_netscape_format(cookie_header) {
+        cookie_header.to_owned()
     } else {
-        network.with_cookie_source(&target_origin)
+        normalize_cookie_header_for_url(cookie_header, url)
     };
+    let probe_net = network.with_cookie_source(url);
     let mut req = probe_net
         .get(url)
         .header("User-Agent", ua)
         .header("Accept-Encoding", "identity")
         .header("Range", "bytes=0-0")
         .timeout(std::time::Duration::from_secs(5));
-    if !cookie_header.is_empty() {
-        req = req.header("Cookie", cookie_header);
+    if !scoped_cookie.is_empty() {
+        req = req.header("Cookie", &scoped_cookie);
     }
     if let Some(r) = referer {
         req = req.header("Referer", r);

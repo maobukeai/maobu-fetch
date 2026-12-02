@@ -1,0 +1,62 @@
+[package]
+name = "maobu-mobile"
+version = "0.10.29"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "maobu_mobile"
+path = "../../src-tauri/src/android_engine.rs"
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[dependencies]
+jni = "0.21.1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2","stream","rustls-tls","socks","json","gzip","brotli","deflate"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring","tls12"] }
+webpki-roots = "1"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+open = "5"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+sha1 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+rand = "0.9"
+base64 = "0.22"
+httpdate = "1"
+fs2 = "0.4"
+librqbit = { path = "../../src-tauri/vendor/librqbit", default-features = false, features = ["rust-tls"] }
+regex = "1"
+aes-gcm = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["block-padding"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+tracing = "0.1"
+# Bounded, read-only MPD parsing; DTDs are disabled by default.
+roxmltree = "0.20"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# librqbit already uses this verifier and its JNI bindings for HTTPS trackers.
+jni_verifier = { package = "jni", version = "0.22.4" }
+rustls-platform-verifier = "0.7"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev]
+debug = 0

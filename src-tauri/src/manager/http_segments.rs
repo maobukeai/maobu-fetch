@@ -26,6 +26,7 @@ pub(super) async fn download(
     resolved_url: Option<&str>,
     token: CancellationToken,
     limiter: Arc<RateLimiter>,
+    preview: Option<Arc<http_preview::Reader>>,
 ) -> Result<DownloadTask, String> {
     let session = Arc::new(
         Session::new(
@@ -38,6 +39,7 @@ pub(super) async fn download(
             resolved_url,
             token,
             limiter,
+            preview,
         )
         .await?,
     );

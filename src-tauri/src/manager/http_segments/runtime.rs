@@ -27,6 +27,7 @@ pub(super) struct Session {
     pub reporter_stop: CancellationToken,
     pub disk: Arc<disk::DiskState>,
     pub config: TransferConfig,
+    pub preview: Option<Arc<http_preview::Reader>>,
 }
 
 pub(super) fn resolve_session_target(
@@ -56,9 +57,17 @@ impl Session {
         resolved_url: Option<&str>,
         token: CancellationToken,
         limiter: Arc<RateLimiter>,
+        preview: Option<Arc<http_preview::Reader>>,
     ) -> Result<Self, String> {
         let connections = connections.clamp(1, 32);
         let plan = plan::prepare(task, temp, total, connections).await?;
+        if let Some(reader) = &preview {
+            for window in plan.coordinator.snapshot_windows().await {
+                if window.status == WindowStatus::Completed {
+                    reader.commit(&window);
+                }
+            }
+        }
         let progress = Arc::new(AtomicU64::new(plan.initial));
         let (effective_url, effective_headers) = resolve_session_target(task, resolved_url);
         let adaptive = Arc::new(AdaptiveConnectionGate::new(connections));
@@ -112,6 +121,7 @@ impl Session {
             reporter_stop: CancellationToken::new(),
             disk: Arc::new(disk::DiskState::default()),
             config,
+            preview,
         })
     }
 }

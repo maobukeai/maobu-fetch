@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_channel">后台下载</string>
+    <string name="transfer_brand">猫步下载器</string>
+    <string name="transfer_live_title">猫步下载器 · 直播录制中</string>
+    <string name="transfer_preparing">正在准备下载</string>
+    <string name="transfer_pause_all">暂停全部</string>
+    <string name="transfer_resume">继续</string>
+    <string name="transfer_background_denied">系统暂未允许后台下载，请保持猫步下载器在前台</string>
+    <string name="transfer_completed">下载完成</string>
+    <string name="transfer_failed">下载失败</string>
+    <string name="transfer_open">打开</string>
+    <string name="transfer_share">分享</string>
+    <plurals name="transfer_progress">
+        <item quantity="other">%1$d 个任务 · %2$s · %3$d%%</item>
+    </plurals>
+    <plurals name="transfer_active">
+        <item quantity="other">%d 个任务正在传输</item>
+    </plurals>
+    <plurals name="transfer_recordings">
+        <item quantity="other">直播录制 %d 路</item>
+    </plurals>
+    <plurals name="transfer_paused">
+        <item quantity="other">%d 个任务已暂停</item>
+    </plurals>
+</resources>

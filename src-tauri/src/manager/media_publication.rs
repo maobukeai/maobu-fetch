@@ -79,18 +79,22 @@ impl DownloadManager {
         mut task: DownloadTask,
         source: &Path,
         parent: &CancellationToken,
+        verified_av_mp4: bool,
     ) -> Result<DownloadTask, String> {
         file_integrity::validate_completed_file(source, task.downloaded_bytes).await?;
         let settings = self.settings().await;
         let scope = self.publication_scope(&task, parent, &settings).await?;
-        let prepared = crate::media::prepare_native_media_file(
+        let prepared = if verified_av_mp4 {
+            crate::media::set_native_extension(&mut task, "mp4")?;
+            source.to_owned()
+        } else { crate::media::prepare_native_media_file(
             &self.app,
             &settings,
             &mut task,
             source,
             &scope.cancel,
         )
-        .await?;
+        .await? };
         if !scope.allowed() {
             return Err("录制保存已停止或超过任务总时限，源文件与分片已保留".into());
         }

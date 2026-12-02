@@ -2,7 +2,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-const KEYS: &str = r"(?:password|proxy_password|pass(?:_code)?(?:_token)?|pwd|(?:access_|refresh_|share_|security_|session_)?token|stoken|authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-luma-token|x-luma-signature|(?:x-amz-|x-goog-)?signature|sign|auth|randsk|seckey|credential|wssecret|pr)";
+const KEYS: &str = r"(?:password|proxy_password|pass(?:_code)?(?:_token)?|pwd|(?:access_|refresh_|share_|security_|session_)?token|xsec_token|stoken|authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-luma-token|x-luma-signature|(?:x-amz-|x-goog-)?signature|sign|auth|randsk|seckey|credential|wssecret|pr)";
 
 pub(super) fn structured(text: &str) -> String {
     static JSON: OnceLock<Regex> = OnceLock::new();
@@ -37,5 +37,13 @@ mod tests {
         let result = redact_sensitive("X-Luma-Token: synthetic-bridge\nhttps://cdn.invalid/file?pr=synthetic-opaque&X-Amz-Signature=synthetic-sign&other=public");
         assert!(!result.contains("synthetic"));
         assert!(result.contains("other=public"));
+    }
+
+    #[test]
+    fn rednote_share_authorization_is_masked_without_hiding_the_source_label() {
+        let source=r#"https://rednote.com/en/discovery/item/mock?xsec_token=secret_share%3D&xsec_source=pc_share {"xsec_token":"secret_state"}"#;
+        let redacted=redact_sensitive(source);
+        assert!(!redacted.contains("secret"));
+        assert!(redacted.contains("xsec_token=***&xsec_source=pc_share"));
     }
 }

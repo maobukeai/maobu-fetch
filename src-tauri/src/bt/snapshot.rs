@@ -19,6 +19,17 @@ impl BtEngine {
             });
     }
 
+    pub(super) async fn current_dht_nodes(&self) -> u32 {
+        let session = self.session.lock().await.clone();
+        session
+            .as_ref()
+            .and_then(|s| s.get_dht())
+            .map(|d| {
+                d.with_routing_tables(|v4, v6| (v4.len() + v6.len()).min(u32::MAX as usize) as u32)
+            })
+            .unwrap_or(0)
+    }
+
     pub async fn status_of(
         &self,
         task_id: &str,
@@ -30,6 +41,7 @@ impl BtEngine {
         }
         .ok_or_else(|| "BT 任务尚未注册".to_string())?;
 
+        let dht_nodes = self.current_dht_nodes().await;
         let stats = handle.stats();
         let info_hash = handle.info_hash().as_string();
         let metadata_fetching = handle.metadata.load().is_none();
@@ -43,11 +55,20 @@ impl BtEngine {
             stats.progress_bytes
         };
 
-        let num_peers = stats
+        let (live_peers, queued_peers, connecting_peers, fetched_bytes) = stats
             .live
             .as_ref()
-            .map(|l| l.snapshot.peer_stats.live)
-            .unwrap_or(0);
+            .map(|l| {
+                (
+                    l.snapshot.peer_stats.live,
+                    l.snapshot.peer_stats.queued,
+                    l.snapshot.peer_stats.connecting,
+                    l.snapshot.fetched_bytes,
+                )
+            })
+            .unwrap_or((0, 0, 0, 0));
+        let num_peers = live_peers;
+        let tracker_count = handle.shared().trackers.len().min(u32::MAX as usize) as u32;
         // 该版本公开统计不区分完整 bitfield peers，未知不可伪造。
         let num_seeds = 0;
         // 上传累计跨暂停/恢复保留；速度直接取真实网络估计器，重检不计为网络传输。
@@ -134,6 +155,12 @@ impl BtEngine {
             num_seeds,
             seeds_known: false,
             num_peers,
+            dht_nodes,
+            live_peers,
+            queued_peers,
+            connecting_peers,
+            fetched_bytes,
+            tracker_count,
             info_hash,
             display_name,
             seeder: stats.finished && matches!(stats.state, librqbit::TorrentStatsState::Live),

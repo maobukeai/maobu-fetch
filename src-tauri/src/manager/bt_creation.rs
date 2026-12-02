@@ -11,8 +11,10 @@ async fn parse_bt_source(request: &BtNewTaskRequest) -> Result<BtSource, String>
     if request.selected_files.contains(&0) { return Err("BT 文件索引从1开始，请重新选择文件".into()); }
     let inline = request.source_data_base64.as_deref().map(str::trim).filter(|data| !data.is_empty());
     if inline.is_none() && source.to_ascii_lowercase().starts_with("magnet:") {
-        let info = crate::bt::magnet::parse_magnet(source)?;
-        return Ok(BtSource { url: source.to_owned(), name: info.display_name.clone().unwrap_or_default(), total_bytes: 0,
+        let cleaned = crate::bt::magnet::clean_magnet_input(source);
+        let info = crate::bt::magnet::parse_magnet(&cleaned)?;
+        let normalized_url = crate::bt::magnet::normalize_magnet_uri(&cleaned)?;
+        return Ok(BtSource { url: normalized_url, name: info.display_name.clone().unwrap_or_default(), total_bytes: 0,
             meta: BtTaskMeta { info_hash: info.info_hash, display_name: info.display_name,
                 selected_files: request.selected_files.clone(), streaming_priority: request.streaming_priority,
                 ..Default::default() } });

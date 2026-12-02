@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 pub(crate) async fn resolved_task(manager: &SharedManager, id: &str) -> Result<DownloadTask, String> {
     let task = manager.store.get_task(id).await?.ok_or("任务不存在")?;
+    resolve_task_ownership(manager, task).await
+}
+
+pub(crate) async fn resolve_task_ownership(manager: &SharedManager, task: DownloadTask) -> Result<DownloadTask, String> {
     if task.task_kind != TaskKind::Bt { return Ok(task); }
     let has_paths = task.bt_meta.as_ref().is_some_and(|meta|
         meta.output_folder.is_some() && !meta.owned_files.is_empty());

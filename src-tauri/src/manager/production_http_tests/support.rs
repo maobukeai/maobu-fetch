@@ -21,7 +21,7 @@ pub(super) async fn await_started(fixture: &Fixture, sent_before: u64) {
     .await
     .expect("real worker must reach the local fixture");
     // Give the production writer time to persist the fixture's 64 KiB first chunk.
-    if matches!(fixture.state.mode, Mode::SilentBody) {
+    if matches!(fixture.state.mode, Mode::SilentBody | Mode::QuarkRefresh) {
         tokio::time::sleep(Duration::from_millis(35)).await;
     }
 }

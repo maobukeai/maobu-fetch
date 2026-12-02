@@ -1,0 +1,329 @@
+.subPage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+}
+.subBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 6px 10px 6px 8px;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.subBar h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 16.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 14px 16px 28px;
+}
+
+.aboutCard {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--page);
+}
+.aboutHero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.aboutLogo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 4px;
+}
+.aboutHeroText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.aboutHeroTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aboutHeroTitle strong {
+  font-size: 16px;
+  font-weight: 650;
+}
+.aboutBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aboutPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--soft);
+  color: var(--ink);
+}
+.aboutPillAccent {
+  background: var(--blueSoft);
+  color: var(--blue);
+}
+.aboutEngine {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.aboutStats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.aboutStatCell {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.aboutStatCell small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.aboutStatCell strong {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aboutUpdateRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.aboutUpdateBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--blueSoft);
+  color: var(--blue);
+}
+.aboutUpdateBannerText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.aboutUpdateBannerText strong {
+  font-size: 13.5px;
+}
+.aboutUpdateBannerText small {
+  font-size: 12px;
+  color: var(--blue);
+  opacity: .9;
+}
+
+.compatList {
+  display: grid;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+.compatItem {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.compatItem:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.compatRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.compatToggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px 4px 3px 0;
+  border: 0;
+  background: transparent;
+  justify-content: space-between;
+  text-align: left;
+  color: var(--ink);
+}
+.compatName {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compatTag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.compatVerifyBtn {
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.compatBody {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.compatIssues {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+}
+.compatEvidence {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.aboutLegalList {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.aboutLegalList strong {
+  color: var(--ink);
+}
+
+/* UpdateModal */
+.updateHeaderCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+}
+.updateVersionMeta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.updateVersionMeta strong {
+  font-size: 15px;
+}
+.updateNotesBox {
+  max-height: 28vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+  font-size: 13px;
+  line-height: 1.6;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.updateAssetBox {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+  font-size: 12.5px;
+}
+.updateHashRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.updateProgressBox {
+  display: grid;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+}
+.updateBar {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.updateBar i {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  transition: width 140ms ease-out;
+}
+.updateVerified {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ok);
+  border-radius: 9px;
+  background: var(--page);
+  color: var(--ok);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.updateActions {
+  display: grid;
+  gap: 8px;
+}

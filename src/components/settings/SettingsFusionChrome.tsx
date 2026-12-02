@@ -69,11 +69,13 @@ export function SettingsFusionHeader({
 
 export function SettingsFloatingFooter({
   dirtyCount,
+  saving,
   onRevert,
   onCancel,
   onSave,
 }: {
   dirtyCount: number;
+  saving: boolean;
   onRevert: () => void;
   onCancel: () => void;
   onSave: () => void;
@@ -110,7 +112,7 @@ export function SettingsFloatingFooter({
             {t("common.cancel")}
           </button>
           <button type="button" className="primary" onClick={onSave}>
-            {t("settings.saveSettings")}
+            {saving ? t("common.saving") : t("settings.saveSettings")}
           </button>
         </div>
       </div>

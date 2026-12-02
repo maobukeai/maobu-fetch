@@ -4,6 +4,7 @@ import http from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import puppeteer from "puppeteer-core";
 import { lanDiskPageHtml, probeLanDisk } from "./extension-landisk-browser.mjs";
+import { checkExtensionPages } from "./extension-page-checks.mjs";
 import { fileURLToPath } from "node:url";
 
 const SYNTHETIC_TOKEN = "maobu-local-audit-synthetic-token";
@@ -57,6 +58,7 @@ async function inspectExtensionPage({ echo, source, token }) {
 
 async function probeBrowser(name, executablePath, root, auditDir, echo) {
   let browser;
+  let phase = "启动浏览器和扩展";
   try {
     await fs.access(executablePath);
     browser = await puppeteer.launch({
@@ -67,6 +69,7 @@ async function probeBrowser(name, executablePath, root, auditDir, echo) {
     const extensionId = await browser.installExtension(fileURLToPath(new URL("extension/", root)), { enabledInIncognito: true });
     await browser.waitForTarget((target) => target.type() === "service_worker" && target.url().includes(extensionId), { timeout: 15_000 });
     const extensionPage = await browser.newPage();
+    phase = "验证普通与无痕窗口";
     // Options has no automatic native-bridge health/recent-task requests.
     await extensionPage.goto(`chrome-extension://${extensionId}/src/options.html`);
     const source = echo.replace("127.0.0.1", "localhost");
@@ -82,12 +85,17 @@ async function probeBrowser(name, executablePath, root, auditDir, echo) {
       if (!store) throw new Error("Native private window store was not exposed");
       await chrome.cookies.set({ name: "audit_session", value: "PRIVATE_SYNTHETIC", url, storeId: store.id });
     }, source);
-    await extensionPage.waitForFunction(async (url) => (await chrome.tabs.query({})).some((tab) => tab.url === url && tab.incognito), {}, source);
+    await extensionPage.bringToFront();
+    await extensionPage.waitForFunction(async (url) => (await chrome.tabs.query({})).some((tab) => tab.url === url && tab.incognito), { polling: 100 }, source);
     const observations = await extensionPage.evaluate(inspectExtensionPage, { echo, source, token: SYNTHETIC_TOKEN });
+    phase = "验证打包确认窗口";
     observations.lanDiskApproval = await probeLanDisk(browser, extensionId, echo, SYNTHETIC_TOKEN, auditDir, name);
+    await extensionPage.close();
+    phase = "验证弹窗、规则页及批量下载页";
+    observations.pages = await checkExtensionPages(browser, extensionId, auditDir, name);
     return { name, status: "executed", browser: await browser.version(), observations };
   } catch (error) {
-    return { name, status: "unverified", error: String(error.message) };
+    return { name, status: "unverified", error: `${phase}：${error.message}` };
   } finally {
     if (browser) await browser.close();
   }

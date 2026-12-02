@@ -71,6 +71,23 @@ fn client() -> Client {
 }
 
 #[tokio::test]
+async fn telegram_cdn_requests_reject_an_untrusted_destination_before_connecting() {
+    let foreign = Fixture::start(|_| (200, None)).await;
+    let client = client();
+    let error = send(
+        &client,
+        client.get(&foreign.url),
+        &HashMap::new(),
+        "https://cdn4.telesco.pe/file/clip.mp4?token=hidden-fixture",
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("Telegram") && !error.contains("hidden-fixture"));
+    assert!(foreign.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn every_redirect_rechecks_cookie_scope_auth_and_authoritative_range_headers() {
     let remote = Fixture::start(|_| (200, None)).await;
     let remote_url = format!("{}/media", remote.url);

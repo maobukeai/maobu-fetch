@@ -154,15 +154,17 @@ async fn construct(
         settings_operation: Mutex::new(()),
         client: RwLock::new(client),
         controls: Mutex::new(HashMap::new()),
+        http_previews: http_preview::Registry::default(),
         task_operations: Mutex::new(HashMap::new()),
         task_runtime: RwLock::new(HashMap::new()),
         path_reservation: Mutex::new(()),
         power_action: Mutex::new(PowerActionRuntime::default()),
         dispatcher: Notify::new(),
         shutting_down: AtomicBool::new(false),
-        bandwidth_allocation: Mutex::new(()),
+        bandwidth_allocation: Mutex::new(None),
         app,
         bandwidth_scheduler: BandwidthScheduler::new(0),
+        quark_refresh_fixture: RwLock::new(None),
         bt: crate::bt::BtEngine::with_data_dir(data.join("session")),
     })
 }

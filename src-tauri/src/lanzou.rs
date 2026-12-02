@@ -1,7 +1,7 @@
 //! 蓝奏云 (Lanzou) 分享解析与直链获取模块。
 //!
 //! 支持各类官方与镜像域名（`lanzoux.com` / `lanzoui.com` / `lanzouy.com` / `lanzouv.com` / `lanzoup.com` 等），
-//! 支持单文件、文件夹（目录树）及用户主页（`/u/xxx`）解析，支持带密码（提取码）公开分享与阿里云 WAF (`acw_sc__v2`) 自动计算。
+//! 支持单文件、文件夹（目录树）及用户主页（`/u/xxx`）解析，支持带提取码的公开分享；需要验证时由用户在官方页面完成。
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -16,15 +16,6 @@ mod pagination;
 pub const LANZOU_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-static RE_LANZOU_URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)https?://(?:[a-zA-Z0-9-]+\.)*(?:lanzou[a-z]?|baidupan)\.(?:com|net|cn|org|xyz|cc|icu|vip)(?:/(?:u|tp|b)/|/)?([a-zA-Z0-9_-]+)(?:\?[^\s#]*)?")
-        .expect("RE_LANZOU_URL regex compile")
-});
-
-static RE_IFRAME_SRC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<iframe[^>]+src="(/fn\?[^"]+)""#).expect("RE_IFRAME_SRC regex compile")
-});
-
 static RE_FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<div class="n_box_3fn">([^<]+)</div>|<div class="filethetext">([^<]+)</div>|<div style="font-size: 30px;font-weight: bold;padding: 30px;">([^<]+)</div>|<div style="font-size: 30px;text-align: center;padding: 56px 0px 20px 0px;">([^<]+)</div>|<title>([^<-]+)"#)
         .expect("RE_FILE_NAME regex compile")
@@ -33,6 +24,29 @@ static RE_FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
 static RE_FILE_SIZE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<span class="p7">大小：</span>([^<]+)|<span class="p7">文件大小：</span>([^<]+)|<span class="p7">大小：([^<]+)</span>|<div class="n_filesize">大小：([^<]+)</div>"#)
         .expect("RE_FILE_SIZE regex compile")
+});
+
+static RE_AJAX_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"url\s*:\s*['"](/filemoreajax\.php[^'"]*)['"]"#)
+        .expect("RE_AJAX_PATH regex compile")
+});
+
+static RE_VARS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"var\s+([a-zA-Z0-9_]+)\s*=\s*['"]([^'"]*)['"]"#).expect("RE_VARS regex compile")
+});
+
+static RE_DATA_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"data\s*:\s*\{([^}]+)\}"#).expect("RE_DATA_BLOCK regex compile")
+});
+
+static RE_DATA_PAIRS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"['"]?([a-zA-Z0-9_]+)['"]?\s*:\s*([^,\n\r]+)"#)
+        .expect("RE_DATA_PAIRS regex compile")
+});
+
+static RE_FIND_IFRAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<iframe[^>]*\s+src=['"]?([^'"\s>]+)['"]?"#)
+        .expect("RE_FIND_IFRAME regex compile")
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,9 +84,17 @@ pub struct ParsedLanzouUrl {
 }
 
 pub fn parse_lanzou_url(raw: &str) -> Option<ParsedLanzouUrl> {
-    let parsed = url::Url::parse(raw).ok()?;
+    let cleaned = raw
+        .trim()
+        .trim_end_matches(['，', '。', '；', '、', '！', '？', '）', ')', '】', '》', '”', '’']);
+    let parsed = url::Url::parse(cleaned).ok()?;
     let host = parsed.host_str()?.to_ascii_lowercase();
-    if !is_lanzou_host(&host) {
+    if !matches!(parsed.scheme(), "https" | "http")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !is_lanzou_host(&host)
+    {
         return None;
     }
 
@@ -99,50 +121,34 @@ pub fn parse_lanzou_url(raw: &str) -> Option<ParsedLanzouUrl> {
 
 pub fn is_lanzou_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host.contains("lanzou") || host.contains("lanzo") || host.contains("baidupan.com.lanzou")
+    let mut labels = host.rsplit('.');
+    let Some("com") = labels.next() else {
+        return false;
+    };
+    let Some(label) = labels.next() else {
+        return false;
+    };
+    label.strip_prefix("lanzou").is_some_and(|suffix| {
+        suffix.is_empty() || suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase()
+    })
 }
 
-/// 计算阿里云 WAF 安全验证 Cookie (`acw_sc__v2`)
-fn compute_acw_sc_v2(arg1: &str) -> String {
-    let m = [
-        0xf, 0x23, 0x1d, 0x18, 0x21, 0x10, 0x1, 0x26, 0xa, 0x9, 0x13, 0x1f, 0x28, 0x1b, 0x16, 0x17,
-        0x19, 0xd, 0x6, 0xb, 0x27, 0x12, 0x14, 0x8, 0xe, 0x15, 0x20, 0x1a, 0x2, 0x1e, 0x7, 0x4,
-        0x11, 0x5, 0x3, 0x1c, 0x22, 0x25, 0xc, 0x24,
-    ];
-    let p = "3000176000856006061501533003690027800375";
-    let arg1_chars: Vec<char> = arg1.chars().collect();
-    let mut q: Vec<char> = vec![' '; m.len()];
-
-    for (x, &ch) in arg1_chars.iter().enumerate() {
-        for (z, &pos) in m.iter().enumerate() {
-            if pos == x + 1 && z < q.len() {
-                q[z] = ch;
-            }
-        }
-    }
-
-    let u: String = q.into_iter().collect();
-    let u_bytes = u.as_bytes();
-    let p_bytes = p.as_bytes();
-    let mut v = String::new();
-
-    let max_len = u_bytes.len().min(p_bytes.len());
-    let mut x = 0;
-    while x + 2 <= max_len {
-        let u_sub = &u[x..x + 2];
-        let p_sub = &p[x..x + 2];
-        let u_val = u32::from_str_radix(u_sub, 16).unwrap_or(0);
-        let p_val = u32::from_str_radix(p_sub, 16).unwrap_or(0);
-        let xor_val = u_val ^ p_val;
-        v.push_str(&format!("{:02x}", xor_val));
-        x += 2;
-    }
-
-    v
+pub(crate) fn share_host(input: &str) -> Option<String> {
+    let url = url::Url::parse(input).ok()?;
+    (url.scheme() == "https").then_some(())?;
+    parse_lanzou_url(input).map(|parsed| parsed.host)
 }
 
-/// 发送请求并自动处理 WAF Cookie 挑战
-/// 发送请求并自动处理 WAF Cookie 挑战，返回 (页面内容, 有效Cookie)
+const SESSION_REQUIRED: &str =
+    "LANZOU_SESSION_REQUIRED: 蓝奏云要求验证访问，请在官方分享页完成验证后再下载。";
+
+fn confirm_share_page(html: &str) -> Result<(), String> {
+    if html.contains("var arg1") || html.contains("acw_sc__v2") {
+        return Err(SESSION_REQUIRED.into());
+    }
+    Ok(())
+}
+
 async fn fetch_lanzou_page(
     client: &crate::cloud_request::CloudRequestContext,
     url: &str,
@@ -166,36 +172,13 @@ async fn fetch_lanzou_page(
         .send()
         .await
         .map_err(|e| format!("请求蓝奏云页面失败：{e}"))?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(SESSION_REQUIRED.into());
+    }
     let html = network.text(resp).await?;
 
-    if html.contains("var arg1") {
-        let re_arg1 = Regex::new(r#"var\s+arg1\s*=\s*'([^']+)'"#).unwrap();
-        if let Some(cap) = re_arg1.captures(&html).and_then(|c| c.get(1)) {
-            let acw = compute_acw_sc_v2(cap.as_str());
-            let cookie_val = format!("acw_sc__v2={acw}");
-
-            let mut req2 = client
-                .get(url)
-                .header("Accept-Language", "zh-CN,zh;q=0.9")
-                .header("User-Agent", LANZOU_USER_AGENT)
-                .header("Cookie", &cookie_val);
-
-            if let Some(ref_) = referer {
-                req2 = req2.header("Referer", ref_);
-            }
-
-            let resp2 = req2
-                .send()
-                .await
-                .map_err(|e| format!("挑战验证后重新请求失败：{e}"))?;
-            return Ok((
-                network.text(resp2).await.unwrap_or_default(),
-                Some(cookie_val),
-            ));
-        }
-    }
-
-    Ok((html, cookie.map(|s| s.to_string())))
+    confirm_share_page(&html)?;
+    Ok((html, cookie.map(str::to_owned)))
 }
 
 pub async fn inspect_lanzou_share(
@@ -214,19 +197,31 @@ pub async fn inspect_lanzou_share_with_context(
     pass_code: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<LanzouShareInfo, String> {
+    inspect_lanzou_share_with_session(share_url, pass_code, None, network).await
+}
+pub async fn inspect_lanzou_share_with_session(
+    share_url: &str,
+    pass_code: Option<&str>,
+    cookie: Option<&str>,
+    network: &crate::cloud_request::CloudRequestContext,
+) -> Result<LanzouShareInfo, String> {
+    if cookie.is_some() && share_host(share_url).is_none() {
+        return Err("蓝奏云登录信息只能用于官方 HTTPS 分享地址".into());
+    }
     let network = network
         .with_user_agent(LANZOU_USER_AGENT)
         .with_cookie_source(share_url);
     network
         .run(
             "蓝奏云",
-            inspect_lanzou_share_impl(share_url, pass_code, &network),
+            inspect_lanzou_share_impl(share_url, pass_code, cookie, &network),
         )
         .await
 }
 async fn inspect_lanzou_share_impl(
     share_url: &str,
     pass_code: Option<&str>,
+    cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<LanzouShareInfo, String> {
     let parsed =
@@ -237,7 +232,7 @@ async fn inspect_lanzou_share_impl(
 
     let client = network;
 
-    let (html, cookie_header) = fetch_lanzou_page(&client, share_url, None, None).await?;
+    let (html, cookie_header) = fetch_lanzou_page(&client, share_url, None, cookie).await?;
 
     let requires_pwd = html.contains("pwdload")
         || html.contains("passwddiv")
@@ -264,26 +259,24 @@ async fn inspect_lanzou_share_impl(
             }
         }
 
-        let re_ajax_path = Regex::new(r#"url\s*:\s*['"](/filemoreajax\.php[^'"]*)['"]"#).unwrap();
-        let ajax_path = re_ajax_path
+        let ajax_path = RE_AJAX_PATH
             .captures(&html)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str())
             .unwrap_or("/filemoreajax.php");
 
         let mut var_map: HashMap<String, String> = HashMap::new();
-        let re_vars = Regex::new(r#"var\s+([a-zA-Z0-9_]+)\s*=\s*['"]([^'"]+)['"]"#).unwrap();
-        for cap in re_vars.captures_iter(&html) {
+        for cap in RE_VARS.captures_iter(&html) {
             if let (Some(k), Some(v)) = (cap.get(1), cap.get(2)) {
-                var_map.insert(k.as_str().to_string(), v.as_str().to_string());
+                if !v.as_str().is_empty() {
+                    var_map.insert(k.as_str().to_string(), v.as_str().to_string());
+                }
             }
         }
 
         let mut params: HashMap<String, String> = HashMap::new();
-        let re_data_block = Regex::new(r#"data\s*:\s*\{([^}]+)\}"#).unwrap();
-        if let Some(block) = re_data_block.captures(&html).and_then(|c| c.get(1)) {
-            let re_pairs = Regex::new(r#"['"]?([a-zA-Z0-9_]+)['"]?\s*:\s*([^,\n\r]+)"#).unwrap();
-            for cap in re_pairs.captures_iter(block.as_str()) {
+        if let Some(block) = RE_DATA_BLOCK.captures(&html).and_then(|c| c.get(1)) {
+            for cap in RE_DATA_PAIRS.captures_iter(block.as_str()) {
                 if let (Some(k), Some(v)) = (cap.get(1), cap.get(2)) {
                     let key = k.as_str().trim().to_string();
                     let raw_val = v.as_str().trim().trim_matches('\'').trim_matches('"');
@@ -406,13 +399,25 @@ pub async fn resolve_lanzou_file_with_context(
     pass_code: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<LanzouDirectUrlResult, String> {
+    resolve_lanzou_file_with_session(share_url, file_id, pass_code, None, network).await
+}
+pub async fn resolve_lanzou_file_with_session(
+    share_url: &str,
+    file_id: &str,
+    pass_code: Option<&str>,
+    cookie: Option<&str>,
+    network: &crate::cloud_request::CloudRequestContext,
+) -> Result<LanzouDirectUrlResult, String> {
+    if cookie.is_some() && share_host(share_url).is_none() {
+        return Err("蓝奏云登录信息只能用于官方 HTTPS 分享地址".into());
+    }
     let network = network
         .with_user_agent(LANZOU_USER_AGENT)
         .with_cookie_source(share_url);
     network
         .run(
             "蓝奏云",
-            resolve_lanzou_file_impl(share_url, file_id, pass_code, &network),
+            resolve_lanzou_file_impl(share_url, file_id, pass_code, cookie, &network),
         )
         .await
 }
@@ -420,6 +425,7 @@ async fn resolve_lanzou_file_impl(
     share_url: &str,
     file_id: &str,
     pass_code: Option<&str>,
+    cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<LanzouDirectUrlResult, String> {
     let parsed =
@@ -428,25 +434,17 @@ async fn resolve_lanzou_file_impl(
         .map(|s| s.to_string())
         .or(parsed.pass_code.clone());
 
-    let target_url = if file_id.starts_with("http") {
-        file_id.to_string()
-    } else {
-        format!("https://{}/{}", parsed.host, file_id)
-    };
+    let target_url = endpoint::share_page(share_url, file_id, true)?;
 
     let client = network.without_redirects();
 
-    let (html, cookie_opt) = fetch_lanzou_page(&client, &target_url, Some(share_url), None).await?;
-    let re_find_iframe = Regex::new(r#"(?is)<iframe[^>]*\s+src=['"]?([^'"\s>]+)['"]?"#).unwrap();
+    let (html, cookie_opt) =
+        fetch_lanzou_page(&client, &target_url, Some(share_url), cookie).await?;
 
-    let (sign_html, iframe_ref) = if let Some(iframe_cap) = re_find_iframe.captures(&html) {
+    let (sign_html, iframe_ref) = if let Some(iframe_cap) = RE_FIND_IFRAME.captures(&html) {
         if let Some(m) = iframe_cap.get(1) {
             let path = m.as_str();
-            let iframe_url = if path.starts_with("http") {
-                path.to_string()
-            } else {
-                format!("https://{}{}", parsed.host, path)
-            };
+            let iframe_url = endpoint::share_page(&target_url, path, false)?;
             let (if_html, _) = fetch_lanzou_page(
                 &client,
                 &iframe_url,
@@ -464,8 +462,7 @@ async fn resolve_lanzou_file_impl(
 
     // 1. 提取变量映射
     let mut var_map: HashMap<String, String> = HashMap::new();
-    let re_vars = Regex::new(r#"var\s+([a-zA-Z0-9_]+)\s*=\s*['"]([^'"]*)['"]"#).unwrap();
-    for cap in re_vars.captures_iter(&sign_html) {
+    for cap in RE_VARS.captures_iter(&sign_html) {
         if let (Some(k), Some(v)) = (cap.get(1), cap.get(2)) {
             var_map.insert(k.as_str().to_string(), v.as_str().to_string());
         }
@@ -476,10 +473,8 @@ async fn resolve_lanzou_file_impl(
 
     // 3. 提取 data 对象参数
     let mut params: HashMap<String, String> = HashMap::new();
-    let re_data_block = Regex::new(r#"data\s*:\s*\{([^}]+)\}"#).unwrap();
-    if let Some(block) = re_data_block.captures(&sign_html).and_then(|c| c.get(1)) {
-        let re_pairs = Regex::new(r#"['"]?([a-zA-Z0-9_]+)['"]?\s*:\s*([^,\n\r]+)"#).unwrap();
-        for cap in re_pairs.captures_iter(block.as_str()) {
+    if let Some(block) = RE_DATA_BLOCK.captures(&sign_html).and_then(|c| c.get(1)) {
+        for cap in RE_DATA_PAIRS.captures_iter(block.as_str()) {
             if let (Some(k), Some(v)) = (cap.get(1), cap.get(2)) {
                 let key = k.as_str().trim().to_string();
                 let raw_val = v.as_str().trim().trim_matches('\'').trim_matches('"');
@@ -516,7 +511,10 @@ async fn resolve_lanzou_file_impl(
         .header("X-Requested-With", "XMLHttpRequest")
         .header("User-Agent", LANZOU_USER_AGENT);
 
-    if let Some(ref ck) = cookie_opt {
+    if let Some(ck) = cookie_opt
+        .as_deref()
+        .filter(|_| share_host(&ajax_full_url) == share_host(&target_url))
+    {
         ajax_req = ajax_req.header("Cookie", ck);
     }
 
@@ -539,30 +537,21 @@ async fn resolve_lanzou_file_impl(
     let dom = ajax_json.get("dom").and_then(|v| v.as_str()).unwrap_or("");
     let url_part = ajax_json.get("url").and_then(|v| v.as_str()).unwrap_or("");
 
-    let mut direct_url = if url_part.starts_with("http") {
+    if url_part.trim().is_empty() || url_part == "0" {
+        return Err("蓝奏云没有返回文件地址，请在官方分享页检查下载权限".into());
+    }
+    let direct_url = if url_part.starts_with("http") {
         url_part.to_string()
     } else {
         format!("{}/file/{}", dom, url_part.trim_start_matches('/'))
     };
 
-    // 发送 GET 跟踪 302 得到最底层的真实 CDN 直链
-    if let Ok(loc_resp) = client
-        .get(&direct_url)
-        .header("Referer", &target_url)
-        .send()
-        .await
-    {
-        if loc_resp.status().is_redirection() {
-            if let Some(loc) = loc_resp.headers().get("location") {
-                if let Ok(loc_str) = loc.to_str() {
-                    direct_url = loc_str.to_string();
-                }
-            }
-        }
-    }
-
+    let mut referer = url::Url::parse(&target_url).map_err(|_| "蓝奏云分享来源无效")?;
+    referer.set_query(None);
+    referer.set_fragment(None);
+    let direct_url = endpoint::file_response(&client, &direct_url, referer.as_str()).await?;
     let mut headers = HashMap::new();
-    headers.insert("Referer".to_string(), target_url);
+    headers.insert("Referer".to_string(), referer.to_string());
     headers.insert("User-Agent".to_string(), LANZOU_USER_AGENT.to_string());
     headers.insert("Accept-Language".to_string(), "zh-CN,zh;q=0.9".to_string());
 
@@ -604,14 +593,29 @@ mod tests {
         let p2 = parse_lanzou_url("https://wwx.lanzoux.com/b0xxxxxx?pwd=abcd").unwrap();
         assert_eq!(p2.share_id, "b0xxxxxx");
         assert_eq!(p2.pass_code, Some("abcd".to_string()));
+
+        let p3 = parse_lanzou_url("  https://wwx.lanzoux.com/b0xxxxxx?pwd=abcd。 ").unwrap();
+        assert_eq!(p3.share_id, "b0xxxxxx");
+        assert_eq!(p3.pass_code, Some("abcd".to_string()));
     }
 
     #[test]
-    fn test_compute_acw_sc_v2() {
-        let arg1 = "C3597E2A7313215F416A94C769DB83E10CA60CEE";
-        let acw = compute_acw_sc_v2(arg1);
-        assert!(!acw.is_empty());
-        assert_eq!(acw.len(), 40);
+    fn verification_requires_official_page_and_deceptive_share_hosts_are_rejected() {
+        assert!(confirm_share_page("<script>var arg1='fixture';</script>")
+            .unwrap_err()
+            .contains("官方"));
+        assert!(
+            confirm_share_page("<script>document.cookie='acw_sc__v2=example';</script>").is_err()
+        );
+        assert!(confirm_share_page("<iframe src='/fn'></iframe>").is_ok());
+        for link in [
+            "https://lanzoux.com.example.org/id",
+            "https://notlanzou.com/id",
+            "https://user@www.lanzouq.com/id",
+            "https://www.lanzouq.com:8080/id",
+        ] {
+            assert!(parse_lanzou_url(link).is_none());
+        }
     }
 
     #[tokio::test]

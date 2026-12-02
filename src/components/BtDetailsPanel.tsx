@@ -139,6 +139,36 @@ export function BtDetailsPanel({ task, notify }: { task: DownloadTask; notify?: 
         </div>
       </div>
 
+      {runtime && (
+        <div
+          className="bt-diag-strip"
+          role="status"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "6px 12px",
+            padding: "6px 10px",
+            marginBottom: "8px",
+            borderRadius: "6px",
+            border: "1px solid var(--border)",
+            background: "var(--bg-subtle, rgba(0,0,0,0.02))",
+            fontSize: "11.5px",
+            color: "var(--text-secondary, #666)",
+          }}
+        >
+          <span>
+            {`DHT ${runtime.dht_nodes ?? 0} 节点 · 活跃 ${runtime.live_peers ?? runtime.num_peers ?? 0} / 候选 ${runtime.queued_peers ?? 0}${runtime.connecting_peers ? ` / 握手中 ${runtime.connecting_peers}` : ""} · ${runtime.tracker_count ?? 0} Trackers`}
+          </span>
+          {isDownloading && (runtime.fetched_bytes ?? 0) > task.downloaded_bytes && (
+            <span style={{ color: "var(--accent, #0078d4)", fontWeight: 500 }}>
+              {`已接收缓冲 ${formatBytes(runtime.fetched_bytes ?? 0)}，等待分片校验完成`}
+            </span>
+          )}
+        </div>
+      )}
+
       {runtime?.fetching_metadata ? (
         <div className="connections-empty">
           <Network size={28} strokeWidth={1.5} style={{ opacity: 0.4, marginBottom: 4 }} />

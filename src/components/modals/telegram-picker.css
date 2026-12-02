@@ -1,0 +1,64 @@
+.telegram-picker {
+  display: grid;
+  gap: 6px;
+}
+
+.telegram-date-fields, .telegram-toolbar, .telegram-unavailable, .telegram-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.telegram-toolbar {
+  justify-content: space-between;
+}
+
+.telegram-date-fields label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.telegram-presets .input-button.active {
+  border-color: var(--accent, #0067c0);
+  color: var(--accent, #0067c0);
+  font-weight: 600;
+}
+
+.telegram-capture-status {
+  display: grid;
+  gap: 4px;
+}
+
+.telegram-inline-error {
+  color: var(--danger, #c42b1c);
+}
+
+.telegram-list {
+  max-height: 186px;
+  overflow: auto;
+  border: 1px solid var(--border-color, #8884);
+  border-radius: 4px;
+}
+
+.telegram-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.telegram-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.telegram-unavailable span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

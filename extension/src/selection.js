@@ -119,6 +119,7 @@ function init() {
 
   let activeCategory = "all";
   let searchKeyword = "";
+  let sending = false;
 
   const rows = links.map((link) => {
     const { icon, text, category } = labelFor(link);
@@ -148,7 +149,7 @@ function init() {
     row.append(checkbox, badge, info);
     listEl.appendChild(row);
 
-    return { checkbox, link, text, category, row, visible: true };
+    return { checkbox, link, text, category, row, badge, visible: true };
   });
 
   // 渲染分类 Chips
@@ -227,14 +228,16 @@ function init() {
   }
 
   const updateSendState = () => {
-    const visibleRows = rows.filter((item) => item.visible);
+    const visibleRows = rows.filter((item) => item.visible && !item.checkbox.disabled);
     const checked = visibleRows.filter((item) => item.checkbox.checked).length;
-    const totalChecked = rows.filter((item) => item.checkbox.checked).length;
-    sendBtn.disabled = totalChecked === 0;
-    sendBtn.textContent = `下载所选（${totalChecked}）`;
+    sendBtn.disabled = sending || checked === 0;
+    sendBtn.textContent = sending ? "正在添加…" : `下载所选（${checked}）`;
     if (selectAllEl) {
       selectAllEl.checked = visibleRows.length > 0 && checked === visibleRows.length;
+      selectAllEl.indeterminate = checked > 0 && checked < visibleRows.length;
+      selectAllEl.disabled = sending || !visibleRows.length;
     }
+    if (invertBtn) invertBtn.disabled = sending || !visibleRows.length;
   };
 
   for (const { checkbox } of rows) {
@@ -244,7 +247,7 @@ function init() {
   if (selectAllEl) {
     selectAllEl.addEventListener("change", () => {
       for (const item of rows) {
-        if (item.visible) item.checkbox.checked = selectAllEl.checked;
+        if (item.visible && !item.checkbox.disabled) item.checkbox.checked = selectAllEl.checked;
       }
       updateSendState();
     });
@@ -253,7 +256,7 @@ function init() {
   if (invertBtn) {
     invertBtn.addEventListener("click", () => {
       for (const item of rows) {
-        if (item.visible) item.checkbox.checked = !item.checkbox.checked;
+        if (item.visible && !item.checkbox.disabled) item.checkbox.checked = !item.checkbox.checked;
       }
       updateSendState();
     });
@@ -265,20 +268,29 @@ function init() {
   if (cancelBtn) cancelBtn.onclick = () => window.close();
 
   sendBtn.onclick = async () => {
-    const targets = rows.filter((item) => item.checkbox.checked);
-    sendBtn.disabled = true;
+    if (sending) return;
+    const targets = rows.filter((item) => item.visible && item.checkbox.checked && !item.checkbox.disabled);
+    if (!targets.length) return;
+    sending = true;
+    updateSendState();
     let added = 0;
     let failed = 0;
     for (const item of targets) {
       item.row.classList.add("pending");
+      item.row.classList.remove("fail");
       const response = await call({ type: "send", url: item.link });
       if (response?.ok) {
         added += 1;
         item.row.classList.add("ok");
+        item.checkbox.checked = false;
+        item.checkbox.disabled = true;
+        item.row.title = "已添加";
+        item.badge.textContent = "✓";
       } else {
         failed += 1;
         item.row.classList.add("fail");
         item.row.title = String(response?.error || "发送失败");
+        item.badge.textContent = "!";
       }
       item.row.classList.remove("pending");
     }
@@ -286,7 +298,10 @@ function init() {
       ? `已添加 ${added} 个任务，${failed} 个失败（悬停查看原因）`
       : `已添加 ${added} 个任务，窗口即将关闭…`;
     if (!failed) setTimeout(() => window.close(), 1200);
-    else sendBtn.disabled = false;
+    else {
+      sending = false;
+      updateSendState();
+    }
   };
 }
 

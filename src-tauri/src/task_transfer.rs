@@ -12,6 +12,8 @@ use tokio::fs;
 use url::Url;
 use uuid::Uuid;
 
+pub(crate) mod portable_tasks;
+
 const TASK_EXPORT_SCHEMA_VERSION: u32 = 1;
 const MAX_IMPORT_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_IMPORT_TASKS: usize = 5_000;
@@ -36,26 +38,56 @@ pub async fn export_file(
     Ok(payload.tasks.len())
 }
 
-pub async fn import_requests(path: &str, destination: &str) -> Result<Vec<NewTaskRequest>, String> {
+pub(crate) enum TaskImportFile {
+    Legacy(Vec<NewTaskRequest>),
+    Portable(Vec<serde_json::Value>),
+}
+
+pub(crate) async fn export_portable_file(path: &str, tasks: &[DownloadTask]) -> Result<portable_tasks::Counts, String> {
+    let path = json_path(path, "导出")?;
+    let output = portable_tasks::export(tasks, None)?;
+    if output.counts.task_count > 0 {
+        atomic_write(&path, output.json.as_bytes()).await?;
+    }
+    Ok(output.counts)
+}
+
+pub(crate) async fn import_requests(path: &str, destination: &str) -> Result<TaskImportFile, String> {
     let path = json_path(path, "导入")?;
     let destination = PathBuf::from(destination);
     if !destination.is_absolute() {
         return Err("请选择有效的绝对下载目录".into());
     }
-    fs::create_dir_all(&destination)
-        .await
-        .map_err(|error| format!("无法创建下载目录：{error}"))?;
-    let metadata = fs::metadata(&path)
+    if !fs::metadata(&path).await.map_err(|error| format!("无法读取导入文件：{error}"))?.is_file() {
+        return Err("请选择扩展名为 .json 的普通文件".into());
+    }
+    let file = fs::File::open(&path)
         .await
         .map_err(|error| format!("无法读取导入文件：{error}"))?;
+    let metadata = file.metadata().await.map_err(|error| format!("无法读取导入文件：{error}"))?;
+    if !metadata.is_file() {
+        return Err("请选择扩展名为 .json 的普通文件".into());
+    }
     if metadata.len() > MAX_IMPORT_BYTES {
         return Err("导入文件不能超过 10 MB".into());
     }
-    let bytes = fs::read(&path)
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes)
         .await
         .map_err(|error| format!("无法读取导入文件：{error}"))?;
-    let payload: TaskExportFile =
-        serde_json::from_slice(&bytes).map_err(|error| format!("任务文件格式无效：{error}"))?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err("导入文件不能超过 10 MB".into());
+    }
+    let document: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| format!("任务文件格式无效：{error}"))?;
+    if document.get("format").is_some() {
+        if bytes.len() > portable_tasks::MAX_JSON_BYTES {
+            return Err("跨端任务列表不能超过 5 MB".into());
+        }
+        return portable_tasks::read_items(document, false).map(TaskImportFile::Portable);
+    }
+    let payload: TaskExportFile = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("任务文件格式无效：{error}"))?;
     if payload.schema_version != TASK_EXPORT_SCHEMA_VERSION {
         return Err(format!(
             "不支持任务文件版本 {}，当前支持版本 {}",
@@ -65,7 +97,7 @@ pub async fn import_requests(path: &str, destination: &str) -> Result<Vec<NewTas
     if payload.tasks.is_empty() || payload.tasks.len() > MAX_IMPORT_TASKS {
         return Err(format!("导入任务数量必须为 1–{MAX_IMPORT_TASKS}"));
     }
-    payload
+    let requests: Vec<NewTaskRequest> = payload
         .tasks
         .into_iter()
         .enumerate()
@@ -73,7 +105,11 @@ pub async fn import_requests(path: &str, destination: &str) -> Result<Vec<NewTas
             import_request(item, &destination)
                 .map_err(|error| format!("第 {} 个任务无效：{error}", index + 1))
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    fs::create_dir_all(&destination)
+        .await
+        .map_err(|error| format!("无法创建下载目录：{error}"))?;
+    Ok(TaskImportFile::Legacy(requests))
 }
 
 fn export_item(task: &DownloadTask) -> TaskExportItem {
@@ -275,6 +311,11 @@ pub fn build_bundle(
         settings.proxy_password = String::new();
         for task in &mut tasks {
             sanitize_task_headers(&mut task.headers);
+            if task.cloud_refresh.as_ref().and_then(|meta| meta.quark.as_ref())
+                .is_some_and(|meta| meta.passcode_encrypted.is_some() || meta.used_account)
+            {
+                task.cloud_refresh = None;
+            }
         }
     }
     BackupBundle {
@@ -581,7 +622,7 @@ fn compute_settings_diff(backup: Option<&AppSettings>, current: &AppSettings) ->
 /// 3. AES-256-GCM 加密 bundle JSON；
 /// 4. 密文 base64 编码，盐/nonce 也 base64 编码便于 JSON 存储。
 fn encrypt_bundle(
-    bundle: &BackupBundle,
+    bundle: &impl serde::Serialize,
     password: &str,
 ) -> Result<(String, BackupKdfInfo, BackupCipherInfo), String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -618,12 +659,12 @@ fn encrypt_bundle(
 }
 
 /// 解密 bundle：根据 KDF/加密参数和密码还原原始 JSON。
-fn decrypt_bundle(
+fn decrypt_bundle<T: serde::de::DeserializeOwned>(
     ciphertext_b64: &str,
     kdf: &BackupKdfInfo,
     cipher: &BackupCipherInfo,
     password: &str,
-) -> Result<BackupBundle, String> {
+) -> Result<T, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     if kdf.algorithm != "pbkdf2-sha256" {
         return Err(format!("不支持的 KDF 算法：{}", kdf.algorithm));
@@ -665,6 +706,51 @@ fn decrypt_bundle(
         .decrypt(nonce, ciphertext.as_ref())
         .map_err(|_| "密码错误或备份文件已损坏".to_string())?;
     serde_json::from_slice(&plaintext).map_err(|e| format!("解析备份 JSON 失败：{e}"))
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const MOBILE_ENCRYPTED_BACKUP_FORMAT: &str = "maobu-mobile-backup-encrypted-v1";
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProtectedPortableBackup {
+    format: String,
+    kdf: BackupKdfInfo,
+    cipher: BackupCipherInfo,
+    ciphertext: String,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn protect_portable_json(
+    bundle: &serde_json::Value,
+    password: &str,
+) -> Result<serde_json::Value, String> {
+    if password.chars().count() < 8 || password.len() > 1024 {
+        return Err("备份密码至少需要 8 个字符，且不能超过 1024 字节".into());
+    }
+    let (ciphertext, kdf, cipher) = encrypt_bundle(bundle, password)?;
+    serde_json::to_value(ProtectedPortableBackup {
+        format: MOBILE_ENCRYPTED_BACKUP_FORMAT.into(),
+        kdf,
+        cipher,
+        ciphertext,
+    }).map_err(|_| "无法生成加密备份".into())
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn open_portable_json(
+    wrapper: &serde_json::Value,
+    password: &str,
+) -> Result<serde_json::Value, String> {
+    if wrapper["format"].as_str() != Some(MOBILE_ENCRYPTED_BACKUP_FORMAT) {
+        return Err("不支持此加密备份格式".into());
+    }
+    if password.is_empty() || password.len() > 1024 {
+        return Err("请输入有效的备份密码".into());
+    }
+    let protected: ProtectedPortableBackup = serde::Deserialize::deserialize(wrapper)
+        .map_err(|_| "加密备份格式无效".to_string())?;
+    decrypt_bundle(&protected.ciphertext, &protected.kdf, &protected.cipher, password)
 }
 
 /// 返回 ISO 8601 UTC 时间字符串（如 "2026-07-20T12:34:56Z"）。
@@ -808,14 +894,47 @@ mod tests {
         let count = export_file(export_path.to_str().unwrap(), &[task()], 123)
             .await
             .unwrap();
-        let requests =
-            import_requests(export_path.to_str().unwrap(), destination.to_str().unwrap())
-                .await
-                .unwrap();
+        let file = import_requests(export_path.to_str().unwrap(), destination.to_str().unwrap())
+            .await
+            .unwrap();
+        let TaskImportFile::Legacy(requests) = file else { panic!("expected a legacy desktop task list") };
         assert_eq!(count, 1);
         assert_eq!(requests.len(), 1);
         assert!(requests[0].start_paused);
         assert_eq!(requests[0].destination.as_deref(), destination.to_str());
+    }
+
+    #[tokio::test]
+    async fn portable_files_round_trip_through_the_existing_desktop_import_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cross-device-tasks.json");
+        let destination = directory.path().join("receiving-directory");
+        let mut safe = task();
+        safe.id = "portable-task".into();
+        safe.url = "https://assets.example.org/download.bin".into();
+        safe.headers.clear();
+        safe.expected_checksum = Some("a".repeat(64));
+        let report = export_portable_file(path.to_str().unwrap(), &[task(), safe]).await.unwrap();
+        assert_eq!(report.task_count, 1);
+        assert_eq!(report.skipped_tasks, 1);
+        let file = import_requests(path.to_str().unwrap(), destination.to_str().unwrap()).await.unwrap();
+        let TaskImportFile::Portable(items) = file else { panic!("expected cross-device task list") };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["url"], "https://assets.example.org/download.bin");
+        assert!(items[0].get("completion_action").is_none());
+        assert!(items[0].get("destination").is_none());
+        assert!(!destination.exists());
+    }
+
+    #[tokio::test]
+    async fn desktop_rejects_backup_wrappers_in_the_task_import_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("backup.json");
+        let destination = directory.path().join("receiving-directory");
+        fs::write(&path, r#"{"format":"maobu-mobile-backup-encrypted-v1","schema_version":1,"tasks":[]}"#)
+            .await.unwrap();
+        assert!(import_requests(path.to_str().unwrap(), destination.to_str().unwrap()).await.is_err());
+        assert!(!destination.exists());
     }
 
     // ===== Task 27: 备份与恢复测试 =====
@@ -829,6 +948,16 @@ mod tests {
         task_with_auth
             .headers
             .insert("X-Custom".into(), "keep".into());
+        task_with_auth.cloud_refresh = Some(crate::models::CloudRefreshMeta {
+            platform: "quark".into(),
+            share_id: "fixture-share".into(),
+            file_id: "fixture-file".into(),
+            quark: Some(crate::models::QuarkRefreshMeta {
+                passcode_encrypted: Some("synthetic-ciphertext".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
         let mut settings = AppSettings::default();
         settings.proxy_password = "super-secret-proxy-pw".into();
         settings.download_dir = "D:\\Downloads".into();
@@ -898,6 +1027,7 @@ mod tests {
         }
         // Cookie/Authorization 键应保留但值为空
         let task_in_bundle = &bundle.tasks[0];
+        assert!(task_in_bundle.cloud_refresh.is_none());
         assert_eq!(
             task_in_bundle.headers.get("Cookie").map(String::as_str),
             Some("")
@@ -989,6 +1119,23 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("密码错误") || err.contains("已损坏"));
+    }
+
+    #[test]
+    fn password_protected_portable_backup_authenticates_payload() {
+        let bundle = serde_json::json!({"schema_version": 1, "tasks": [{"url": "https://example.test/测试资料"}]});
+        let password = "实测保护口令文字";
+        assert!(protect_portable_json(&bundle, "short").is_err());
+        let mut protected = protect_portable_json(&bundle, password).unwrap();
+        assert_eq!(protected["format"], MOBILE_ENCRYPTED_BACKUP_FORMAT);
+        assert!(!protected.to_string().contains("测试资料"));
+        assert_eq!(open_portable_json(&protected, password).unwrap(), bundle);
+        assert!(open_portable_json(&protected, "wrong-password").unwrap_err().contains("密码错误"));
+        let mut ciphertext = protected["ciphertext"].as_str().unwrap().to_string();
+        let first = if ciphertext.starts_with('A') { "B" } else { "A" };
+        ciphertext.replace_range(..1, first);
+        protected["ciphertext"] = serde_json::Value::String(ciphertext);
+        assert!(open_portable_json(&protected, password).unwrap_err().contains("备份文件已损坏"));
     }
 
     #[tokio::test]

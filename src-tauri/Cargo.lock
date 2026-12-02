@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "maobu-fetch"
-version = "0.10.16"
+version = "0.10.30"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3236,6 +3236,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "webview2-com",
+ "windows-core 0.61.2",
  "windows-sys 0.59.0",
  "winreg 0.52.0",
  "zip",

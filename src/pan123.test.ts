@@ -1,20 +1,9 @@
-export {};
+import { isPan123Url, officialCloudSharePage } from "./services/share-url";
 
 function assertEqual<T>(actual: T, expected: T, msg?: string) {
   if (actual !== expected) {
     throw new Error(`断言失败: 实际值 ${JSON.stringify(actual)} !== 期望值 ${JSON.stringify(expected)}. ${msg || ""}`);
   }
-}
-
-function isPan123Url(url: string): boolean {
-  if (!url) return false;
-  const lower = url.toLowerCase();
-  return (
-    lower.includes("123pan.com") ||
-    lower.includes("123pan.cn") ||
-    lower.includes("123684.com") ||
-    lower.includes("123952.com")
-  );
 }
 
 function parsePan123Url(raw: string) {
@@ -37,7 +26,17 @@ console.log("▶ 测试 isPan123Url...");
 assertEqual(isPan123Url("https://www.123pan.com/s/Abcd-Efgh.html"), true);
 assertEqual(isPan123Url("https://1683912.share.123pan.cn/123pan/z3h9-rtFzh?notoken=1"), true);
 assertEqual(isPan123Url("https://123684.com/s/XYZ123?pwd=8888"), true);
+const alias = "https://www.123865.com/s/DkxzVv-BwJVh";
+assertEqual(isPan123Url(alias), true);
+assertEqual(officialCloudSharePage(alias), alias);
+assertEqual(isPan123Url("https://123952.com/s/existing"), true);
+assertEqual(isPan123Url("https://123865.com.example.test/s/share"), false);
+assertEqual(isPan123Url("https://123865.com@example.test/s/share"), false);
+assertEqual(isPan123Url("https://login@123865.com/s/share"), false);
+assertEqual(isPan123Url("https://123865.com:8443/s/share"), false);
+assertEqual(officialCloudSharePage("http://123865.com/s/share"), undefined);
 assertEqual(isPan123Url("https://example.com/s/123"), false);
+assertEqual(isPan123Url("https://example.com/123pan.com/file.zip"), false);
 console.log("✔ isPan123Url 测试通过");
 
 console.log("▶ 测试 parsePan123Url...");

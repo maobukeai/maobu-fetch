@@ -73,7 +73,10 @@ export function expandSequenceUrls(line: string): SequenceResult {
   if (!trimmed) return { urls: [] };
   if (!/^https?:/i.test(trimmed)) return { urls: [trimmed] };
 
-  const matches = [...trimmed.matchAll(SEQUENCE_GROUP)];
+  // RegExp.exec also works in the system WebView shipped with Android 8.
+  const pattern = new RegExp(SEQUENCE_GROUP.source, "g");
+  const matches: RegExpExecArray[] = [];
+  for (let match = pattern.exec(trimmed); match; match = pattern.exec(trimmed)) matches.push(match);
   if (matches.length === 0) return { urls: [trimmed] };
 
   // 每组先求值列表；任一组失败立即返回错误。

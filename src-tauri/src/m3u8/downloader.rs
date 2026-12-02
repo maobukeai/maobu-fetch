@@ -17,6 +17,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use super::resume::segment_part_path;
 
+type Transfer = for<'a> fn(&'a HlsOptions, &'a Path, &'a DownloadTask) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<engine::HlsOutcome, String>> + Send + 'a>,
+>;
+
 pub async fn download_m3u8_task(
     manager: &DownloadManager,
     task: DownloadTask,
@@ -24,7 +28,21 @@ pub async fn download_m3u8_task(
     temp_path: &Path,
     token: CancellationToken,
     task_limiter: Arc<RateLimiter>,
-) -> Result<DownloadTask, String> {
+) -> Result<(DownloadTask, bool), String> {
+    download_with(manager, task, client, temp_path, token, task_limiter, true,
+        |options, path, _| Box::pin(engine::download(options, path))).await
+}
+
+pub(crate) async fn download_with(
+    manager: &DownloadManager,
+    task: DownloadTask,
+    client: &reqwest::Client,
+    temp_path: &Path,
+    token: CancellationToken,
+    task_limiter: Arc<RateLimiter>,
+    native_hls: bool,
+    transfer: Transfer,
+) -> Result<(DownloadTask, bool), String> {
     let existing_runtime = manager.task_runtime.read().await.get(&task.id).cloned();
     let runtime = match existing_runtime {
         Some(runtime) => runtime,
@@ -49,6 +67,8 @@ pub async fn download_m3u8_task(
             cancel: work_cancel.clone(),
             progress: progress.clone(),
             retries: task.max_retries,
+            #[cfg(target_os="android")]
+            track_validator: None,
             limit: bandwidth_hook(manager, &task, task_limiter, runtime.clone()),
         },
         user_cancel: token.clone(),
@@ -56,7 +76,7 @@ pub async fn download_m3u8_task(
         concurrency: usize::from(task.connection_count),
         live_idle_timeout: Duration::from_secs(90),
     };
-    let mut download = Box::pin(engine::download(&options, temp_path));
+    let mut download = transfer(&options, temp_path, &task);
     let mut ticker = tokio::time::interval(Duration::from_millis(500));
     let mut previous = (Instant::now(), 0u64);
     let outcome = loop {
@@ -65,7 +85,7 @@ pub async fn download_m3u8_task(
             result = &mut download => break result,
             _ = ticker.tick() => {
                 if token.is_cancelled() { continue; }
-                if let Err(error) = publish_progress(manager, &task.id, &progress, &runtime, &mut previous).await {
+                if let Err(error) = publish_progress(manager, &task.id, &progress, &runtime, &mut previous, native_hls).await {
                     work_cancel.cancel();
                     let _ = (&mut download).await;
                     return Err(error);
@@ -102,7 +122,7 @@ pub async fn download_m3u8_task(
     if outcome.stopped_live {
         finished.status = TaskStatus::Completed;
     }
-    Ok(finished)
+    Ok((finished, outcome.verified_av_mp4))
 }
 
 fn bandwidth_hook(
@@ -142,9 +162,10 @@ async fn publish_progress(
     progress: &TransferProgress,
     runtime: &RuntimeTaskOptions,
     previous: &mut (Instant, u64),
+    native_hls: bool,
 ) -> Result<(), String> {
     let Some(mut current) = manager
-        .record_media_live(id, progress.is_live.load(Ordering::Acquire), true)
+        .record_media_live(id, progress.is_live.load(Ordering::Acquire), native_hls)
         .await?
     else {
         return Err("M3U8 任务记录已移除，停止活动连接".into());

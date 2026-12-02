@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_channel">Background downloads</string>
+    <string name="transfer_brand">Maobu Fetch</string>
+    <string name="transfer_live_title">Maobu Fetch · Recording live</string>
+    <string name="transfer_preparing">Preparing downloads</string>
+    <string name="transfer_pause_all">Pause all</string>
+    <string name="transfer_resume">Resume</string>
+    <string name="transfer_background_denied">Android has not allowed background downloads. Keep Maobu Fetch open.</string>
+    <string name="transfer_completed">Download complete</string>
+    <string name="transfer_failed">Download failed</string>
+    <string name="transfer_open">Open</string>
+    <string name="transfer_share">Share</string>
+    <plurals name="transfer_progress">
+        <item quantity="one">%1$d task · %2$s · %3$d%%</item>
+        <item quantity="other">%1$d tasks · %2$s · %3$d%%</item>
+    </plurals>
+    <plurals name="transfer_active">
+        <item quantity="one">%d task transferring</item>
+        <item quantity="other">%d tasks transferring</item>
+    </plurals>
+    <plurals name="transfer_recordings">
+        <item quantity="one">Recording %d livestream</item>
+        <item quantity="other">Recording %d livestreams</item>
+    </plurals>
+    <plurals name="transfer_paused">
+        <item quantity="one">%d task paused</item>
+        <item quantity="other">%d tasks paused</item>
+    </plurals>
+</resources>

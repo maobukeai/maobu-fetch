@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readTargetCookies } from "./cookie-context.js";
 import { getDownloadAuthHeaders } from "./interceptor.js";
-import { buildNetscapeCookiesText, sendWithCurrentPageAuth } from "./auth-download.js";
+import { buildNetscapeCookiesText, readQuarkCredentialJar, sendWithCurrentPageAuth } from "./auth-download.js";
 
 test("CookieStore.tabIds selects private identity and never guesses the normal store", async () => {
   const calls = [];
@@ -68,6 +68,46 @@ test("Netscape export preserves host/path scope and never turns CHIPS into unpar
   assert.match(text, /www.youtube.com\tFALSE\t\/private\tFALSE/);
   assert.match(text, /\.youtube.com\tTRUE\t\/\tTRUE/);
   assert.equal(text.includes("MUST_NOT_EXPORT"), false);
+});
+
+test("Explicit Quark sync reads only official APIs in the tab's regular store and preserves cookie scope", async () => {
+  const requests = [];
+  const tab = { id: 12, incognito: false, url: "https://pan.quark.cn/s/fixture" };
+  const api = {
+    getAllCookieStores: async () => [{ id: "normal", tabIds: [12] }, { id: "private", tabIds: [13] }],
+    getAll: async (request) => {
+      requests.push(request);
+      return [
+        { name: "shared", value: "PARENT", domain: ".quark.cn", hostOnly: false, secure: true },
+        { name: "pc", value: "EXACT", domain: "drive-pc.quark.cn", hostOnly: true, secure: true,
+          path: "/1/clouddrive/file/download", expirationDate: 2000000000 },
+        { name: "homepage", value: "HOST_ONLY_PAGE", domain: "pan.quark.cn", hostOnly: true },
+        { name: "partition", value: "PARTITIONED", domain: ".quark.cn", hostOnly: false,
+          partitionKey: { topLevelSite: "https://pan.quark.cn" } },
+        { name: "injected", value: "UNSAFE\njunk", domain: ".quark.cn", hostOnly: false },
+        { name: "foreign", value: "FOREIGN", domain: ".cn", hostOnly: false },
+        { name: "unknown", value: "UNKNOWN_SCOPE" },
+      ];
+    },
+  };
+  assert.equal(await readQuarkCredentialJar(api, tab), [
+    "# Netscape HTTP Cookie File",
+    ".quark.cn\tTRUE\t/\tTRUE\t0\tshared\tPARENT",
+    "drive-pc.quark.cn\tFALSE\t/1/clouddrive/file/download\tTRUE\t2000000000\tpc\tEXACT",
+    "",
+  ].join("\n"));
+  assert.deepEqual(requests, [
+    "https://drive.quark.cn/1/clouddrive/share/sharepage/token",
+    "https://drive.quark.cn/1/clouddrive/share/sharepage/detail",
+    "https://drive.quark.cn/1/clouddrive/share/sharepage/save",
+    "https://drive.quark.cn/1/clouddrive/task",
+    "https://drive-pc.quark.cn/1/clouddrive/file/download",
+  ].map((url) => ({ url, storeId: "normal" })));
+  assert.equal(await readQuarkCredentialJar(api, { ...tab, id: 13, incognito: true }), "");
+  assert.equal(await readQuarkCredentialJar(api, { ...tab, id: 999 }), "");
+  assert.equal(await readQuarkCredentialJar(api, { ...tab, url: "https://pan.quark.cn.other.example/" }), "");
+  assert.equal(requests.length, 5);
+  assert.equal(await readQuarkCredentialJar({ ...api, getAll: async () => { throw new Error("SECRET_VALUE"); } }, tab), "");
 });
 
 test("Explicitly non-incognito closed-tab download falls back to store 0 without leaking private or unknown context", async () => {

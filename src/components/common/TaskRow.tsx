@@ -167,6 +167,12 @@ export function TaskRow({
           type="checkbox"
           aria-label={t("table.selectTaskAria", { name: task.file_name })}
           checked={selected}
+          onKeyDown={event => {
+            if (event.key === " " && !event.repeat) {
+              event.preventDefault();
+              onSelect();
+            }
+          }}
           readOnly
         />
       </label>
@@ -245,7 +251,7 @@ export function TaskRow({
           <span
             title={t("table.btConnTitle", {
               peers: task.bt_runtime?.num_peers ?? task.active_connections,
-              seeds: task.bt_runtime?.num_seeds ?? 0,
+              seeds: task.bt_runtime?.seeds_known ? task.bt_runtime.num_seeds : "—",
             })}
           >
             {task.bt_runtime?.num_peers ?? task.active_connections}
@@ -415,6 +421,7 @@ export function TaskRow({
             event.stopPropagation();
             onContext(event);
           }}
+          aria-label={t("table.taskActions", { name: task.file_name })}
         >
           <MoreHorizontal size={15} />
         </button>

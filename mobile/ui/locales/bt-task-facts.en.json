@@ -1,0 +1,11 @@
+{
+  "infoHash": "Info hash",
+  "copyHash": "Copy info hash",
+  "hashCopied": "Info hash copied",
+  "copy": "Copy",
+  "seedingState": "Seeding status",
+  "seeding": "Seeding",
+  "notSeeding": "Not seeding",
+  "uploaded": "Total uploaded",
+  "shareRatio": "Share ratio"
+}

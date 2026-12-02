@@ -9,7 +9,7 @@ import {
 
 export function useDesktopCompletion() {
   const [snapshot, setSnapshot] = useState<DesktopCompletionSnapshot | null>(null);
-  const [error, setError] = useState<"connection" | "action" | null>(null);
+  const [error, setError] = useState<"connection" | "presentation" | "action" | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const current = useRef<DesktopCompletionSnapshot | null>(null);
@@ -61,10 +61,15 @@ export function useDesktopCompletion() {
   const present = useCallback(async (notice: DesktopCompletionNotice, height: number) => {
     try {
       const next = await desktopCompletionApi.present(notice, height);
-      if (mounted.current) accept(next);
+      if (mounted.current) {
+        accept(next);
+        if (current.current?.notice?.notice_id === notice.notice_id) {
+          setError(previous => previous === "presentation" ? null : previous);
+        }
+      }
       return true;
     } catch {
-      if (mounted.current && current.current?.notice?.notice_id === notice.notice_id) setError("connection");
+      if (mounted.current && current.current?.notice?.notice_id === notice.notice_id) setError("presentation");
       return false;
     }
   }, [accept]);

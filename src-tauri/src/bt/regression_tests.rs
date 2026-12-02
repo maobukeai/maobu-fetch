@@ -340,11 +340,14 @@ async fn budgets_are_lazy_and_remain_effective_after_settings_refresh() {
     engine.apply_settings(&settings).await.unwrap();
     assert_eq!(session.ratelimits.get_download_bps().unwrap().get(), 2048);
     assert_eq!(session.ratelimits.get_upload_bps().unwrap().get(), 1024);
-    engine.set_global_budgets(0, 0).await.unwrap();
+    engine.set_global_budgets(128 * 1024, 128 * 1024).await.unwrap();
     assert_eq!(
         session.ratelimits.get_download_bps().unwrap().get(),
-        64 * 1024
+        128 * 1024
     );
+    assert_eq!(session.ratelimits.get_upload_bps().unwrap().get(), 8 * 1024);
+    engine.set_global_budgets(0, 0).await.unwrap();
+    assert_eq!(session.ratelimits.get_download_bps(), None);
     assert_eq!(session.ratelimits.get_upload_bps().unwrap().get(), 8 * 1024);
     engine.shutdown().await.unwrap();
 }

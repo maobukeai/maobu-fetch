@@ -123,7 +123,7 @@ pub fn classify_platform_error(platform: MediaPlatform, stderr: &str) -> MediaPl
         MediaPlatform::Xiaohongshu => crate::media_platforms::classify_xiaohongshu_error(&lower),
         MediaPlatform::Kuaishou => crate::media_platforms::classify_kuaishou_error(&lower),
         MediaPlatform::Xigua => crate::media_platforms::classify_xigua_error(&lower),
-        MediaPlatform::Unknown => MediaPlatformError::Unknown,
+        MediaPlatform::Telegram | MediaPlatform::Unknown => MediaPlatformError::Unknown,
     };
     if platform_result != MediaPlatformError::Unknown {
         return platform_result;

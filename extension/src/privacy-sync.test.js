@@ -30,12 +30,10 @@ test("Automatic credential sync ignores private tabs while preserving normal use
   };
   try {
     await import("./background.js");
-    for (const callback of callbacks) callback(6, { status: "complete" }, { id: 6, incognito: true, url: "https://account.example/private" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    for (const callback of callbacks) await callback(6, { status: "complete" }, { id: 6, incognito: true, url: "https://account.example/private" });
     assert.equal(cookieReads, 0);
     assert.equal(requests.length, 0);
-    for (const callback of callbacks) callback(5, { status: "complete" }, { id: 5, incognito: false, url: "https://account.example/private" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const callback of callbacks) await callback(5, { status: "complete" }, { id: 5, incognito: false, url: "https://account.example/private" });
     assert.equal(requests.length, 1);
     assert.equal(requests[0].cookie, "session=normal");
   } finally { globalThis.chrome = previousChrome; globalThis.fetch = previousFetch; }

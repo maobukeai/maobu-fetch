@@ -22,7 +22,13 @@ import {
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import { collectionFormatSelector, formatTrackDescription, selectInitialVideoFormat, selectOriginalFileFormat } from "../../media-format-selection";
-import { isDouyinMediaPage } from "../../media-page-url";
+import {
+  isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isWeiboPublicMediaPage, isXiaohongshuMediaPage, sameOriginHeaders, xiaohongshuMediaReferer,
+  telegramMessageLink, telegramScopeUrl,
+} from "../../media-page-url";
+import { telegramInput } from "../../telegram-downloads";
+import { fxFiles, fxGroups, isXShortLink, isXSpacePage, xPostId, type FxSelection } from "../../fxembed";
+import { FxMediaPicker } from "./FxMediaPicker";
 import { t, useLocale } from "../../i18n";
 import type {
   AppSettings,
@@ -51,7 +57,6 @@ import {
 } from "../../types";
 import {
   applyFilenameCleanup,
-  extractDomainForHint,
   extractFileNameFromUrl,
   formatBytes,
   getDuplicateTypeLabel,
@@ -69,7 +74,12 @@ import { Select } from "../Select";
 import { Modal, ConfirmDialog } from "../common/Modal";
 import { Field } from "../common/FormComponents";
 import { MediaToolsCard } from "../settings/MediaSettingsGroup";
+import { createSelectedTasks } from "./create-selected-tasks";
+import { useShareFiles } from "./useShareFiles";
 import { GalleryPicker } from "./GalleryPicker";
+import { TelegramPicker } from "./TelegramPicker";
+import { useTelegramSelection } from "./useTelegramSelection";
+import { useTelegramWebCapture } from "./useTelegramWebCapture";
 import {
   getOrCreateDeviceId,
   inspectPikPakShare,
@@ -77,7 +87,6 @@ import {
   isPikPakDirectLink,
   parsePikPakShareUrl,
   resolvePikPakDirectUrl,
-  type PikPakShareInfo,
 } from "../../services/pikpak";
 
 import { PikPakPicker } from "./PikPakPicker";
@@ -86,7 +95,6 @@ import {
   isQuarkUrl,
   parseQuarkUrl,
   resolveQuarkFile,
-  type QuarkShareInfo,
 } from "../../services/quark";
 import { QuarkPicker } from "./QuarkPicker";
 import {
@@ -94,29 +102,11 @@ import {
   isBaiduUrl,
   parseBaiduUrl,
   resolveBaiduFile,
-  type BaiduShareInfo,
 } from "../../services/baidupan";
 import { BaiduPanPicker } from "./BaiduPanPicker";
 import { LanzouPicker } from "./LanzouPicker";
 import { Pan123Picker } from "./Pan123Picker";
-import type { LanzouShareInfo, Pan123ShareInfo } from "../../types";
-
-const isLanzouUrl = (url: string) => {
-  if (!url) return false;
-  const lower = url.toLowerCase();
-  return lower.includes("lanzou") || lower.includes("lanzo") || lower.includes("baidupan.com.lanzou");
-};
-
-const isPan123Url = (url: string) => {
-  if (!url) return false;
-  const lower = url.toLowerCase();
-  return (
-    lower.includes("123pan.com") ||
-    lower.includes("123pan.cn") ||
-    lower.includes("123684.com") ||
-    lower.includes("123952.com")
-  );
-};
+import { baiduEnterpriseSharePage, isLanzouUrl, isPan123Url, officialCloudSharePage, pan123SharePassword } from "../../services/share-url";
 
 export function NewTaskDialog({
   settings,
@@ -169,6 +159,7 @@ export function NewTaskDialog({
   const [btInspecting, setBtInspecting] = useState(false);
   const [selectedBtFileIndices, setSelectedBtFileIndices] = useState<Set<number>>(new Set());
   const [btInspectOpen, setBtInspectOpen] = useState(false);
+  const [duplicateRemovalIds, setDuplicateRemovalIds] = useState<string[] | null>(null);
   const [diskConfirm, setDiskConfirm] = useState<{ override?: string } | null>(null);
   const [schedule, setSchedule] = useState("");
   const [policy, setPolicy] = useState<CollisionPolicy>(
@@ -187,6 +178,8 @@ export function NewTaskDialog({
     settings.connections_per_download
   );
   const [media, setMedia] = useState<MediaProbeResult>();
+  const [fxSelection, setFxSelection] = useState<FxSelection>({});
+  const activeProbe = useRef<symbol | undefined>(undefined);
   const [format, setFormat] = useState("");
   const [mediaSelectionNotice, setMediaSelectionNotice] = useState<string>();
   const [subtitleLangs, setSubtitleLangs] = useState<string[]>([]);
@@ -204,62 +197,25 @@ export function NewTaskDialog({
   const [templateMatch, setTemplateMatch] = useState<TaskTemplateTestResult>();
   const [detectedPlatform, setDetectedPlatform] = useState<MediaPlatform | null>(null);
   const [platformCompat, setPlatformCompat] = useState<PlatformCompatibility | null>(null);
-  const [matchedCredentialDomain, setMatchedCredentialDomain] = useState<string | null>(null);
   const [normalizedUrlPreview, setNormalizedUrlPreview] = useState<string | null>(null);
 
-  // PikPak 分享解析状态
-  const [pikpakShareInfo, setPikpakShareInfo] = useState<PikPakShareInfo | null>(null);
-  const [pikpakInspecting, setPikpakInspecting] = useState(false);
-  const [pikpakSelectedIds, setPikpakSelectedIds] = useState<Set<string>>(new Set());
-  const [pikpakOpen, setPikpakOpen] = useState(false);
-  const [pikpakPassCodeVerifying, setPikpakPassCodeVerifying] = useState(false);
-  const [pikpakPassCodeError, setPikpakPassCodeError] = useState<string>();
-
-  // Quark 分享解析状态
-  const [quarkShareInfo, setQuarkShareInfo] = useState<QuarkShareInfo | null>(null);
-  const [quarkInspecting, setQuarkInspecting] = useState(false);
-  const [quarkSelectedIds, setQuarkSelectedIds] = useState<Set<string>>(new Set());
-  const [quarkOpen, setQuarkOpen] = useState(false);
-  const [quarkPassCodeVerifying, setQuarkPassCodeVerifying] = useState(false);
-  const [quarkPassCodeError, setQuarkPassCodeError] = useState<string>();
-
-  // Baidu 网盘分享解析状态
-  const [baiduShareInfo, setBaiduShareInfo] = useState<BaiduShareInfo | null>(null);
-  const [baiduInspecting, setBaiduInspecting] = useState(false);
-  const [baiduSelectedIds, setBaiduSelectedIds] = useState<Set<string>>(new Set());
-  const [baiduOpen, setBaiduOpen] = useState(false);
-  const [baiduPassCodeVerifying, setBaiduPassCodeVerifying] = useState(false);
-  const [baiduPassCodeError, setBaiduPassCodeError] = useState<string>();
-
-  // Lanzou 分享解析状态
-  const [lanzouShareInfo, setLanzouShareInfo] = useState<LanzouShareInfo | null>(null);
-  const [lanzouInspecting, setLanzouInspecting] = useState(false);
-  const [lanzouSelectedIds, setLanzouSelectedIds] = useState<Set<string>>(new Set());
-  const [lanzouOpen, setLanzouOpen] = useState(false);
-  const [lanzouPassCodeVerifying, setLanzouPassCodeVerifying] = useState(false);
-  const [lanzouPassCodeError, setLanzouPassCodeError] = useState<string>();
-
-  // 123Pan 分享解析状态
-  const [pan123ShareInfo, setPan123ShareInfo] = useState<Pan123ShareInfo | null>(null);
-  const [pan123Inspecting, setPan123Inspecting] = useState(false);
-  const [pan123SelectedIds, setPan123SelectedIds] = useState<Set<string>>(new Set());
-  const [pan123Open, setPan123Open] = useState(false);
-  const [pan123PassCodeVerifying, setPan123PassCodeVerifying] = useState(false);
-  const [pan123PassCodeError, setPan123PassCodeError] = useState<string>();
-
-  const fileNameInputRef = useRef<HTMLInputElement | null>(null);
+  const fileNameInputRef = useRef<HTMLInputElement>(null);
   const userEditedFileName = useRef(false);
+  const telegramNameKey = useRef("");
   const userEditedConnections = useRef(false);
   const userEditedDestination = useRef(false);
   const precheckSeqRef = useRef(0);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    void api.toolStatus().then(setToolStatus);
+    let active = true;
+    const report = (err: unknown) => { if (active) setError(String(err)); };
+    void api.toolStatus().then(status => { if (active) setToolStatus(status); }).catch(report);
     void api.subscribeMediaTools(setToolStatus).then((value) => {
-      unlisten = value;
-    });
-    return () => unlisten?.();
+      if (active) unlisten = value;
+      else value?.();
+    }).catch(report);
+    return () => { active = false; unlisten?.(); };
   }, []);
 
   useEffect(() => {
@@ -305,225 +261,135 @@ export function NewTaskDialog({
     duplicateCount,
     sequenceExpanded,
     sequenceError,
-  } = parseMultilineUrls(urls);
+  } = useMemo(() => parseMultilineUrls(urls), [urls]);
 
-  const inspectTorrentContent = useCallback(
-    async (pathOrMagnet?: string, base64?: string) => {
-      const single = lines.length === 1 ? lines[0].trim() : "";
-      const isMagnet = single.toLowerCase().startsWith("magnet:");
-      const isTorrent =
-        !isMagnet &&
-        single !== "" &&
-        !/^https?:/i.test(single) &&
-        /\.torrent$/i.test(single);
-      const targetSource =
-        pathOrMagnet || (isMagnet ? single : isTorrent ? single : undefined);
-      const targetBase64 = base64 || torrentData?.base64;
-      if (!targetSource && !targetBase64) return;
-      setBtInspecting(true);
-      try {
-        const result = await api.inspectTorrent({
-          source: targetSource,
-          torrentPath: isTorrent ? targetSource : undefined,
-          torrentBase64: targetBase64,
-        });
-        setBtInspectResult(result);
-        setSelectedBtFileIndices(
-          new Set(result.files.map((f: BtFileEntry) => f.index))
-        );
-        setBtInspectOpen(true);
-        if (result.name && !userEditedFileName.current) {
-          setFileName(result.name);
-        }
-      } catch (err) {
-        console.warn("解析种子/磁力失败:", err);
-        notify?.(String(err), "error");
-      } finally {
-        setBtInspecting(false);
-      }
-    },
-    [lines, torrentData, notify]
-  );
+  const singleUrl = lines.length === 1 ? lines[0].trim() : "";
+  const enterpriseBaiduPage = baiduEnterpriseSharePage(singleUrl);
+  const telegram = useMemo(() => telegramInput(lines), [lines]);
+  const telegramAuthorizedUrl = telegram?.kind === "authorized" ? telegram.url : undefined;
+  const telegramSelection = useTelegramSelection();
+  const telegramWeb = useTelegramWebCapture();
+  const telegramCapture = telegramWeb.capture;
+  const telegramFiles = telegramSelection.files.filter(file => telegramSelection.selected.has(file.key));
+  const telegramButton = telegramCapture?.phase === "ready" ? "保存到猫步"
+    : telegramCapture ? "等待 Telegram 下载"
+    : telegramAuthorizedUrl ? "在 Telegram 授权下载"
+    : telegramSelection.files.length ? "下载所选附件"
+    : telegram?.kind === "history" && !telegramSelection.history ? "查询消息"
+    : telegram?.kind === "history" ? "解析所选消息"
+    : "解析 Telegram 消息";
+  const sourceRef = useRef(singleUrl);
+  sourceRef.current = singleUrl;
+  const postId = xPostId(singleUrl, normalizedUrlPreview);
+  const isFx = media?.extractor === "FxEmbed";
+  const selectedFormat = media?.formats.find((item) => item.id === format);
+  const nativeMediaUrl = selectedFormat && !selectedFormat.requires_ffmpeg
+    && ["Douyin", "DouyinLive", "TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic", "TelegramPublic"].includes(media?.extractor || "")
+    ? selectedFormat.url || undefined : undefined;
+  const fxMedia = useMemo(() => fxGroups(media), [media]);
+  const selectedFx = fxFiles(fxMedia, fxSelection, fileName || media?.title || "");
+  const precheckUrl = enterpriseBaiduPage || telegram ? "" : isFx
+    ? (selectedFx.length === 1 ? selectedFx[0].url : "")
+    : (postId || isXShortLink(singleUrl)) && !media ? "" : lines[0];
+  const isLocalTorrent = !!singleUrl && !/^https?:/i.test(singleUrl) && /\.torrent$/i.test(singleUrl);
+  const torrentSource = isLocalTorrent || /^magnet:/i.test(singleUrl) ? singleUrl : "";
+  const torrentDataBase64 = torrentData?.name === torrentSource ? torrentData.base64 : undefined;
+  const torrentRevision = useRef(0);
+  const notifyError = (message: string) => notify?.(message, "error");
+  const latestNotify = useRef(notifyError);
+  latestNotify.current = notifyError;
 
-  const inspectPikPakContent = useCallback(
-    async (targetUrl?: string, passCode?: string) => {
-      const single = targetUrl || (lines.length === 1 ? lines[0].trim() : "");
-      if (!isPikPakShareUrl(single)) return;
-      setPikpakInspecting(true);
-      setPikpakPassCodeError(undefined);
-      try {
-        const info = await inspectPikPakShare(single, passCode);
-        setPikpakShareInfo(info);
-        setPikpakOpen(true);
-        if (info.passCodeRequired) {
-          setPikpakSelectedIds(new Set());
-        } else {
-          const onlyFiles = info.files.filter((f) => f.kind === "drive#file");
-          setPikpakSelectedIds(new Set(onlyFiles.map((f) => f.id)));
-          if (info.title && !userEditedFileName.current) {
-            setFileName(info.title);
-          }
-          // PikPak 建议默认 16 连接并发分片下载（实测 16 为 CDN 单 IP 黄金并发上限，0 限流且满速）
-          if (!userEditedConnections.current && connections < 16) {
-            setConnections(16);
-          }
-        }
-      } catch (err: any) {
-        console.warn("解析 PikPak 分享失败:", err);
-        const errMsg = err?.message || String(err);
-        setPikpakPassCodeError(errMsg);
-        notify?.(errMsg, "error");
-      } finally {
-        setPikpakInspecting(false);
-      }
-    },
-    [lines, urls, connections, notify]
-  );
-
-  const inspectQuarkContent = useCallback(
-    async (targetUrl?: string, passCode?: string) => {
-      const single = targetUrl || (lines.length === 1 ? lines[0].trim() : "");
-      if (!isQuarkUrl(single)) return;
-      setQuarkInspecting(true);
-      setQuarkPassCodeError(undefined);
-      try {
-        const info = await inspectQuarkShare(single, passCode);
-        setQuarkShareInfo(info);
-        setQuarkOpen(true);
-        if (info.pass_code_required) {
-          setQuarkSelectedIds(new Set());
-        } else {
-          const onlyFiles = info.files.filter((f) => f.kind === "drive#file");
-          setQuarkSelectedIds(new Set(onlyFiles.map((f) => f.id)));
-          if (info.title && !userEditedFileName.current) {
-            setFileName(info.title);
-          }
-          if (!userEditedConnections.current && connections < 16) {
-            setConnections(16);
-          }
-        }
-      } catch (err: any) {
-        console.warn("解析夸克分享失败:", err);
-        const errMsg = err?.message || String(err);
-        setQuarkPassCodeError(errMsg);
-        notify?.(errMsg, "error");
-      } finally {
-        setQuarkInspecting(false);
-      }
-    },
-    [lines, urls, connections, notify]
-  );
-
-  const inspectBaiduContent = useCallback(
-    async (targetUrl?: string, passCode?: string) => {
-      const single = targetUrl || (lines.length === 1 ? lines[0].trim() : "");
-      if (!isBaiduUrl(single)) return;
-      const effectivePassCode = passCode ?? parseBaiduUrl(urls)?.passCode;
-      setBaiduInspecting(true);
-      setBaiduPassCodeError(undefined);
-      try {
-        const info = await inspectBaiduShare(single, effectivePassCode);
-        setBaiduShareInfo(info);
-        setBaiduOpen(true);
-        if (info.pass_code_required) {
-          setBaiduSelectedIds(new Set());
-        } else {
-          const onlyFiles = info.files.filter((f) => f.kind === "drive#file");
-          setBaiduSelectedIds(new Set(onlyFiles.map((f) => f.id)));
-          if (info.title && !userEditedFileName.current) {
-            setFileName(info.title);
-          }
-          if (!userEditedConnections.current && connections < 16) {
-            setConnections(16);
-          }
-        }
-      } catch (err: any) {
-        console.warn("解析百度网盘分享失败:", err);
-        const errMsg = err?.message || String(err);
-        setBaiduPassCodeError(errMsg);
-        notify?.(errMsg, "error");
-      } finally {
-        setBaiduInspecting(false);
-      }
-    },
-    [lines, urls, connections, notify]
-  );
-
-  const inspectLanzouContent = useCallback(
-    async (targetUrl?: string, passCode?: string) => {
-      const single = targetUrl || (lines.length === 1 ? lines[0].trim() : "");
-      if (!isLanzouUrl(single)) return;
-      setLanzouInspecting(true);
-      setLanzouPassCodeError(undefined);
-      try {
-        const info = await api.lanzouInspectShare({ url: single, pass_code: passCode });
-        setLanzouShareInfo(info);
-        setLanzouOpen(true);
-        if (info.requires_password && info.files.length === 0) {
-          setLanzouSelectedIds(new Set());
-        } else {
-          setLanzouSelectedIds(new Set(info.files.map((f) => f.id)));
-          if (info.title && !userEditedFileName.current) {
-            setFileName(info.title);
-          }
-          if (!userEditedConnections.current && connections < 32) {
-            setConnections(32);
-          }
-        }
-      } catch (err: any) {
-        console.warn("解析蓝奏云分享失败:", err);
-        const errMsg = err?.message || String(err);
-        setLanzouPassCodeError(errMsg);
-        notify?.(errMsg, "error");
-      } finally {
-        setLanzouInspecting(false);
-      }
-    },
-    [lines, urls, connections, notify]
-  );
-
-  const inspectPan123Content = useCallback(
-    async (targetUrl?: string, passCode?: string) => {
-      const single = targetUrl || (lines.length === 1 ? lines[0].trim() : "");
-      if (!isPan123Url(single)) return;
-      setPan123Inspecting(true);
-      setPan123PassCodeError(undefined);
-      try {
-        const info = await api.pan123InspectShare({ url: single, pass_code: passCode });
-        setPan123ShareInfo(info);
-        setPan123Open(true);
-        if (info.requires_password && info.files.length === 0) {
-          setPan123SelectedIds(new Set());
-        } else {
-          const onlyFiles = info.files.filter((f) => f.kind !== "folder");
-          setPan123SelectedIds(new Set(onlyFiles.map((f) => String(f.id))));
-          if (info.title && !userEditedFileName.current) {
-            setFileName(info.title);
-          }
-          if (!userEditedConnections.current && connections < 32) {
-            setConnections(32);
-          }
-        }
-      } catch (err: any) {
-        console.warn("解析123云盘分享失败:", err);
-        const errMsg = err?.message || String(err);
-        setPan123PassCodeError(errMsg);
-        notify?.(errMsg, "error");
-      } finally {
-        setPan123Inspecting(false);
-      }
-    },
-    [lines, urls, connections, notify]
-  );
-
-  useEffect(() => {
-    if (defaultTorrent?.base64) {
-      void inspectTorrentContent(undefined, defaultTorrent.base64);
+  const inspectTorrentContent = useCallback(async () => {
+    if (!torrentSource) return;
+    const request = ++torrentRevision.current;
+    setBtInspecting(true);
+    try {
+      const result = await api.inspectTorrent({
+        source: torrentSource,
+        torrentPath: isLocalTorrent && !torrentDataBase64 ? torrentSource : undefined,
+        torrentBase64: torrentDataBase64,
+      });
+      if (request !== torrentRevision.current) return;
+      setBtInspectResult(result);
+      setSelectedBtFileIndices(new Set(result.files.map((file) => file.index)));
+      setBtInspectOpen(true);
+      if (result.name && !userEditedFileName.current) setFileName(result.name);
+    } catch (cause) {
+      if (request === torrentRevision.current) latestNotify.current(String(cause));
+    } finally {
+      if (request === torrentRevision.current) setBtInspecting(false);
     }
-  }, [defaultTorrent, inspectTorrentContent]);
+  }, [torrentSource, isLocalTorrent, torrentDataBase64]);
 
   useEffect(() => {
-    const firstUrl = lines[0];
+    setBtInspectResult(null);
+    setBtInspectOpen(false);
+    setBtInspecting(false);
+    setSelectedBtFileIndices(new Set());
+    if (isLocalTorrent) void inspectTorrentContent();
+    return () => { ++torrentRevision.current; };
+  }, [inspectTorrentContent, isLocalTorrent]);
+
+  const applyShareDefaults = (title: string, connectionsForShare: number, hasFiles: boolean) => {
+    if (!hasFiles) return;
+    if (title && !userEditedFileName.current) setFileName(title);
+    if (!userEditedConnections.current) {
+      setConnections(current => Math.max(current, connectionsForShare));
+    }
+  };
+  const pikpak = useShareFiles(
+    isPikPakShareUrl(singleUrl) ? singleUrl : "", inspectPikPakShare,
+    share => share.passCodeRequired ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError
+  );
+  const quark = useShareFiles(
+    isQuarkUrl(singleUrl) ? singleUrl : "", inspectQuarkShare,
+    share => share.pass_code_required ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError
+  );
+  const [quarkSaveSelection, setQuarkSaveSelection] = useState<Set<string>>();
+  const allowQuarkSave = quark.open && quarkSaveSelection === quark.selectedIds;
+  const baidu = useShareFiles(
+    isBaiduUrl(singleUrl) ? singleUrl : "", inspectBaiduShare,
+    share => share.pass_code_required ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError, parseBaiduUrl(urls)?.passCode
+  );
+  const lanzou = useShareFiles(
+    isLanzouUrl(singleUrl) ? singleUrl : "",
+    (url, pass_code) => api.lanzouInspectShare({ url, pass_code }),
+    share => share.files.map(file => file.id),
+    (share, hasFiles) => applyShareDefaults(share.title, 32, hasFiles), notifyError
+  );
+  const pan123 = useShareFiles(
+    isPan123Url(singleUrl) ? singleUrl : "",
+    (url, pass_code) => api.pan123InspectShare({ url, pass_code }),
+    share => share.files.filter(file => file.kind !== "folder").map(file => String(file.id)),
+    (share, hasFiles) => applyShareDefaults(share.title, 32, hasFiles), notifyError,
+    pan123SharePassword(singleUrl)
+  );
+
+  const updateSource = (value: string) => {
+    if (telegramCapture) return;
+    if (activeProbe.current) {
+      activeProbe.current = undefined;
+      setBusy(false);
+    }
+    setUrls(value);
+    setMedia(undefined);
+    setNormalizedUrlPreview(null);
+    setError(undefined);
+    setDiskConfirm(null);
+    setSelectedImageIds(new Set());
+    telegramSelection.reset();
+    telegramNameKey.current = "";
+    userEditedFileName.current = false;
+    setTorrentData(current => current?.name === value.trim() ? current : null);
+    const parsed = parseMultilineUrls(value);
+    setFileName(parsed.lines.length === 1 && !telegramInput(parsed.lines) ? extractFileNameFromUrl(parsed.lines[0]) : "");
+  };
+
+  useEffect(() => {
+    const firstUrl = telegram ? undefined : lines[0];
     if (!firstUrl || userEditedDestination.current) return;
     let active = true;
     void api
@@ -537,14 +403,14 @@ export function NewTaskDialog({
         ) {
           setDestination(matched);
         }
-      });
+      }).catch(error => { if (active) notify?.(String(error), "error"); });
     return () => {
       active = false;
     };
-  }, [lines, fileName, precheck?.content_type]);
+  }, [lines, telegram, fileName, precheck?.content_type]);
 
   useEffect(() => {
-    const firstUrl = lines[0];
+    const firstUrl = telegram ? undefined : lines[0];
     if (
       !firstUrl ||
       lines.length !== 1 ||
@@ -566,9 +432,13 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [lines]);
+  }, [lines, telegram]);
 
   useEffect(() => {
+    if (telegram) {
+      setDetectedPlatform("telegram");
+      return;
+    }
     const firstUrl = lines[0];
     if (
       !firstUrl ||
@@ -591,7 +461,7 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [lines]);
+  }, [lines, telegram]);
 
   useEffect(() => {
     if (!detectedPlatform || detectedPlatform === "unknown") {
@@ -613,36 +483,10 @@ export function NewTaskDialog({
   }, [detectedPlatform]);
 
   useEffect(() => {
-    const firstUrl = lines[0];
-    if (
-      !firstUrl ||
-      lines.length !== 1 ||
-      !isDownloadableUrlForDialog(firstUrl)
-    ) {
-      setMatchedCredentialDomain(null);
+    if (telegram) {
+      setNormalizedUrlPreview(null);
       return;
     }
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const domain = extractDomainForHint(firstUrl);
-        if (!domain) {
-          if (!cancelled) setMatchedCredentialDomain(null);
-          return;
-        }
-        const credential = await api.mediaCredentialGet(domain);
-        if (!cancelled) setMatchedCredentialDomain(credential ? domain : null);
-      } catch {
-        if (!cancelled) setMatchedCredentialDomain(null);
-      }
-    }, 300);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [lines]);
-
-  useEffect(() => {
     const trimmed = urls.trim();
     if (!trimmed) {
       setNormalizedUrlPreview(null);
@@ -662,10 +506,21 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [urls]);
+  }, [urls, lines, telegram]);
 
+  const requestedFilename = isFx ? selectedFx[0]?.file_name : (media || userEditedFileName.current) && fileName ? fileName : undefined;
   useEffect(() => {
-    const firstUrl = lines[0];
+    if (userEditedFileName.current || media?.extractor !== "DouyinLive" || !media.is_live || !format) return;
+    const flv = /^live-flv(?:-|$)/.test(format), hls = /^live-hls(?:-|$)/.test(format);
+    if (!flv && !hls) return;
+    const extension = (toolStatus?.ffmpeg_available ?? media.ffmpeg_available) ? "mp4" : flv ? "flv" : "ts";
+    setFileName(name => `${(name || safeDisplayName(media.title)).replace(/\.(mp4|flv|ts)$/i, "")}.${extension}`);
+  }, [format, media, toolStatus?.ffmpeg_available]);
+  useEffect(() => {
+    const firstUrl = precheckUrl;
+    ++precheckSeqRef.current;
+    setPrecheck(undefined);
+    setDuplicateResult(undefined);
     setIgnoreUrlConflict(false);
     if (
       !firstUrl ||
@@ -687,20 +542,20 @@ export function NewTaskDialog({
       setDuplicateResult(undefined);
 
       const reqHeaders: Record<string, string> = {};
-      if (referer) reqHeaders.Referer = referer;
-      if (cookie) reqHeaders.Cookie = cookie;
-      if (authorization) reqHeaders.Authorization = authorization;
+      if (!isFx && !telegram) {
+        if (referer) reqHeaders.Referer = referer;
+        if (cookie) reqHeaders.Cookie = cookie;
+        if (authorization) reqHeaders.Authorization = authorization;
+      }
 
       try {
         const result = await api.precheck({
           url: firstUrl,
           target_directory: destination || undefined,
-          suggested_filename: userEditedFileName.current
-            ? fileName || undefined
-            : undefined,
+          suggested_filename: requestedFilename,
           headers:
             Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
-        });
+        }, false);
         if (cancelled || seq !== precheckSeqRef.current) return;
         setPrecheck(result);
         if (!userEditedConnections.current && result.suggested_connections) {
@@ -710,10 +565,10 @@ export function NewTaskDialog({
           result.file_name && cleanupRules.length > 0
             ? applyFilenameCleanup(result.file_name, cleanupRules)
             : result.file_name;
-        const effectiveFileName = userEditedFileName.current
+        const effectiveFileName = isFx ? requestedFilename : userEditedFileName.current
           ? fileName
           : finalFileName || fileName;
-        if (!userEditedFileName.current && finalFileName) {
+        if (!isFx && !userEditedFileName.current && finalFileName) {
           setFileName(finalFileName);
         }
         try {
@@ -743,10 +598,10 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [urls, destination, referer, cookie, authorization]);
+  }, [urls, destination, referer, cookie, authorization, requestedFilename, precheckUrl, isFx, telegram]);
 
   const runPrecheckNow = useCallback(() => {
-    const firstUrl = lines[0];
+    const firstUrl = precheckUrl;
     if (
       !firstUrl ||
       lines.length !== 1 ||
@@ -758,21 +613,21 @@ export function NewTaskDialog({
     setPrecheckError(undefined);
 
     const reqHeaders: Record<string, string> = {};
-    if (referer) reqHeaders.Referer = referer;
-    if (cookie) reqHeaders.Cookie = cookie;
-    if (authorization) reqHeaders.Authorization = authorization;
+    if (!isFx && !telegram) {
+      if (referer) reqHeaders.Referer = referer;
+      if (cookie) reqHeaders.Cookie = cookie;
+      if (authorization) reqHeaders.Authorization = authorization;
+    }
 
     void (async () => {
       try {
         const result = await api.precheck({
           url: firstUrl,
           target_directory: destination || undefined,
-          suggested_filename: userEditedFileName.current
-            ? fileName || undefined
-            : undefined,
+          suggested_filename: requestedFilename,
           headers:
             Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
-        });
+        }, false);
         if (seq !== precheckSeqRef.current) return;
         setPrecheck(result);
         if (!userEditedConnections.current && result.suggested_connections) {
@@ -782,10 +637,10 @@ export function NewTaskDialog({
           result.file_name && cleanupRules.length > 0
             ? applyFilenameCleanup(result.file_name, cleanupRules)
             : result.file_name;
-        const effectiveFileName = userEditedFileName.current
+        const effectiveFileName = isFx ? requestedFilename : userEditedFileName.current
           ? fileName
           : finalFileName || fileName;
-        if (!userEditedFileName.current && finalFileName) {
+        if (!isFx && !userEditedFileName.current && finalFileName) {
           setFileName(finalFileName);
         }
         try {
@@ -808,7 +663,7 @@ export function NewTaskDialog({
         if (seq === precheckSeqRef.current) setPrecheckLoading(false);
       }
     })();
-  }, [lines, destination, referer, cookie, authorization, fileName, cleanupRules]);
+  }, [lines, destination, referer, cookie, authorization, fileName, cleanupRules, requestedFilename, precheckUrl, isFx, telegram]);
 
   const suffixedFileName = (name: string): string => {
     if (!name) return `download-${Date.now()}.bin`;
@@ -852,31 +707,40 @@ export function NewTaskDialog({
 
   const isPikPak = isPikPakShareUrl(lines.length === 1 ? lines[0].trim() : "");
   const isPikPakDirect = isPikPakDirectLink(lines.length === 1 ? lines[0].trim() : "");
-  const isPikPakActive = Boolean(isPikPak && pikpakShareInfo && pikpakSelectedIds.size > 0);
-  const isPikPakWithoutSelection = Boolean(isPikPak && pikpakShareInfo && pikpakSelectedIds.size === 0);
+  const isPikPakActive = Boolean(isPikPak && pikpak.info && pikpak.selectedIds.size > 0);
+  const isPikPakWithoutSelection = Boolean(isPikPak && (!pikpak.info || !pikpak.selectedIds.size));
 
   const isQuark = isQuarkUrl(lines.length === 1 ? lines[0].trim() : "");
-  const isQuarkActive = Boolean(isQuark && quarkShareInfo && quarkSelectedIds.size > 0);
-  const isQuarkWithoutSelection = Boolean(isQuark && quarkShareInfo && quarkSelectedIds.size === 0);
+  const isQuarkActive = Boolean(isQuark && quark.info && quark.selectedIds.size > 0);
+  const isQuarkWithoutSelection = Boolean(isQuark && (!quark.info || !quark.selectedIds.size));
 
   const isBaidu = isBaiduUrl(lines.length === 1 ? lines[0].trim() : "");
-  const isBaiduActive = Boolean(isBaidu && baiduShareInfo && baiduSelectedIds.size > 0);
-  const isBaiduWithoutSelection = Boolean(isBaidu && baiduShareInfo && baiduSelectedIds.size === 0);
+  const isBaiduActive = Boolean(isBaidu && baidu.info && baidu.selectedIds.size > 0);
+  const isBaiduWithoutSelection = Boolean(isBaidu && (!baidu.info || !baidu.selectedIds.size));
 
   const isLanzou = isLanzouUrl(lines.length === 1 ? lines[0].trim() : "");
-  const isLanzouActive = Boolean(isLanzou && lanzouShareInfo && lanzouSelectedIds.size > 0);
-  const isLanzouWithoutSelection = Boolean(isLanzou && lanzouShareInfo && lanzouSelectedIds.size === 0);
+  const isLanzouActive = Boolean(isLanzou && lanzou.info && lanzou.selectedIds.size > 0);
+  const isLanzouWithoutSelection = Boolean(isLanzou && (!lanzou.info || !lanzou.selectedIds.size));
 
   const isPan123 = isPan123Url(lines.length === 1 ? lines[0].trim() : "");
-  const isPan123Active = Boolean(isPan123 && pan123ShareInfo && pan123SelectedIds.size > 0);
-  const isPan123WithoutSelection = Boolean(isPan123 && pan123ShareInfo && pan123SelectedIds.size === 0);
+  const isPan123Active = Boolean(isPan123 && pan123.info && pan123.selectedIds.size > 0);
+  const isPan123WithoutSelection = Boolean(isPan123 && (!pan123.info || !pan123.selectedIds.size));
+  const cloudSharePage = lines.length === 1 && (isPikPak || isQuark || isBaidu || isLanzou || isPan123)
+    ? officialCloudSharePage(lines[0]) : undefined;
+  const cloudShareError = (isPikPak && pikpak.error) || (isQuark && quark.error) ||
+    (isBaidu && baidu.error) || (isLanzou && lanzou.error) || (isPan123 && pan123.error);
 
+  const missingSourceSelection = isPikPakWithoutSelection || isQuarkWithoutSelection ||
+    isBaiduWithoutSelection || isLanzouWithoutSelection || isPan123WithoutSelection ||
+    (!!btInspectResult?.files.length && !selectedBtFileIndices.size);
+  const selectionPending = btInspecting || pikpak.loading || quark.loading || baidu.loading ||
+    lanzou.loading || pan123.loading;
   const isAnyCloudActive = isPikPakActive || isQuarkActive || isBaiduActive || isLanzouActive || isPan123Active;
 
   const hasConflicts = !isAnyCloudActive && activeConflicts.length > 0;
   const hasDuplicates = !isAnyCloudActive && Boolean(duplicateResult?.matches?.length);
   const isGalleryWithoutSelection =
-    (media?.media_type === "gallery" && selectedImageIds.size === 0) ||
+    (isFx ? selectedFx.length === 0 : media?.media_type === "gallery" && selectedImageIds.size === 0) ||
     (media?.media_type === "collection" && selectedEpisodeIndices.size === 0);
   const showConflictOptions = hasConflicts && !hasDuplicates;
 
@@ -959,6 +823,8 @@ export function NewTaskDialog({
   };
 
   const probe = async () => {
+    const ticket = Symbol();
+    activeProbe.current = ticket;
     setBusy(true);
     setError(undefined);
     setFormat("");
@@ -970,8 +836,18 @@ export function NewTaskDialog({
         referer: referer || undefined,
         include_collection: true,
       });
+      if (activeProbe.current !== ticket) return;
       if (result.drm)
         throw new Error("检测到 DRM 保护，猫步下载器不处理此内容");
+      if (result.extractor === "FxEmbed") {
+        const groups = fxGroups(result);
+        if (!groups.length) throw new Error("这条公开帖子没有可下载的图片或视频");
+        setFxSelection(Object.fromEntries(groups.map(g => [g.index, g.formats[0].id])));
+        if (!userEditedFileName.current) setFileName(safeDisplayName(result.title || `X_${postId || "帖子"}`));
+        setSubtitleLangs([]);
+        setMedia(result);
+        return;
+      }
       setMedia(result);
       const availableFfmpeg = result.ffmpeg_available;
       if (typeof availableFfmpeg === "boolean") {
@@ -982,12 +858,13 @@ export function NewTaskDialog({
         setFormat("");
         const imageItems = result.formats.filter((item) => item.image_url);
         setSelectedImageIds(new Set(imageItems.map((item) => item.id)));
-        if (!fileName) setFileName(safeDisplayName(result.title));
+        if (!userEditedFileName.current) setFileName(safeDisplayName(result.title));
       } else if (result.media_type === "collection") {
         setFormat("");
         const eps = result.episodes || [];
-        setSelectedEpisodeIndices(new Set(eps.map((e) => e.index)));
-        if (!fileName) setFileName(safeDisplayName(result.title));
+        const current = eps.find((episode) => episode.current);
+        setSelectedEpisodeIndices(new Set(current ? [current.index] : eps.map((episode) => episode.index)));
+        if (!userEditedFileName.current) setFileName(safeDisplayName(result.title));
       } else if (result.formats.some((format) => format.original_file)) {
         const selected = selectOriginalFileFormat(result);
         setFormat(selected.id);
@@ -999,32 +876,136 @@ export function NewTaskDialog({
         const selected = audioFormats.find((item) => !item.has_video) ?? audioFormats[0];
         if (!selected) throw new Error(result.formats.some((item) => item.audio_unknown) ? "来源未确认音轨，可手动选择‘音轨未确认’原文件后下载" : "未找到已确认可下载的音轨，请检查媒体权限与组件状态");
         setFormat(selected?.id ?? "");
-        if (!fileName) setFileName(`${safeDisplayName(result.title)}.${selected.extension || "m4a"}`);
+        if (!userEditedFileName.current) setFileName(`${safeDisplayName(result.title)}.${selected.extension || "m4a"}`);
       } else {
         const hasFfmpeg = result.ffmpeg_available ?? toolStatus?.ffmpeg_available ?? false;
-        const selection = selectInitialVideoFormat(result.formats, hasFfmpeg);
+        const selection = selectInitialVideoFormat(result.formats, hasFfmpeg, ["TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic"].includes(result.extractor || ""));
         setFormat(selection.formatId);
         setMediaSelectionNotice(selection.notice);
-        if (!fileName) setFileName(`${safeDisplayName(result.title)}.mp4`);
+        if (!userEditedFileName.current) setFileName(`${safeDisplayName(result.title)}.mp4`);
       }
     } catch (reason) {
+      if (activeProbe.current !== ticket) return;
       const text = String(reason);
       if (text.includes("MEDIA_YT_DLP_MISSING"))
-        setToolStatus(await api.toolStatus());
+        await api.toolStatus().then(setToolStatus).catch(err => setError(String(err)));
       else setError(text);
+    } finally {
+      if (activeProbe.current === ticket) {
+        activeProbe.current = undefined;
+        setBusy(false);
+      }
+    }
+  };
+
+  async function openTelegram(url: string) {
+    const message = telegramMessageLink(url);
+    const target = message && message.kind !== "copy-message" ? message.url : telegramScopeUrl(url);
+    if (!target) throw new Error("Telegram 原消息链接无效");
+    await api.openExternalUrl(target).catch(() => {
+      throw new Error("无法打开 Telegram 原消息，请检查系统默认浏览器");
+    });
+  }
+
+  async function telegramWork(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await action();
+    } catch (reason) {
+      setError(String(reason).replace(/^Error: /, ""));
     } finally {
       setBusy(false);
     }
-  };
+  }
+
+  async function queueTelegramFiles() {
+    if (!telegramFiles.length) throw new Error("请至少勾选一个附件");
+    const single = telegramFiles.length === 1;
+    const editedName = single && telegramNameKey.current === telegramFiles[0].key && !!fileName.trim();
+    const results = await createSelectedTasks(telegramFiles, file => api.add({
+      url: file.url,
+      file_name: editedName ? fileName.trim() : file.filename,
+      destination,
+      headers: {},
+      scheduled_at: schedule ? new Date(schedule).getTime() : undefined,
+      priority,
+      expected_checksum: single ? checksum || undefined : undefined,
+      source: "telegram",
+      per_task_speed_limit: limit * 1024,
+      collision_policy: policy,
+      completion_action: single ? completionAction : "none",
+      connection_count: connections,
+      user_edited_file_name: editedName,
+    }));
+    const created = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+    const createdPosts = new Set(telegramFiles.filter((_, index) => results[index].status === "fulfilled").map(file => file.post));
+    void Promise.allSettled([...createdPosts].map(url => api.urlHistoryAdd(url))).then(reloadHistory);
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) {
+      telegramSelection.markQueued(telegramFiles.filter((_, index) => results[index].status === "fulfilled").map(file => file.url));
+      telegramSelection.setSelected(new Set(telegramFiles.filter((_, index) => results[index].status === "rejected").map(file => file.key)));
+      throw new Error(`已添加 ${created.length} / ${telegramFiles.length} 个附件。${String(failed.reason)}`);
+    }
+    if (created.length) onCreated(created.length === 1 ? created[0] : created);
+  }
+
+  async function submitTelegram() {
+    if (!telegram) return;
+    if (telegramCapture?.phase === "ready") return onCreated(await telegramWeb.accept());
+    if (telegramCapture) return;
+    if (telegram.kind === "invalid") throw new Error(telegram.message);
+    if (telegram.kind === "authorized") return telegramWeb.begin(telegram.url);
+    if (telegramSelection.files.length) return queueTelegramFiles();
+    if (telegram.kind === "messages") return telegramSelection.inspect(telegram.urls);
+    if (!telegramSelection.history) return telegramSelection.findMessages(telegram.url);
+    return telegramSelection.inspect([...telegramSelection.messages]);
+  }
 
   const performSubmit = async (
     overrideFileName?: string,
     ignoreDiskSpace = false
   ) => {
-    if (!lines.length) return;
-    if (!media && lines.some(isDouyinMediaPage)) {
+    if (telegram) return telegramWork(submitTelegram);
+    if (enterpriseBaiduPage) {
+      try {
+        await api.openExternalUrl(enterpriseBaiduPage);
+      } catch {
+        setError("无法打开百度网盘官方分享页，请检查系统默认浏览器");
+      }
+      return;
+    }
+    if (lines.length > 1 && lines.some(baiduEnterpriseSharePage)) {
+      setError("请单独添加百度网盘企业版分享链接，在官方页面中选择文件");
+      return;
+    }
+    if (!lines.length || selectionPending || missingSourceSelection) return;
+    if (!media && lines.length > 1 && lines.some(url => xPostId(url) || isXSpacePage(url))) {
+      setError("X 帖子和 Spaces 请逐条添加，以选择要下载的媒体");
+      return;
+    }
+    if (!media && singleUrl && (postId || isXSpacePage(singleUrl) || isXShortLink(singleUrl))) {
+      let targetPost = postId;
+      let targetSpace = isXSpacePage(singleUrl, normalizedUrlPreview);
+      if (!targetPost && !targetSpace && !normalizedUrlPreview) {
+        const resolved = await api.mediaNormalizeUrl(singleUrl).catch(() => null);
+        if (sourceRef.current !== singleUrl) return;
+        targetPost = xPostId(singleUrl, resolved);
+        targetSpace = isXSpacePage(singleUrl, resolved);
+        if (resolved) setNormalizedUrlPreview(resolved);
+      }
+      if (targetPost || targetSpace) {
+        await probe();
+        return;
+      }
+    }
+    if (!media && lines.some(line =>
+      isBilibiliMediaPage(line) || isDouyinMediaPage(line) || isKuaishouMediaPage(line)
+        || isWeiboPublicMediaPage(line) || isXiaohongshuMediaPage(line)
+    )) {
       if (lines.length !== 1) {
-        setError("抖音作品请逐条添加，先分析媒体并选择原片后下载");
+        setError("请逐条添加作品链接，方便选择画质、分集或图片");
         return;
       }
       await probe();
@@ -1084,9 +1065,8 @@ export function NewTaskDialog({
     if (referer) headers.Referer = referer;
     if (cookie) headers.Cookie = cookie;
     if (authorization) headers.Authorization = authorization;
-    const selectedFormat = media?.formats.find((item) => item.id === format);
-    if (media && ["video", "mixed", "audio"].includes(media.media_type) && !selectedFormat) {
-      setError("请先选择要下载的原片或音视频格式");
+    if (media && !isFx && ["video", "mixed", "audio"].includes(media.media_type) && !selectedFormat) {
+      setError(media.extractor === "TelegramPublic" ? "请先选择要下载的 Telegram 公开视频" : "请先选择要下载的原片或音视频格式");
       setBusy(false);
       return;
     }
@@ -1131,13 +1111,11 @@ export function NewTaskDialog({
           userEditedFileName.current || overrideFileName !== undefined,
       };
       try {
-        const results = await Promise.allSettled(
-          eps.map((ep) => {
+        const results = await createSelectedTasks(eps, (ep) => {
             const epTitle = safeDisplayName(ep.title);
             const itemFileName = `${collectionTitleBase}_P${ep.index}_${epTitle}.mp4`;
-            return api.add({ url: ep.url, file_name: itemFileName, ...baseTemplate });
-          })
-        );
+            return api.add({ url: ep.url, file_name: itemFileName, ...baseTemplate, headers: sameOriginHeaders(lines[0], ep.url, headers) });
+          });
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
         for (const r of results) {
@@ -1164,10 +1142,9 @@ export function NewTaskDialog({
       setBusy(false);
       return;
     }
-    if (media?.media_type === "gallery") {
-      const imageItems = media.formats.filter(
-        (item) => item.image_url && selectedImageIds.has(item.id)
-      );
+    if (!isFx && media?.media_type === "gallery") {
+      const allImages = media.formats.filter(item => item.image_url);
+      const imageItems = allImages.filter(item => selectedImageIds.has(item.id));
       if (imageItems.length === 0) {
         setError("请至少选择一张图片再开始下载");
         setBusy(false);
@@ -1190,19 +1167,21 @@ export function NewTaskDialog({
           userEditedFileName.current || overrideFileName !== undefined,
       };
       try {
-        const results = await Promise.allSettled(
-          imageItems.map((item, index) => {
+        const results = await createSelectedTasks(imageItems, item => {
             const ext = (item.extension || "jpg")
               .replace(/^\./, "")
               .toLowerCase();
-            const itemFileName = `${titleBase}_${index + 1}.${ext}`;
+            const itemFileName = `${titleBase}_${allImages.indexOf(item) + 1}.${ext}`;
             return api.add({
               url: item.image_url!,
               file_name: itemFileName,
               ...baseTemplate,
+              headers: ["TikTokPublic", "KuaishouPublic"].includes(media.extractor || "")
+                ? { "Referer": media.extractor === "KuaishouPublic" ? "https://www.kuaishou.com/" : "https://www.tiktok.com/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36" }
+                : media.extractor === "Xiaohongshu" ? { "Referer": xiaohongshuMediaReferer(item.image_url!) }
+                : sameOriginHeaders(lines[0], item.image_url!, headers),
             });
-          })
-        );
+          });
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
         for (const r of results) {
@@ -1231,9 +1210,9 @@ export function NewTaskDialog({
     }
 
     // 处理 PikPak 分享文件批量/单文件直链下载
-    if (pikpakShareInfo && pikpakSelectedIds.size > 0) {
-      const selectedFiles = pikpakShareInfo.files.filter(
-        (f) => f.kind === "drive#file" && pikpakSelectedIds.has(f.id)
+    if (pikpak.info && pikpak.selectedIds.size > 0) {
+      const selectedFiles = pikpak.info.files.filter(
+        (f) => f.kind === "drive#file" && pikpak.selectedIds.has(f.id)
       );
       if (selectedFiles.length === 0) {
         setError("请至少勾选一个需要下载的 PikPak 文件");
@@ -1245,7 +1224,6 @@ export function NewTaskDialog({
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         Referer: "https://mypikpak.com/",
-        ...headers,
       };
 
       const baseTemplate: Omit<NewTaskRequest, "url" | "file_name"> = {
@@ -1267,16 +1245,15 @@ export function NewTaskDialog({
 
       try {
         const currentShareId =
-          pikpakShareInfo.shareId ||
-          (pikpakShareInfo as any).share_id ||
+          pikpak.info.shareId ||
+          (pikpak.info as any).share_id ||
           parsePikPakShareUrl(lines[0])?.shareId ||
           "";
         const currentPassCodeToken =
-          pikpakShareInfo.passCodeToken ||
-          (pikpakShareInfo as any).pass_code_token;
+          pikpak.info.passCodeToken ||
+          (pikpak.info as any).pass_code_token;
 
-        const results = await Promise.allSettled(
-          selectedFiles.map(async (fileItem) => {
+        const results = await createSelectedTasks(selectedFiles, async (fileItem) => {
             const { url: directUrl } = await resolvePikPakDirectUrl(
               currentShareId,
               fileItem.id,
@@ -1298,8 +1275,7 @@ export function NewTaskDialog({
                 device_id: getOrCreateDeviceId(),
               },
             });
-          })
-        );
+          });
 
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
@@ -1331,9 +1307,9 @@ export function NewTaskDialog({
     }
 
     // 处理 Quark 分享文件批量/单文件直链下载
-    if (quarkShareInfo && quarkSelectedIds.size > 0) {
-      const selectedFiles = quarkShareInfo.files.filter(
-        (f) => f.kind === "drive#file" && quarkSelectedIds.has(f.id)
+    if (quark.info && quark.selectedIds.size > 0) {
+      const selectedFiles = quark.info.files.filter(
+        (f) => f.kind === "drive#file" && quark.selectedIds.has(f.id)
       );
       if (selectedFiles.length === 0) {
         setError("请至少勾选一个需要下载的夸克文件");
@@ -1359,45 +1335,34 @@ export function NewTaskDialog({
       };
 
       try {
-        const currentPwdId =
-          quarkShareInfo.pwd_id ||
-          parseQuarkUrl(lines[0])?.pwdId ||
-          "";
-        const currentStoken = quarkShareInfo.stoken;
+        const parsedShare = parseQuarkUrl(lines[0]);
+        const currentPwdId = quark.info.pwd_id || parsedShare?.pwdId || "";
+        const currentStoken = quark.info.stoken;
+        const passCode = quark.listingPassword || parsedShare?.passCode;
 
-        let effectiveCookie = headers?.["Cookie"] || headers?.["cookie"] || cookie;
-        if (!effectiveCookie) {
-          const storedCred = await api.mediaCredentialGet("pan.quark.cn").catch(() => null);
-          if (storedCred?.cookie) {
-            effectiveCookie = storedCred.cookie;
-          }
-        }
-
-        const results = await Promise.allSettled(
-          selectedFiles.map(async (fileItem) => {
-            const { url: directUrl, headers: directHeaders } = await resolveQuarkFile(
+        const results = await createSelectedTasks(selectedFiles, async (fileItem) => {
+            const { url: directUrl, headers: directHeaders, cloudRefresh } = await resolveQuarkFile(
               currentPwdId,
               fileItem.id,
               fileItem.share_fid_token,
               currentStoken,
-              effectiveCookie
+              cookie,
+              allowQuarkSave,
+              { passCode, expectedSize: fileItem.size > 0 ? fileItem.size : undefined }
             );
             const itemFileName =
-              selectedFiles.length === 1 && activeFileName
+              selectedFiles.length === 1 && (userEditedFileName.current || overrideFileName !== undefined) && activeFileName
                 ? activeFileName
                 : fileItem.path || fileItem.name;
             return api.add({
               url: directUrl,
               file_name: itemFileName,
               ...baseTemplate,
-              headers: {
-                ...directHeaders,
-                ...headers,
-                ...(effectiveCookie ? { Cookie: effectiveCookie } : {}),
-              },
+              headers: directHeaders,
+              cloud_refresh: cloudRefresh,
+              source: "quark",
             });
-          })
-        );
+          });
 
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
@@ -1405,7 +1370,7 @@ export function NewTaskDialog({
           if (r.status === "fulfilled") fulfilled.push(r.value);
           else if (!firstError) firstError = String(r.reason);
         }
-        if (lines[0]) {
+        if (lines[0] && !passCode) {
           void api.urlHistoryAdd(lines[0]).then(reloadHistory).catch(() => {});
         }
         if (fulfilled.length > 0) {
@@ -1428,9 +1393,10 @@ export function NewTaskDialog({
       return;
     }
 
-    if (baiduShareInfo && baiduSelectedIds.size > 0) {
-      const selectedFiles = baiduShareInfo.files.filter(
-        (f) => f.kind === "drive#file" && baiduSelectedIds.has(f.id)
+    if (baidu.info && baidu.selectedIds.size > 0) {
+      const share = baidu.info;
+      const selectedFiles = share.files.filter(
+        (f) => f.kind === "drive#file" && baidu.selectedIds.has(f.id)
       );
       if (selectedFiles.length === 0) {
         setError("请至少勾选一个文件再开始下载");
@@ -1457,52 +1423,33 @@ export function NewTaskDialog({
 
       try {
         const currentSurl =
-          baiduShareInfo.surl ||
+          share.surl ||
           parseBaiduUrl(lines[0])?.surl ||
           "";
 
-        let effectiveCookie = headers?.["Cookie"] || headers?.["cookie"] || cookie;
-        if (!effectiveCookie) {
-          const storedCred =
-            (await api.mediaCredentialGet("pan.baidu.com").catch(() => null)) ||
-            (await api.mediaCredentialGet("baidu.com").catch(() => null));
-          if (storedCred?.cookie) {
-            effectiveCookie = storedCred.cookie;
-          }
-        }
-
-        const results = await Promise.allSettled(
-          selectedFiles.map(async (fileItem) => {
+        const results = await createSelectedTasks(selectedFiles, async (fileItem) => {
             const { url: directUrl, headers: directHeaders } = await resolveBaiduFile(
               currentSurl,
               fileItem.id,
-              baiduShareInfo.shareId || baiduShareInfo.share_id,
-              baiduShareInfo.uk,
-              baiduShareInfo.sign,
-              baiduShareInfo.timestamp,
-              baiduShareInfo.seckey,
-              baiduShareInfo.randsk,
-              effectiveCookie
+              share.shareId || share.share_id,
+              share.uk,
+              share.sign,
+              share.timestamp,
+              share.seckey,
+              share.randsk,
+              cookie
             );
             const itemFileName =
-              selectedFiles.length === 1 && activeFileName
+              selectedFiles.length === 1 && (userEditedFileName.current || overrideFileName !== undefined) && activeFileName
                 ? activeFileName
                 : fileItem.path || fileItem.name;
-            const finalHeaders: Record<string, string> = {
-              ...headers,
-              ...directHeaders,
-            };
-            if (!finalHeaders["Cookie"] && !finalHeaders["cookie"] && effectiveCookie) {
-              finalHeaders["Cookie"] = effectiveCookie;
-            }
             return api.add({
               url: directUrl,
               file_name: itemFileName,
               ...baseTemplate,
-              headers: finalHeaders,
+              headers: directHeaders,
             });
-          })
-        );
+          });
 
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
@@ -1533,9 +1480,9 @@ export function NewTaskDialog({
       return;
     }
 
-    if (lanzouShareInfo && lanzouSelectedIds.size > 0) {
-      const selectedFiles = lanzouShareInfo.files.filter(
-        (f) => lanzouSelectedIds.has(f.id)
+    if (lanzou.info && lanzou.selectedIds.size > 0) {
+      const selectedFiles = lanzou.info.files.filter(
+        (f) => lanzou.selectedIds.has(f.id)
       );
       if (selectedFiles.length === 0) {
         setError("请至少勾选一个文件再开始下载");
@@ -1561,24 +1508,22 @@ export function NewTaskDialog({
       };
 
       try {
-        const results = await Promise.allSettled(
-          selectedFiles.map(async (fileItem) => {
+        const results = await createSelectedTasks(selectedFiles, async (fileItem) => {
             const { url: directUrl, headers: directHeaders } = await api.lanzouResolveFile({
               share_url: fileItem.url || lines[0].trim(),
               file_id: fileItem.id,
             });
             const itemFileName =
-              selectedFiles.length === 1 && activeFileName
+              selectedFiles.length === 1 && (userEditedFileName.current || overrideFileName !== undefined) && activeFileName
                 ? activeFileName
                 : fileItem.name;
             return api.add({
               url: directUrl,
               file_name: itemFileName,
               ...baseTemplate,
-              headers: { ...headers, ...directHeaders },
+              headers: directHeaders,
             });
-          })
-        );
+          });
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
         for (const r of results) {
@@ -1608,9 +1553,10 @@ export function NewTaskDialog({
       return;
     }
 
-    if (pan123ShareInfo && pan123SelectedIds.size > 0) {
-      const selectedFiles = pan123ShareInfo.files.filter(
-        (f) => f.kind !== "folder" && pan123SelectedIds.has(String(f.id))
+    if (pan123.info && pan123.selectedIds.size > 0) {
+      const share = pan123.info;
+      const selectedFiles = share.files.filter(
+        (f) => f.kind !== "folder" && pan123.selectedIds.has(String(f.id))
       );
       if (selectedFiles.length === 0) {
         setError("请至少勾选一个文件再开始下载");
@@ -1636,27 +1582,26 @@ export function NewTaskDialog({
       };
 
       try {
-        const results = await Promise.allSettled(
-          selectedFiles.map(async (fileItem) => {
+        const results = await createSelectedTasks(selectedFiles, async (fileItem) => {
             const { url: directUrl, headers: directHeaders } = await api.pan123ResolveFile({
-              share_key: pan123ShareInfo.share_key,
+              share_key: share.share_key,
               file_id: fileItem.id,
               s3_key_flag: fileItem.s3_key_flag,
               size: fileItem.size,
               etag: fileItem.etag,
+              pass_code: pan123.listingPassword,
             });
             const itemFileName =
-              selectedFiles.length === 1 && activeFileName
+              selectedFiles.length === 1 && (userEditedFileName.current || overrideFileName !== undefined) && activeFileName
                 ? activeFileName
                 : fileItem.name;
             return api.add({
               url: directUrl,
               file_name: itemFileName,
               ...baseTemplate,
-              headers: { ...headers, ...directHeaders },
+              headers: directHeaders,
             });
-          })
-        );
+          });
         const fulfilled: DownloadTask[] = [];
         let firstError: string | undefined;
         for (const r of results) {
@@ -1695,21 +1640,22 @@ export function NewTaskDialog({
     const template: Omit<NewTaskRequest, "url"> = {
       file_name: activeFileName || undefined,
       destination,
-      headers,
+      headers: isFx ? {} : headers,
       scheduled_at: schedule ? new Date(schedule).getTime() : undefined,
       priority,
       expected_checksum: checksum || undefined,
-      source: "desktop",
+      source: media?.extractor === "TelegramPublic" ? "telegram" : "desktop",
       per_task_speed_limit: limit * 1024,
       collision_policy: policy,
-      completion_action: lines.length > 1 ? "none" : completionAction,
+      completion_action: lines.length > 1 || selectedFx.length > 1 ? "none" : completionAction,
       connection_count: connections,
-      media: media
+      media: media && !isFx
         ? {
             extractor: media.extractor,
             is_live: media.is_live === true,
             format_id: format,
             format_label: selectedFormat?.label,
+            url: nativeMediaUrl,
             subtitles: subtitleLangs,
             thumbnail: media.thumbnail,
             requires_ffmpeg: selectedFormat?.requires_ffmpeg,
@@ -1719,9 +1665,20 @@ export function NewTaskDialog({
         userEditedFileName.current || overrideFileName !== undefined,
     };
     try {
-      if (lines.length === 1) {
-        const task = await api.add({ url: lines[0], ...template });
-        void api.urlHistoryAdd(lines[0]).then(reloadHistory).catch(() => {});
+      if (isFx && media) {
+        const files = fxFiles(fxMedia, fxSelection, activeFileName || media.title);
+        if (!files.length) throw new Error("请至少选择一个媒体文件");
+        const results = await createSelectedTasks(files, item => api.add({ ...template, ...item }));
+        const created = results.flatMap(r => r.status === "fulfilled" ? [r.value] : []);
+        const failed = results.find(r => r.status === "rejected");
+        if (!created.length && failed) throw failed.reason;
+        if (failed) notify?.(`已创建 ${created.length}/${files.length} 个任务：${String(failed.reason)}`, "error");
+        void api.urlHistoryAdd(singleUrl).then(reloadHistory).catch(() => {});
+        onCreated(created.length === 1 ? created[0] : created);
+      } else if (lines.length === 1) {
+        const source = lines[0];
+        const task = await api.add({ url: source, ...template });
+        void api.urlHistoryAdd(source).then(reloadHistory).catch(() => {});
         onCreated(task);
       } else {
         const tasks = await api.addBatch(lines, template);
@@ -1743,32 +1700,23 @@ export function NewTaskDialog({
 
   const submit = () => performSubmit();
 
-  const handleRedownloadDirectly = async () => {
+  const confirmDuplicateRemoval = () => {
+    const matches = hasDuplicates ? duplicateResult?.matches ?? [] : activeConflicts;
+    const ids = [...new Set(matches.map(match => match.existing_task_id))];
+    if (ids.length) setDuplicateRemovalIds(ids);
+  };
+
+  const handleRedownloadDirectly = async (ids: string[]) => {
     setBusy(true);
     setError(undefined);
     try {
-      const allToId = new Set<string>();
-      if (duplicateResult?.matches) {
-        for (const m of duplicateResult.matches) {
-          allToId.add(m.existing_task_id);
-        }
-      }
-      if (precheck?.conflicts) {
-        for (const c of precheck.conflicts) {
-          allToId.add(c.existing_task_id);
-        }
-      }
-      if (activeConflicts) {
-        for (const c of activeConflicts) {
-          allToId.add(c.existing_task_id);
-        }
-      }
-
-      for (const id of allToId) {
+      for (const id of ids) {
         try {
           await api.remove(id, true);
-        } catch (e) {
-          console.error("Failed to remove duplicate task:", id, e);
+        } catch (cause) {
+          runPrecheckNow();
+          throw new Error(`原任务清理失败，已停止重新下载。请核对剩余任务后重试。
+${String(cause)}`);
         }
       }
 
@@ -1936,69 +1884,8 @@ export function NewTaskDialog({
                       onBlur={() => {
                         window.setTimeout(() => setHistoryOpen(false), 180);
                       }}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setUrls(val);
-                        setMedia(undefined);
-                        setSelectedImageIds(new Set());
-                        userEditedFileName.current = false;
-                        setTorrentData((current) =>
-                          current && val.trim() === current.name ? current : null
-                        );
-                        const parsed = parseMultilineUrls(val);
-                        if (parsed.lines.length === 1) {
-                          const singleUrl = parsed.lines[0];
-                          if (isPikPakShareUrl(singleUrl)) {
-                            void inspectPikPakContent(singleUrl);
-                          } else {
-                            setPikpakShareInfo(null);
-                            setPikpakSelectedIds(new Set());
-                          }
-                          if (isQuarkUrl(singleUrl)) {
-                            void inspectQuarkContent(singleUrl);
-                          } else {
-                            setQuarkShareInfo(null);
-                            setQuarkSelectedIds(new Set());
-                          }
-                          if (isBaiduUrl(singleUrl)) {
-                            const extractedPassCode = parseBaiduUrl(val)?.passCode;
-                            void inspectBaiduContent(singleUrl, extractedPassCode);
-                          } else {
-                            setBaiduShareInfo(null);
-                            setBaiduSelectedIds(new Set());
-                          }
-                          if (isLanzouUrl(singleUrl)) {
-                            void inspectLanzouContent(singleUrl);
-                          } else {
-                            setLanzouShareInfo(null);
-                            setLanzouSelectedIds(new Set());
-                          }
-                          if (isPan123Url(singleUrl)) {
-                            void inspectPan123Content(singleUrl);
-                          } else {
-                            setPan123ShareInfo(null);
-                            setPan123SelectedIds(new Set());
-                          }
-                          const name = extractFileNameFromUrl(singleUrl);
-                          if (name) {
-                            setFileName(name);
-                          }
-                        } else {
-                          setPikpakShareInfo(null);
-                          setPikpakSelectedIds(new Set());
-                          setQuarkShareInfo(null);
-                          setQuarkSelectedIds(new Set());
-                          setBaiduShareInfo(null);
-                          setBaiduSelectedIds(new Set());
-                          setLanzouShareInfo(null);
-                          setLanzouSelectedIds(new Set());
-                          setPan123ShareInfo(null);
-                          setPan123SelectedIds(new Set());
-                          if (parsed.lines.length === 0) {
-                            setFileName("");
-                          }
-                        }
-                      }}
+                      disabled={busy || !!telegramCapture}
+                      onChange={e => updateSource(e.target.value)}
                       placeholder={t("newTask.urlPlaceholder")}
                       aria-label={t("newTask.urlAriaLabel")}
                     />
@@ -2069,7 +1956,7 @@ export function NewTaskDialog({
                           color: "var(--accent, #0078d4)",
                           borderColor: "rgba(0, 120, 212, 0.3)",
                         }}
-                        title="已识别为 PikPak 分享链接，支持免登录解析文件树并开启多连接 Range 加速下载"
+                        title="已识别为 PikPak 分享链接，可查看允许访问的文件"
                       >
                         <Globe2 size={10} strokeWidth={2.5} /> PikPak 分享
                       </span>
@@ -2122,24 +2009,24 @@ export function NewTaskDialog({
                           color: "var(--accent, #0078d4)",
                           borderColor: "rgba(0, 120, 212, 0.3)",
                         }}
-                        disabled={pikpakInspecting}
+                        disabled={pikpak.loading}
                         onClick={() => {
-                          if (pikpakShareInfo) {
-                            setPikpakOpen((prev) => !prev);
+                          if (pikpak.info) {
+                            pikpak.setOpen((prev) => !prev);
                           } else {
-                            void inspectPikPakContent();
+                            void pikpak.inspect();
                           }
                         }}
-                        title="免登录解析 PikPak 分享文件树，支持勾选特定文件下载"
+                        title="查看 PikPak 分享文件并勾选需要下载的文件"
                       >
                         <Search
                           size={11}
-                          className={pikpakInspecting ? "spin" : undefined}
+                          className={pikpak.loading ? "spin" : undefined}
                         />
-                        {pikpakInspecting
+                        {pikpak.loading
                           ? "解析分享中..."
-                          : pikpakShareInfo
-                          ? pikpakOpen
+                          : pikpak.info
+                          ? pikpak.open
                             ? "收起 PikPak 文件"
                             : "展开 PikPak 文件"
                           : "解析 PikPak 分享"}
@@ -2157,27 +2044,32 @@ export function NewTaskDialog({
                           color: "#d97706",
                           borderColor: "rgba(245, 158, 11, 0.3)",
                         }}
-                        disabled={quarkInspecting}
+                        disabled={quark.loading}
                         onClick={() => {
-                          if (quarkShareInfo) {
-                            setQuarkOpen((prev) => !prev);
+                          if (quark.info) {
+                            setQuarkSaveSelection(undefined);
+                            quark.setOpen((prev) => !prev);
+                          } else if (quark.error?.includes("目录分页未返回全部条目")) {
+                            void quark.inspectForIndividualSelection((url, password) => inspectQuarkShare(url, password, undefined, true));
                           } else {
-                            void inspectQuarkContent();
+                            void quark.inspect();
                           }
                         }}
                         title="解析夸克网盘分享文件树，支持勾选特定文件下载"
                       >
                         <Search
                           size={11}
-                          className={quarkInspecting ? "spin" : undefined}
+                          className={quark.loading ? "spin" : undefined}
                         />
-                        {quarkInspecting
+                        {quark.loading
                           ? "解析分享中..."
-                          : quarkShareInfo
-                          ? quarkOpen
+                          : quark.info
+                          ? quark.open
                             ? "收起夸克文件"
                             : "展开夸克文件"
-                          : "解析夸克分享"}
+                          : quark.error?.includes("目录分页未返回全部条目")
+                            ? "查看夸克已返回的文件"
+                            : "解析夸克分享"}
                       </button>
                     );
                   })()}
@@ -2192,24 +2084,24 @@ export function NewTaskDialog({
                           color: "#2563eb",
                           borderColor: "rgba(37, 99, 235, 0.3)",
                         }}
-                        disabled={baiduInspecting}
+                        disabled={baidu.loading}
                         onClick={() => {
-                          if (baiduShareInfo) {
-                            setBaiduOpen((prev) => !prev);
+                          if (baidu.info) {
+                            baidu.setOpen((prev) => !prev);
                           } else {
-                            void inspectBaiduContent();
+                            void baidu.inspect();
                           }
                         }}
                         title="解析百度网盘分享文件树，支持勾选特定文件下载"
                       >
                         <Search
                           size={11}
-                          className={baiduInspecting ? "spin" : undefined}
+                          className={baidu.loading ? "spin" : undefined}
                         />
-                        {baiduInspecting
+                        {baidu.loading
                           ? "解析分享中..."
-                          : baiduShareInfo
-                          ? baiduOpen
+                          : baidu.info
+                          ? baidu.open
                             ? "收起百度网盘文件"
                             : "展开百度网盘文件"
                           : "解析百度网盘"}
@@ -2227,24 +2119,24 @@ export function NewTaskDialog({
                           color: "#0284c7",
                           borderColor: "rgba(2, 132, 199, 0.3)",
                         }}
-                        disabled={lanzouInspecting}
+                        disabled={lanzou.loading}
                         onClick={() => {
-                          if (lanzouShareInfo) {
-                            setLanzouOpen((prev) => !prev);
+                          if (lanzou.info) {
+                            lanzou.setOpen((prev) => !prev);
                           } else {
-                            void inspectLanzouContent();
+                            void lanzou.inspect();
                           }
                         }}
                         title="解析蓝奏云分享文件树，支持勾选特定文件下载"
                       >
                         <Search
                           size={11}
-                          className={lanzouInspecting ? "spin" : undefined}
+                          className={lanzou.loading ? "spin" : undefined}
                         />
-                        {lanzouInspecting
+                        {lanzou.loading
                           ? "解析分享中..."
-                          : lanzouShareInfo
-                          ? lanzouOpen
+                          : lanzou.info
+                          ? lanzou.open
                             ? "收起蓝奏云文件"
                             : "展开蓝奏云文件"
                           : "解析蓝奏云"}
@@ -2262,24 +2154,24 @@ export function NewTaskDialog({
                           color: "#16a34a",
                           borderColor: "rgba(22, 163, 74, 0.3)",
                         }}
-                        disabled={pan123Inspecting}
+                        disabled={pan123.loading}
                         onClick={() => {
-                          if (pan123ShareInfo) {
-                            setPan123Open((prev) => !prev);
+                          if (pan123.info) {
+                            pan123.setOpen((prev) => !prev);
                           } else {
-                            void inspectPan123Content();
+                            void pan123.inspect();
                           }
                         }}
                         title="解析 123云盘公开分享文件树，支持勾选特定文件下载"
                       >
                         <Search
                           size={11}
-                          className={pan123Inspecting ? "spin" : undefined}
+                          className={pan123.loading ? "spin" : undefined}
                         />
-                        {pan123Inspecting
+                        {pan123.loading
                           ? "解析分享中..."
-                          : pan123ShareInfo
-                          ? pan123Open
+                          : pan123.info
+                          ? pan123.open
                             ? "收起 123云盘文件"
                             : "展开 123云盘文件"
                           : "解析 123云盘"}
@@ -2335,6 +2227,7 @@ export function NewTaskDialog({
                     type="button"
                     className="torrent-pick-button"
                     title="选择本地 .torrent 种子文件（走 BT 内核下载）"
+                    disabled={busy}
                     onClick={async () => {
                       const picked = await pickPath({
                         multiple: false,
@@ -2346,10 +2239,7 @@ export function NewTaskDialog({
                         ],
                       });
                       if (typeof picked === "string" && picked) {
-                        setUrls(picked);
-                        setTorrentData(null);
-                        setMedia(undefined);
-                        userEditedFileName.current = false;
+                        updateSource(picked);
                         const stem =
                           picked
                             .replace(/\\/g, "/")
@@ -2357,7 +2247,6 @@ export function NewTaskDialog({
                             .pop()
                             ?.replace(/\.torrent$/i, "") || "";
                         if (stem) setFileName(stem);
-                        void inspectTorrentContent(picked);
                       }
                     }}
                   >
@@ -2398,14 +2287,11 @@ export function NewTaskDialog({
                         <button
                           type="button"
                           className="url-history-item"
+                          disabled={busy}
                           onMouseDown={(e) => {
                             e.preventDefault();
-                            setUrls(entry.url);
+                            updateSource(entry.url);
                             setHistoryOpen(false);
-                            setMedia(undefined);
-                            userEditedFileName.current = false;
-                            const name = extractFileNameFromUrl(entry.url);
-                            if (name) setFileName(name);
                           }}
                           title={entry.url}
                         >
@@ -2436,91 +2322,74 @@ export function NewTaskDialog({
               )}
               {(() => {
                 const single = lines.length === 1 ? lines[0].trim() : "";
-                if (!isPikPakShareUrl(single) || !pikpakShareInfo || !pikpakOpen) return null;
+                if (!isPikPakShareUrl(single) || !pikpak.info || !pikpak.open) return null;
                 return (
                   <PikPakPicker
-                    shareInfo={pikpakShareInfo}
-                    selectedIds={pikpakSelectedIds}
-                    onChange={setPikpakSelectedIds}
-                    verifyingPassCode={pikpakPassCodeVerifying}
-                    passCodeError={pikpakPassCodeError}
-                    onVerifyPassCode={async (pwd) => {
-                      setPikpakPassCodeVerifying(true);
-                      await inspectPikPakContent(undefined, pwd);
-                      setPikpakPassCodeVerifying(false);
-                    }}
+                    shareInfo={pikpak.info}
+                    selectedIds={pikpak.selectedIds}
+                    onChange={pikpak.setSelectedIds}
+                    verifyingPassCode={pikpak.loading}
+                    passCodeError={pikpak.error}
+                    onVerifyPassCode={pikpak.inspect}
                   />
                 );
               })()}
               {(() => {
                 const single = lines.length === 1 ? lines[0].trim() : "";
-                if (!isQuarkUrl(single) || !quarkShareInfo || !quarkOpen) return null;
+                if (!isQuarkUrl(single) || !quark.info || !quark.open) return null;
                 return (
                   <QuarkPicker
-                    shareInfo={quarkShareInfo}
-                    selectedIds={quarkSelectedIds}
-                    onChange={setQuarkSelectedIds}
-                    verifyingPassCode={quarkPassCodeVerifying}
-                    passCodeError={quarkPassCodeError}
-                    onVerifyPassCode={async (pwd) => {
-                      setQuarkPassCodeVerifying(true);
-                      await inspectQuarkContent(undefined, pwd);
-                      setQuarkPassCodeVerifying(false);
-                    }}
+                    shareInfo={quark.info}
+                    selectedIds={quark.selectedIds}
+                    onChange={quark.setSelectedIds}
+                    verifyingPassCode={quark.loading}
+                    passCodeError={quark.error}
+                    onVerifyPassCode={quark.inspect}
+                    allowSave={allowQuarkSave}
+                    onAllowSaveChange={allow => setQuarkSaveSelection(allow ? quark.selectedIds : undefined)}
+                    downloading={busy}
                   />
                 );
               })()}
               {(() => {
                 const single = lines.length === 1 ? lines[0].trim() : "";
-                if (!isBaiduUrl(single) || !baiduShareInfo || !baiduOpen) return null;
+                if (!isBaiduUrl(single) || !baidu.info || !baidu.open) return null;
                 return (
                   <BaiduPanPicker
-                    shareInfo={baiduShareInfo}
-                    selectedIds={baiduSelectedIds}
-                    onChange={setBaiduSelectedIds}
-                    verifyingPassCode={baiduPassCodeVerifying}
-                    passCodeError={baiduPassCodeError}
-                    onVerifyPassCode={async (pwd) => {
-                      setBaiduPassCodeVerifying(true);
-                      await inspectBaiduContent(undefined, pwd);
-                      setBaiduPassCodeVerifying(false);
-                    }}
+                    shareInfo={baidu.info}
+                    selectedIds={baidu.selectedIds}
+                    onChange={baidu.setSelectedIds}
+                    verifyingPassCode={baidu.loading}
+                    passCodeError={baidu.error}
+                    onVerifyPassCode={baidu.inspect}
                   />
                 );
               })()}
               {(() => {
                 const single = lines.length === 1 ? lines[0].trim() : "";
-                if (!isLanzouUrl(single) || !lanzouShareInfo || !lanzouOpen) return null;
+                if (!isLanzouUrl(single) || !lanzou.info || !lanzou.open) return null;
                 return (
                   <LanzouPicker
-                    shareInfo={lanzouShareInfo}
-                    selectedIds={lanzouSelectedIds}
-                    onChange={setLanzouSelectedIds}
-                    verifyingPassCode={lanzouPassCodeVerifying}
-                    passCodeError={lanzouPassCodeError}
-                    onVerifyPassCode={async (pwd) => {
-                      setLanzouPassCodeVerifying(true);
-                      await inspectLanzouContent(undefined, pwd);
-                      setLanzouPassCodeVerifying(false);
-                    }}
+                    shareInfo={lanzou.info}
+                    selectedIds={lanzou.selectedIds}
+                    onChange={lanzou.setSelectedIds}
+                    verifyingPassCode={lanzou.loading}
+                    passCodeError={lanzou.error}
+                    onVerifyPassCode={lanzou.inspect}
                   />
                 );
               })()}
               {(() => {
                 const single = lines.length === 1 ? lines[0].trim() : "";
-                if (!isPan123Url(single) || !pan123ShareInfo || !pan123Open) return null;
+                if (!isPan123Url(single) || !pan123.info || !pan123.open) return null;
                 return (
                   <Pan123Picker
-                    shareInfo={pan123ShareInfo}
-                    selectedIds={pan123SelectedIds}
-                    onChange={setPan123SelectedIds}
-                    verifyingPassCode={pan123PassCodeVerifying}
-                    passCodeError={pan123PassCodeError}
-                    onVerifyPassCode={async (pwd) => {
-                      setPan123PassCodeVerifying(true);
-                      await inspectPan123Content(undefined, pwd);
-                      setPan123PassCodeVerifying(false);
-                    }}
+                    shareInfo={pan123.info}
+                    selectedIds={pan123.selectedIds}
+                    onChange={pan123.setSelectedIds}
+                    verifyingPassCode={pan123.loading}
+                    passCodeError={pan123.error}
+                    onVerifyPassCode={pan123.inspect}
                   />
                 );
               })()}
@@ -2679,18 +2548,6 @@ export function NewTaskDialog({
                   </span>
                 </div>
               )}
-              {matchedCredentialDomain && (
-                <div
-                  className="url-template-hint"
-                  title={`已保存的 ${matchedCredentialDomain} 凭证已应用`}
-                  role="status"
-                >
-                  <ShieldCheck size={11} />
-                  <span>
-                    已保存的 <code>{matchedCredentialDomain}</code> 凭证已应用
-                  </span>
-                </div>
-              )}
               {detectedPlatform && detectedPlatform !== "unknown" && (
                 <div className="url-platform-hint" title="已识别媒体平台">
                   <Globe2 size={11} />
@@ -2743,13 +2600,13 @@ export function NewTaskDialog({
                     <span>{platformCompat.notes}</span>
                   </div>
                 )}
-              {detectedPlatform === "twitter" && (
+              {detectedPlatform === "twitter" && !isFx && (
                 <div
                   className="url-platform-hint"
-                  title="Twitter/X 通常需要登录态才能解析视频与 Spaces 音频"
+                  title="FxEmbed 只会收到帖子编号"
                 >
                   <ShieldCheck size={11} />
-                  <span>需要登录态，请使用扩展临时登录态或填写 Cookie</span>
+                  <span>优先用 FxEmbed 解析，失败后检查 X 原帖</span>
                 </div>
               )}
             </label>
@@ -2787,32 +2644,34 @@ export function NewTaskDialog({
             </label>
           </div>
 
-          {lines.length === 1 && (
+          {(!telegram && lines.length === 1 || telegram && telegramFiles.length === 1) && (
             <div className="form-group-row">
               <label className="form-field grow">
                 <span>文件名（可选）</span>
                 <div className="input-group">
                   <input
                     ref={fileNameInputRef}
-                    value={fileName}
+                    value={telegram && telegramNameKey.current !== telegramFiles[0]?.key ? "" : fileName}
                     onChange={(e) => {
                       userEditedFileName.current = true;
+                      telegramNameKey.current = telegramFiles[0]?.key || "";
                       setFileName(e.target.value);
                     }}
-                    placeholder="保持默认（根据服务器响应解析）"
+                    placeholder={telegram ? telegramFiles[0]?.filename : "保持默认（根据服务器响应解析）"}
                   />
-                  <button
+                  {!telegram && <button
                     className="input-button media-probe-btn"
                     disabled={busy}
                     onClick={() => void probe()}
                   >
                     <Video size={13} />
                     <span>{busy ? "正在分析..." : "分析媒体"}</span>
-                  </button>
+                  </button>}
                 </div>
               </label>
             </div>
           )}
+
             </div>
 
             <div className="new-task-col-side">
@@ -2890,7 +2749,7 @@ export function NewTaskDialog({
                 </div>
               </div>
 
-              {lines.length === 1 &&
+              {!telegram && lines.length === 1 &&
                 isDownloadableUrlForDialog(lines[0]) && (
                   <PrecheckPanel
                     result={precheck}
@@ -2909,7 +2768,17 @@ export function NewTaskDialog({
 
           <div className="new-task-full-span">
 
-          {toolStatus &&
+          {telegram && <TelegramPicker input={telegram} state={telegramSelection} busy={busy}
+            open={url => void telegramWork(() => openTelegram(url))}
+            authorize={url => void telegramWork(() => telegramWeb.begin(url))}
+            capture={telegramCapture} discard={() => void telegramWork(telegramWeb.discard)}
+            loadMore={() => {
+              if (telegram.kind === "history" && telegramSelection.history?.next_before != null) {
+                void telegramWork(() => telegramSelection.findMessages(telegram.url, telegramSelection.history?.next_before));
+              }
+            }} />}
+
+          {!isFx && !telegram && !nativeMediaUrl && toolStatus &&
             (!toolStatus.yt_dlp_available ||
               ((media?.formats.find((item) => item.id === format)?.requires_ffmpeg ||
                 (!format && media?.formats.some((item) => item.requires_ffmpeg))) &&
@@ -2927,7 +2796,7 @@ export function NewTaskDialog({
           {media && (
             <div className="media-result-card">
               <div className="media-result-header">
-                <span className="media-tag">已探测媒体</span>
+                <span className="media-tag">{isFx ? "FxEmbed" : "已探测媒体"}</span>
                 <strong>{media.title}</strong>
               </div>
               {mediaSelectionNotice && !format && (
@@ -2959,7 +2828,7 @@ export function NewTaskDialog({
                   })()}
                 </div>
               )}
-              {media.media_type === "gallery" ? (
+              {isFx ? <FxMediaPicker groups={fxMedia} selected={fxSelection} onChange={setFxSelection} /> : media.media_type === "gallery" ? (
                 <GalleryPicker
                   formats={media.formats}
                   thumbnail={media.thumbnail}
@@ -3144,7 +3013,7 @@ export function NewTaskDialog({
                     style={{ width: "100%" }}
                   />
                 </Field>
-                <Field label="自定义 Referer">
+                {!telegram && <><Field label="自定义 Referer">
                   <input
                     value={referer}
                     onChange={(e) => setReferer(e.target.value)}
@@ -3164,8 +3033,8 @@ export function NewTaskDialog({
                     onChange={(e) => setAuthorization(e.target.value)}
                     placeholder="Bearer ... 或 Basic ..."
                   />
-                </Field>
-                <Field
+                </Field></>}
+                {(!telegram || telegramFiles.length === 1) && <Field
                   className={
                     [
                       "run-command",
@@ -3182,8 +3051,8 @@ export function NewTaskDialog({
                     onChange={(e) => setChecksum(e.target.value)}
                     placeholder="MD5(32位) / SHA-1(40位) / SHA-256(64位) 十六进制"
                   />
-                </Field>
-                <Field
+                </Field>}
+                {(!telegram || telegramFiles.length === 1) && <Field
                   className={
                     [
                       "run-command",
@@ -3198,14 +3067,22 @@ export function NewTaskDialog({
                   <CompletionActionEditor
                     value={completionAction}
                     onChange={setCompletionAction}
-                    allowRunFile={lines.length === 1}
+                    allowRunFile={telegram ? telegramFiles.length === 1 : lines.length === 1}
                   />
-                </Field>
+                </Field>}
               </div>
             </div>
           )}
 
           {error && <div className="inline-error">{error}</div>}
+          {cloudSharePage && (error || cloudShareError) && (
+            <button type="button" className="input-button compact" onClick={() => {
+              void api.openExternalUrl(cloudSharePage).catch(() => setError("无法打开浏览器，请检查系统默认浏览器"));
+            }}>
+              <ExternalLink size={12} />
+              打开官方分享页
+            </button>
+          )}
           </div>
         </div>
 
@@ -3238,15 +3115,16 @@ export function NewTaskDialog({
                   type="button"
                   className="conflict-option"
                   disabled={busy}
-                  onClick={handleRedownloadDirectly}
+                  onClick={confirmDuplicateRemoval}
                   title="删除已有的冲突任务与文件，并立即重新开始下载"
                 >
                   <Download size={11} />
-                  <span>重新下载</span>
+                  <span>删除并重新下载</span>
                 </button>
                 <button
                   type="button"
                   className="conflict-option"
+                  disabled={busy}
                   onClick={handleRenameAndSubmit}
                   title="自动在文件名后增加时间戳后缀以避免冲突，并立即开始下载"
                 >
@@ -3323,15 +3201,16 @@ export function NewTaskDialog({
                   type="button"
                   className="conflict-option"
                   disabled={busy}
-                  onClick={handleRedownloadDirectly}
+                  onClick={confirmDuplicateRemoval}
                   title="删除已有的冲突任务与文件，并立即重新开始下载"
                 >
                   <Download size={11} />
-                  <span>重新下载</span>
+                  <span>删除并重新下载</span>
                 </button>
                 <button
                   type="button"
                   className="conflict-option"
+                  disabled={busy}
                   onClick={handleRenameAndSubmit}
                   title="自动在文件名后增加时间戳后缀以避免冲突，并立即开始下载"
                 >
@@ -3372,37 +3251,57 @@ export function NewTaskDialog({
                 disabled={
                   busy ||
                   !lines.length ||
-                  hasConflicts ||
-                  hasDuplicates ||
-                  isGalleryWithoutSelection ||
-                  isPikPakWithoutSelection ||
-                  isQuarkWithoutSelection ||
-                  isBaiduWithoutSelection ||
-                  platformCompat?.level === "unsupported"
+                  (telegram ? (
+                    telegramCapture ? telegramCapture.phase !== "ready" : telegram.kind === "invalid" ||
+                    (telegramSelection.files.length > 0 && telegramFiles.length === 0) ||
+                    (telegram.kind === "history" && (
+                      !telegramSelection.dateFrom || !telegramSelection.dateTo || telegramSelection.dateFrom > telegramSelection.dateTo ||
+                      (!!telegramSelection.history && telegramSelection.messages.size === 0)
+                    ))
+                  ) : !enterpriseBaiduPage && (
+                    hasConflicts || hasDuplicates || isGalleryWithoutSelection ||
+                    selectionPending || missingSourceSelection || platformCompat?.level === "unsupported"
+                  ))
                 }
                 title={
-                  platformCompat?.level === "unsupported"
+                  telegramAuthorizedUrl
+                    ? "在 Telegram 官方窗口使用有权限的账号下载附件"
+                    : enterpriseBaiduPage
+                    ? "在百度网盘官方页面中选择要下载的文件"
+                    : platformCompat?.level === "unsupported"
                     ? "该平台暂不支持下载，请使用浏览器原生下载"
-                    : isPikPakWithoutSelection
-                    ? "请至少勾选一个需要下载的 PikPak 文件"
-                    : isQuarkWithoutSelection
-                    ? "请至少勾选一个需要下载的夸克文件"
-                    : isBaiduWithoutSelection
-                    ? "请至少勾选一个需要下载的百度网盘文件"
+                    : selectionPending
+                    ? "正在读取文件列表"
+                    : missingSourceSelection
+                    ? "请先解析文件列表并勾选要下载的文件"
                     : hasConflicts || hasDuplicates
                     ? "存在冲突或重复，请先选择处理方式"
                     : isGalleryWithoutSelection
-                    ? "请至少选择一张图片"
+                    ? "请至少选择一个媒体文件"
                     : undefined
                 }
                 onClick={() => void submit()}
               >
-                {busy ? "正在创建任务..." : "开始下载"}
+                {busy ? (telegram ? "正在处理…" : "正在创建任务...") : telegram ? telegramButton : enterpriseBaiduPage ? "打开官方分享页" : "开始下载"}
               </button>
             </div>
           </div>
         </div>
       </div>
+      {duplicateRemovalIds && (
+        <ConfirmDialog
+          title="删除已有任务及文件？"
+          message={`将删除 ${duplicateRemovalIds.length} 个已列出的任务及其文件，然后创建新下载。`}
+          confirmLabel="删除并重新下载"
+          cancelLabel="取消"
+          danger
+          onCancel={() => setDuplicateRemovalIds(null)}
+          onConfirm={() => {
+            setDuplicateRemovalIds(null);
+            void handleRedownloadDirectly(duplicateRemovalIds);
+          }}
+        />
+      )}
       {diskConfirm && (
         <ConfirmDialog
           title={t("dialogs.diskShortTitle")}

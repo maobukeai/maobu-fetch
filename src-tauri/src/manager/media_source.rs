@@ -2,6 +2,56 @@
 use std::collections::HashMap;
 use url::Url;
 
+pub(super) fn verified_public_headers(
+    extractor: Option<&str>,
+    source: &str,
+) -> Result<Option<(&'static str, &'static str)>, &'static str> {
+    use crate::media_platforms::{kuaishou_public, telegram, tiktok, weibo_public, xigua_public};
+    type Target = fn(&Url) -> bool;
+    let (target, ua, referer, error): (Target, _, _, _) = match extractor {
+        Some("TikTokPublic") => (
+            tiktok::media,
+            tiktok::USER_AGENT,
+            tiktok::REFERER,
+            "TikTok 媒体地址无效，请重新解析原帖",
+        ),
+        Some("KuaishouPublic") => (
+            kuaishou_public::cdn,
+            kuaishou_public::USER_AGENT,
+            kuaishou_public::REFERER,
+            "快手媒体地址无效，请重新解析原帖",
+        ),
+        Some("XiguaPublic") => (
+            xigua_public::cdn,
+            xigua_public::USER_AGENT,
+            xigua_public::REFERER,
+            "西瓜视频媒体地址无效，请重新解析原帖",
+        ),
+        Some("WeiboPublic") => (
+            weibo_public::cdn,
+            weibo_public::UA,
+            weibo_public::ORIGIN,
+            "微博媒体地址无效，请重新解析原帖",
+        ),
+        Some("TelegramPublic") => (
+            telegram::media,
+            telegram::USER_AGENT,
+            telegram::REFERER,
+            "Telegram 媒体地址无效，请重新解析原帖",
+        ),
+        Some("Xiaohongshu") => {
+            use crate::media_platforms::{xhs_media_address, xhs_media_referer, XHS_DESKTOP_UA};
+            let address = xhs_media_address(source).ok_or("小红书媒体地址无效，请重新解析原帖")?;
+            return Ok(Some((XHS_DESKTOP_UA, xhs_media_referer(address))));
+        }
+        _ => return Ok(None),
+    };
+    if !Url::parse(source).is_ok_and(|url| target(&url)) {
+        return Err(error);
+    }
+    Ok(Some((ua, referer)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Site {
     Douyin,

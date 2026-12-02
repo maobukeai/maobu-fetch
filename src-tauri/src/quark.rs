@@ -7,12 +7,19 @@
 //! 4. 直链直连猫步下载器 HTTP Range 16/32 线程并发内核。
 
 use regex::Regex;
-use std::collections::HashMap;
+use std::sync::LazyLock;
+#[path = "quark/download.rs"]
+mod download;
 #[path = "quark/listing.rs"]
 mod listing;
 #[cfg(test)]
 #[path = "quark/selection_tests.rs"]
 mod selection_tests;
+#[cfg(test)]
+#[path = "quark/transfer_tests.rs"]
+mod transfer_tests;
+#[path = "quark/transfer.rs"]
+mod transfer;
 
 pub const QUARK_API_HOST: &str = "https://drive.quark.cn";
 pub const QUARK_PC_API_HOST: &str = "https://drive-pc.quark.cn";
@@ -30,14 +37,22 @@ pub struct ParsedQuarkUrl {
     pub pass_code: Option<String>,
 }
 
+static RE_QUARK_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?quark\.cn/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#，。；、！？)）】》”’]*)?",
+    )
+    .expect("RE_QUARK_URL regex compile")
+});
+
+static RE_QUARK_PWD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:提取码|密码|pwd|code|passcode)[:：\s]+([a-zA-Z0-9]{4,8})")
+        .expect("RE_QUARK_PWD regex compile")
+});
+
 pub fn parse_quark_url(raw: &str) -> Option<ParsedQuarkUrl> {
     let text = raw.trim();
     // 匹配形如 https://pan.quark.cn/s/xxxx 或 https://drive.quark.cn/s/xxxx
-    let re = Regex::new(
-        r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?quark\.cn/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#]*)?",
-    ).ok()?;
-
-    let caps = re.captures(text)?;
+    let caps = RE_QUARK_URL.captures(text)?;
     let pwd_id = caps.get(1)?.as_str().to_string();
     let pdir_fid = caps.get(2).map(|m| m.as_str().to_string());
 
@@ -46,20 +61,19 @@ pub fn parse_quark_url(raw: &str) -> Option<ParsedQuarkUrl> {
     if let Ok(url) = url::Url::parse(caps.get(0)?.as_str()) {
         for (k, v) in url.query_pairs() {
             if k == "pwd" || k == "pass_code" || k == "code" || k == "passcode" {
-                pass_code = Some(v.trim().to_string());
-                break;
+                let cleaned = v.trim();
+                if !cleaned.is_empty() {
+                    pass_code = Some(cleaned.to_string());
+                    break;
+                }
             }
         }
     }
 
     if pass_code.is_none() {
-        let pwd_re =
-            Regex::new(r"(?i)(?:提取码|密码|pwd|code|passcode)[:：\s]+([a-zA-Z0-9]{4,8})").ok();
-        if let Some(re) = pwd_re {
-            if let Some(m) = re.captures(text) {
-                if let Some(c) = m.get(1) {
-                    pass_code = Some(c.as_str().trim().to_string());
-                }
+        if let Some(m) = RE_QUARK_PWD.captures(text) {
+            if let Some(c) = m.get(1) {
+                pass_code = Some(c.as_str().trim().to_string());
             }
         }
     }
@@ -164,12 +178,22 @@ async fn get_share_token_impl(
         if msg.contains("密码") || msg.contains("提取码") {
             return Err("NEED_PASS_CODE".to_string());
         }
+        if code == 401 || code == 403 || requires_login(msg) {
+            return Err("夸克网盘要求登录后查看分享，请在夸克官方分享页确认访问权限".into());
+        }
         return Err(format!(
             "夸克访问令牌获取失败（代码 {code}），请检查分享权限和登录状态"
         ));
     }
 
     Err("未能获取有效的夸克分享访问令牌".to_string())
+}
+
+fn requires_login(message: &str) -> bool {
+    message.contains("未登录")
+        || message.contains("请登录")
+        || message.contains("需要登录")
+        || message.to_ascii_lowercase().contains("login required")
 }
 
 /// 队列迭代抓取分享目录树（深度优先 DFS）
@@ -179,7 +203,8 @@ async fn fetch_directory_tree(
     root: &str,
     cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
-) -> Result<Vec<QuarkFileItem>, String> {
+    allow_visible: bool,
+) -> Result<(Vec<QuarkFileItem>, usize), String> {
     listing::fetch(
         network.client(),
         QUARK_API_HOST,
@@ -190,6 +215,7 @@ async fn fetch_directory_tree(
         network.cancel().clone(),
         network.user_agent(),
         network.clone(),
+        allow_visible,
     )
     .await
 }
@@ -227,13 +253,23 @@ pub async fn inspect_quark_share_with_context(
     cookie: Option<String>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<QuarkShareInfo, String> {
+    inspect_quark_share_for_selection(raw_url, provided_pass_code, cookie, network, false).await
+}
+
+pub async fn inspect_quark_share_for_selection(
+    raw_url: &str,
+    provided_pass_code: Option<String>,
+    cookie: Option<String>,
+    network: &crate::cloud_request::CloudRequestContext,
+    allow_visible: bool,
+) -> Result<QuarkShareInfo, String> {
     let network = network
         .with_user_agent(QUARK_PC_USER_AGENT)
         .with_cookie_source(QUARK_API_HOST);
     network
         .run(
             "夸克网盘",
-            inspect_quark_share_impl(raw_url, provided_pass_code, cookie, &network),
+            inspect_quark_share_impl(raw_url, provided_pass_code, cookie, &network, allow_visible),
         )
         .await
 }
@@ -242,6 +278,7 @@ async fn inspect_quark_share_impl(
     provided_pass_code: Option<String>,
     cookie: Option<String>,
     network: &crate::cloud_request::CloudRequestContext,
+    allow_visible: bool,
 ) -> Result<QuarkShareInfo, String> {
     let parsed = parse_quark_url(raw_url)
         .ok_or_else(|| "无效的夸克分享链接，格式应为 https://pan.quark.cn/s/xxxx".to_string())?;
@@ -266,18 +303,20 @@ async fn inspect_quark_share_impl(
                 file_count: 0,
                 folder_count: 0,
                 pass_code_required: true,
+                omitted_items: 0,
                 stoken: None,
             });
         }
         Err(e) => return Err(e),
     };
 
-    let all_items = fetch_directory_tree(
+    let (all_items, omitted_items) = fetch_directory_tree(
         &parsed.pwd_id,
         &stoken,
         parsed.pdir_fid.as_deref().unwrap_or("0"),
         cookie.as_deref(),
         network,
+        allow_visible,
     )
     .await?;
 
@@ -311,156 +350,9 @@ async fn inspect_quark_share_impl(
         file_count,
         folder_count,
         pass_code_required: false,
+        omitted_items,
         stoken: Some(stoken),
     })
-}
-
-/// 将夸克分享文件自动转存至用户网盘并返回转存后的 fid
-async fn save_share_file_to_drive(
-    pwd_id: &str,
-    fid: &str,
-    share_fid_token: Option<&str>,
-    stoken: &str,
-    cookie: &str,
-    network: &crate::cloud_request::CloudRequestContext,
-) -> Result<String, String> {
-    let client = network;
-    let mut payload = serde_json::json!({
-        "fid_list": [fid],
-        "pwd_id": pwd_id,
-        "stoken": stoken,
-        "to_pdir_fid": "0",
-    });
-
-    if let Some(token) = share_fid_token {
-        if !token.is_empty() {
-            payload["fid_token_list"] = serde_json::json!([token]);
-        }
-    }
-
-    let resp = client
-        .post(format!(
-            "{}/1/clouddrive/share/sharepage/save?pr=ucpro&fr=pc",
-            QUARK_API_HOST
-        ))
-        .header("Content-Type", "application/json")
-        .header("Cookie", cookie)
-        .header("Referer", "https://pan.quark.cn/")
-        .header("Origin", "https://pan.quark.cn")
-        .header("User-Agent", QUARK_USER_AGENT)
-        .body(payload.to_string())
-        .send()
-        .await
-        .map_err(|e| format!("自动转存请求失败: {}", e))?;
-
-    let text = network
-        .text(resp)
-        .await
-        .map_err(|e| format!("读取转存响应失败: {}", e))?;
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-
-    if let Some(code) = json.get("code").and_then(|v| v.as_i64()) {
-        if code != 0 && code != 200 {
-            return Err(format!("自动转存失败（代码 {code}），请检查账号权限"));
-        }
-    }
-
-    let task_id = json
-        .get("data")
-        .and_then(|d| d.get("task_id").or_else(|| d.get("task_id_str")))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    if let Some(tid) = task_id {
-        // 轮询查询转存任务状态（最多等待 6 秒）
-        for retry in 0..12 {
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-            let poll_resp = client
-                .get(format!(
-                    "{}/1/clouddrive/task?task_id={}&retry_index={}&pr=ucpro&fr=pc",
-                    QUARK_API_HOST, tid, retry
-                ))
-                .header("Cookie", cookie)
-                .header("Referer", "https://pan.quark.cn/")
-                .header("Origin", "https://pan.quark.cn")
-                .header("User-Agent", QUARK_USER_AGENT)
-                .send()
-                .await;
-
-            if let Ok(p_resp) = poll_resp {
-                if let Ok(p_text) = network.text(p_resp).await {
-                    let p_json: serde_json::Value =
-                        serde_json::from_str(&p_text).unwrap_or_default();
-                    if let Some(data) = p_json.get("data") {
-                        let status = data.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
-                        // 1. 尝试从各种可能的文件 ID 数组中提取
-                        for field_name in
-                            &["save_as_top_fids", "save_as_fids", "fids", "target_fids"]
-                        {
-                            if let Some(fids) = data.get(*field_name).and_then(|v| v.as_array()) {
-                                if let Some(first_fid) = fids.first().and_then(|v| v.as_str()) {
-                                    if !first_fid.is_empty() {
-                                        return Ok(first_fid.to_string());
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(fid_val) = data
-                            .get("fid")
-                            .or_else(|| data.get("file_id"))
-                            .and_then(|v| v.as_str())
-                        {
-                            if !fid_val.is_empty() {
-                                return Ok(fid_val.to_string());
-                            }
-                        }
-                        if let Some(list) = data.get("list").and_then(|v| v.as_array()) {
-                            if let Some(first_item) = list.first() {
-                                if let Some(first_fid) =
-                                    first_item.get("fid").and_then(|v| v.as_str())
-                                {
-                                    return Ok(first_fid.to_string());
-                                }
-                            }
-                        }
-
-                        // 如果状态已是 2（完成），但上述字段未解析到，尝试查询个人网盘根目录最新文件
-                        if status == 2 {
-                            let sort_resp = client
-                                .get(format!("{}/1/clouddrive/file/sort?pdir_fid=0&_sort=created_at:desc&_page=1&_size=10&pr=ucpro&fr=pc", QUARK_API_HOST))
-                                .header("Cookie", cookie)
-                                .header("Referer", "https://pan.quark.cn/")
-                                .header("User-Agent", QUARK_USER_AGENT)
-                                .send()
-                                .await;
-
-                            if let Ok(s_resp) = sort_resp {
-                                if let Ok(s_text) = network.text(s_resp).await {
-                                    let s_json: serde_json::Value =
-                                        serde_json::from_str(&s_text).unwrap_or_default();
-                                    if let Some(list) = s_json
-                                        .get("data")
-                                        .and_then(|d| d.get("list"))
-                                        .and_then(|v| v.as_array())
-                                    {
-                                        if let Some(first_item) = list.first() {
-                                            if let Some(first_fid) =
-                                                first_item.get("fid").and_then(|v| v.as_str())
-                                            {
-                                                return Ok(first_fid.to_string());
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Err("自动转存未能在网盘中检索到转存后的文件记录".to_string())
 }
 
 /// 解析单文件下载直链
@@ -486,248 +378,74 @@ pub async fn resolve_quark_file_with_context(
     cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<QuarkDirectUrlResult, String> {
-    let network = network
-        .with_user_agent(QUARK_PC_USER_AGENT)
-        .with_cookie_source(QUARK_API_HOST);
-    network
-        .run(
-            "夸克网盘",
-            resolve_quark_file_impl(pwd_id, fid, share_fid_token, stoken, cookie, &network),
-        )
-        .await
+    resolve_quark_file_with_save_option(
+        pwd_id,
+        fid,
+        share_fid_token,
+        stoken,
+        cookie,
+        false,
+        network,
+    )
+    .await
 }
-async fn resolve_quark_file_impl(
+
+pub async fn resolve_quark_file_with_save_option(
     pwd_id: &str,
     fid: &str,
     share_fid_token: Option<&str>,
     stoken: Option<&str>,
     cookie: Option<&str>,
+    allow_save: bool,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<QuarkDirectUrlResult, String> {
-    let client = network;
+    resolve_quark_file_with_refresh(
+        pwd_id, fid, share_fid_token, stoken, cookie, allow_save, None, network,
+    )
+    .await
+}
 
-    let cookie_val = cookie.unwrap_or("").trim();
-    let effective_stoken = match stoken {
-        Some(s) if !s.trim().is_empty() => s.to_string(),
-        _ => {
-            let token_payload = serde_json::json!({
-                "pwd_id": pwd_id,
-            });
-            let token_resp = client
-                .post(format!(
-                    "{}/1/clouddrive/share/sharepage/token",
-                    QUARK_API_HOST
-                ))
-                .header("Content-Type", "application/json")
-                .header("Referer", "https://pan.quark.cn/")
-                .body(token_payload.to_string())
-                .send()
-                .await;
+pub(crate) async fn resolve_quark_file_with_refresh(
+    pwd_id: &str,
+    fid: &str,
+    share_fid_token: Option<&str>,
+    stoken: Option<&str>,
+    cookie: Option<&str>,
+    allow_save: bool,
+    refresh: Option<QuarkRefreshOptions<'_>>,
+    network: &crate::cloud_request::CloudRequestContext,
+) -> Result<QuarkDirectUrlResult, String> {
+    let network = network
+        .with_user_agent(QUARK_PC_USER_AGENT)
+        .with_cookie_source(QUARK_API_HOST)
+        .without_redirects();
+    network
+        .run(
+            "夸克网盘",
+            download::resolve(
+                pwd_id,
+                fid,
+                share_fid_token,
+                stoken,
+                cookie,
+                allow_save,
+                refresh,
+                &network,
+            ),
+        )
+        .await
+}
 
-            if let Ok(t_resp) = token_resp {
-                if let Ok(t_text) = network.text(t_resp).await {
-                    let t_json: serde_json::Value =
-                        serde_json::from_str(&t_text).unwrap_or_default();
-                    t_json
-                        .get("data")
-                        .and_then(|d| d.get("stoken"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string()
-                } else {
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-    };
-
-    let payload = serde_json::json!({
-        "fids": [fid],
-        "pwd_id": pwd_id,
-        "stoken": effective_stoken,
-    });
-
-    let mut resolved_url: Option<String> = None;
-    let mut last_error_msg = String::new();
-
-    let resp_res = client
-        .post(format!(
-            "{}/1/clouddrive/file/download?pr=ucpro&fr=pc",
-            QUARK_PC_API_HOST
-        ))
-        .header("Content-Type", "application/json")
-        .header("Cookie", cookie_val)
-        .header("Referer", "https://pan.quark.cn/")
-        .header("Origin", "https://pan.quark.cn")
-        .header("User-Agent", QUARK_PC_USER_AGENT)
-        .body(payload.to_string())
-        .send()
-        .await;
-
-    if let Ok(resp) = resp_res {
-        if let Ok(text) = network.text(resp).await {
-            let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-            let direct_url = json
-                .get("data")
-                .and_then(|d| d.get("download_url").or_else(|| d.get("url")))
-                .and_then(|v| v.as_str())
-                .or_else(|| {
-                    json.get("data")
-                        .and_then(|d| d.as_array())
-                        .and_then(|arr| arr.first())
-                        .and_then(|f| {
-                            if let Some(s) = f.as_str() {
-                                Some(s)
-                            } else {
-                                f.get("download_url")
-                                    .or_else(|| f.get("url"))
-                                    .and_then(|v| v.as_str())
-                            }
-                        })
-                })
-                .map(|s| s.to_string());
-
-            if let Some(url) = direct_url {
-                resolved_url = Some(url);
-            } else {
-                let code = json.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
-                let msg = json
-                    .get("message")
-                    .or_else(|| json.get("msg"))
-                    .or_else(|| json.get("error"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                last_error_msg = format!("接口错误代码 {code}");
-
-                let is_size_limit = code == 23018
-                    || msg.contains("size limit")
-                    || msg.contains("limit")
-                    || msg.contains("超限");
-                if is_size_limit {
-                    let mut stoken_to_use = effective_stoken.clone();
-                    if stoken_to_use.is_empty() {
-                        let token_payload = serde_json::json!({
-                            "pwd_id": pwd_id,
-                        });
-                        if let Ok(t_resp) = client
-                            .post(format!(
-                                "{}/1/clouddrive/share/sharepage/token",
-                                QUARK_API_HOST
-                            ))
-                            .header("Content-Type", "application/json")
-                            .header("Referer", "https://pan.quark.cn/")
-                            .body(token_payload.to_string())
-                            .send()
-                            .await
-                        {
-                            if let Ok(t_text) = network.text(t_resp).await {
-                                let t_json: serde_json::Value =
-                                    serde_json::from_str(&t_text).unwrap_or_default();
-                                if let Some(stk) = t_json
-                                    .get("data")
-                                    .and_then(|d| d.get("stoken"))
-                                    .and_then(|v| v.as_str())
-                                {
-                                    stoken_to_use = stk.to_string();
-                                }
-                            }
-                        }
-                    }
-
-                    match save_share_file_to_drive(
-                        pwd_id,
-                        fid,
-                        share_fid_token,
-                        &stoken_to_use,
-                        cookie_val,
-                        network,
-                    )
-                    .await
-                    {
-                        Ok(saved_fid) => {
-                            let save_payload = serde_json::json!({
-                                "fids": [saved_fid],
-                            });
-                            let save_down = client
-                                .post(format!(
-                                    "{}/1/clouddrive/file/download?pr=ucpro&fr=pc",
-                                    QUARK_PC_API_HOST
-                                ))
-                                .header("Content-Type", "application/json")
-                                .header("Cookie", cookie_val)
-                                .header("Referer", "https://pan.quark.cn/")
-                                .header("Origin", "https://pan.quark.cn")
-                                .header("User-Agent", QUARK_PC_USER_AGENT)
-                                .body(save_payload.to_string())
-                                .send()
-                                .await;
-
-                            if let Ok(s_resp) = save_down {
-                                if let Ok(s_text) = network.text(s_resp).await {
-                                    let s_json: serde_json::Value =
-                                        serde_json::from_str(&s_text).unwrap_or_default();
-                                    let s_direct_url = s_json
-                                        .get("data")
-                                        .and_then(|d| {
-                                            d.get("download_url").or_else(|| d.get("url"))
-                                        })
-                                        .and_then(|v| v.as_str())
-                                        .or_else(|| {
-                                            s_json
-                                                .get("data")
-                                                .and_then(|d| d.as_array())
-                                                .and_then(|arr| arr.first())
-                                                .and_then(|f| {
-                                                    if let Some(s) = f.as_str() {
-                                                        Some(s)
-                                                    } else {
-                                                        f.get("download_url")
-                                                            .or_else(|| f.get("url"))
-                                                            .and_then(|v| v.as_str())
-                                                    }
-                                                })
-                                        })
-                                        .map(|s| s.to_string());
-
-                                    if let Some(url) = s_direct_url {
-                                        resolved_url = Some(url);
-                                    } else {
-                                        last_error_msg =
-                                            "转存成功但未能获取下载直链，请刷新登录态重试".into();
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            last_error_msg = format!("大文件免转存受限且自动转存失败: {}", e);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let direct_url = resolved_url.ok_or_else(|| {
-        if !last_error_msg.is_empty() {
-            format!("夸克直链获取失败: {}", last_error_msg)
-        } else {
-            "夸克服务端未返回有效的下载地址".to_string()
-        }
-    })?;
-
-    let mut headers = HashMap::new();
-    headers.insert("User-Agent".to_string(), QUARK_USER_AGENT.to_string());
-    headers.insert("Referer".to_string(), "https://pan.quark.cn/".to_string());
-    if !cookie_val.is_empty() {
-        headers.insert("Cookie".to_string(), cookie_val.to_string());
-    }
-
-    Ok(QuarkDirectUrlResult {
-        url: direct_url,
-        headers,
-    })
+pub(crate) async fn refresh_selected_file(
+    meta: &crate::models::CloudRefreshMeta,
+    cookie: Option<&str>,
+    network: &crate::cloud_request::CloudRequestContext,
+) -> Result<QuarkDirectUrlResult, String> {
+    let network = network
+        .with_user_agent(QUARK_PC_USER_AGENT)
+        .with_cookie_source(QUARK_API_HOST)
+        .without_redirects();
+    network.run("夸克网盘", download::refresh(meta, cookie, &network)).await
 }
 
 #[cfg(test)]
@@ -749,6 +467,15 @@ mod tests {
         let text4 = "https://pan.quark.cn/s/69ba75a686aa#/list/share";
         let p4 = parse_quark_url(text4).unwrap();
         assert_eq!(p4.pwd_id, "69ba75a686aa");
+
+        let text5 = "链接：https://pan.quark.cn/s/69ba75a686aa?pwd=，提取码：Xy9Z";
+        let p5 = parse_quark_url(text5).unwrap();
+        assert_eq!(p5.pwd_id, "69ba75a686aa");
+        assert_eq!(p5.pass_code.as_deref(), Some("Xy9Z"));
+
+        let text6 = "分享给你 https://pan.quark.cn/s/69ba75a686aa?pwd=ab12，请查收！";
+        let p6 = parse_quark_url(text6).unwrap();
+        assert_eq!(p6.pass_code.as_deref(), Some("ab12"));
     }
 
     #[tokio::test]

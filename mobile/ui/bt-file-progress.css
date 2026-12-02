@@ -1,0 +1,47 @@
+.btFilesSection .choices {
+  min-width: 0;
+}
+
+.btFileChoiceBody {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+}
+
+.btFilesSection .btFileChoiceBody > label {
+  align-items: flex-start;
+  padding: 0;
+}
+
+.btFileChoiceBody > label > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.btFileMetrics {
+  padding-left: 24px;
+}
+
+.btFileProgress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.btFileProgress::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.btFileProgress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--blue);
+}
+
+.btFileProgressText {
+  line-height: 1.3;
+}

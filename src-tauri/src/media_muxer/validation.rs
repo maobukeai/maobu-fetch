@@ -9,6 +9,10 @@ use tokio::fs::File;
 use tokio_util::sync::CancellationToken;
 
 pub async fn validate(path: &Path, cancel: &CancellationToken) -> Result<(), String> {
+    validate_edits(path, cancel, false).await
+}
+
+pub(super) async fn validate_edits(path: &Path, cancel: &CancellationToken, bounded: bool) -> Result<(), String> {
     ordinary(path).await?;
     running(cancel)?;
     let mut file = File::open(path).await.map_err(io_error)?;
@@ -39,7 +43,7 @@ pub async fn validate(path: &Path, cancel: &CancellationToken) -> Result<(), Str
     let moov = moov.ok_or("录制内容缺少 moov")?;
     let mut offset = first_fragment.ok_or("录制内容没有媒体片段")?;
     let bytes = read_small(&mut file, moov, MAX_METADATA, cancel).await?;
-    let tracks = track_set(&bytes, moov.header)?;
+    let tracks = track_set(&bytes, moov.header, bounded)?;
     let mut seen = HashSet::new();
     while let Some(item) = read_header(&mut file, offset, length, cancel).await? {
         if item.kind == *b"moof" {
@@ -81,7 +85,7 @@ pub async fn validate(path: &Path, cancel: &CancellationToken) -> Result<(), Str
     Ok(())
 }
 
-fn track_set(moov: &[u8], header: usize) -> Result<Vec<Metadata>, String> {
+fn track_set(moov: &[u8], header: usize, bounded: bool) -> Result<Vec<Metadata>, String> {
     let data = &moov[header..];
     let children = children(data)?;
     let tracks: Vec<_> = children
@@ -127,7 +131,7 @@ fn track_set(moov: &[u8], header: usize) -> Result<Vec<Metadata>, String> {
             b"mvex",
             &mvex[trex[0].offset..trex[0].offset + trex[0].size],
         )?);
-        let meta = metadata::parse(boxed(b"moov", &single)?, 8)?;
+        let meta = metadata::parse_with_edit_duration(boxed(b"moov", &single)?, 8, bounded)?;
         if result
             .iter()
             .any(|saved: &Metadata| saved.id == meta.id || saved.kind == meta.kind)

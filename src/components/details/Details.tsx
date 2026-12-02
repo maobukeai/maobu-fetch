@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Info, X } from "lucide-react";
+import { Film, Info, X } from "lucide-react";
 import { api } from "../../api";
 import { t, useLocale } from "../../i18n";
 import type { DownloadTask, PrecheckResult, TaskStatus } from "../../types";
 import { BtDetailsPanel } from "../BtDetailsPanel";
 import { DiagnosisPanel } from "../DiagnosisPanel";
 import { PrecheckPanel } from "../PrecheckPanel";
+import { canRefreshTaskUrl } from "../modals/light-modals-model";
+import { useHttpDownloadPreview } from "../player/http-download-preview";
 import { DetailsConnectionsTab } from "./DetailsConnectionsTab";
 import { DetailsInfoTab } from "./DetailsInfoTab";
 import { SpeedHistoryCard } from "./SpeedHistoryCard";
@@ -56,6 +58,7 @@ export function Details({
 
   const taskId = task?.id;
   const taskStatus = task?.status;
+  const previewAvailable = useHttpDownloadPreview(selectedCount <= 1 ? task : undefined);
 
   const activeRequestRef = useRef<string | null>(null);
 
@@ -211,6 +214,11 @@ export function Details({
             </span>
           )}
         </h2>
+        {previewAvailable && <button type="button" title={t("contextMenu.streamPlay")}
+          aria-label={t("contextMenu.streamPlay")}
+          onClick={() => void api.openHttpDownloadPreview(task.id).catch(error => notify(String(error), "error"))}>
+          <Film size={14} />
+        </button>}
         <button onClick={onClose} title={t("common.close")}>
           <X size={14} />
         </button>
@@ -278,7 +286,9 @@ export function Details({
               notify={notify}
               onOpenProxySettings={onOpenProxySettings}
               onOpenYouTubeModal={onOpenYouTubeModal}
-              onOpenRefreshUrl={() => onOpenRefreshUrl?.(task)}
+              onOpenRefreshUrl={canRefreshTaskUrl(task) && onOpenRefreshUrl
+                ? () => onOpenRefreshUrl(task)
+                : undefined}
               onTaskChanged={() => {}}
             />
           )}

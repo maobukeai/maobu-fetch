@@ -449,10 +449,9 @@
   }
 
   function restartOverlayCountdown() {
-    if (!overlayState) return;
-    stopOverlayTimers(overlayState);
     // 合并新下载时重置倒计时（auto 模式），给用户完整窗口期做决策。
-    if (overlayState.mode === "ask") return;
+    if (!overlayState || overlayState.mode === "ask") return;
+    stopOverlayTimers(overlayState);
     startOverlayCountdown();
   }
 
@@ -470,6 +469,9 @@
   }
 
   function joinOverlay(message, sendResponse) {
+    if (overlayState && (!overlayState.element.isConnected || (message.mode === "ask" && overlayState.mode !== "ask"))) {
+      resolveOverlay(true, "unavailable");
+    }
     if (overlayState && overlayState.element.isConnected) {
       overlayState.waiters.push(sendResponse);
       overlayState.count += 1;

@@ -89,15 +89,8 @@ fn playlist_fingerprint(playlist: &MediaPlaylist) -> String {
 }
 
 impl ResumeJournal {
-    pub async fn open(
-        temp: &Path,
-        source: &str,
-        media_url: &str,
-        playlist: &MediaPlaylist,
-    ) -> Result<Self, String> {
+    pub async fn open_existing(temp: &Path) -> Result<Option<Self>, String> {
         let path = journal_path(temp);
-        let source_hash = digest(source.as_bytes());
-        let media_hash = digest(media_url.as_bytes());
         let loaded = match fs::symlink_metadata(&path).await {
             Ok(meta)
                 if !meta.is_file()
@@ -106,18 +99,38 @@ impl ResumeJournal {
             {
                 return Err("M3U8 恢复清单不是普通文件或体积异常，已保留原有数据".into())
             }
-            Ok(_) => Some(
-                fs::read(&path)
-                    .await
-                    .map_err(|error| format!("读取 M3U8 恢复清单失败：{error}"))?,
-            ),
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Ok(_) => fs::read(&path)
+                .await
+                .map_err(|error| format!("读取 M3U8 恢复清单失败：{error}"))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("检查 M3U8 恢复清单失败：{error}")),
         };
+        let journal: Self = serde_json::from_slice(&loaded)
+            .map_err(|_| "M3U8 恢复清单损坏，已保留分片，请选择重新下载")?;
+        if journal.version != JOURNAL_VERSION
+            || journal
+                .entries
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| entry.index != index)
+        {
+            return Err("M3U8 恢复清单索引无效，已拒绝读取分片".into());
+        }
+        Ok(Some(journal))
+    }
+
+    pub async fn open(
+        temp: &Path,
+        source: &str,
+        media_url: &str,
+        playlist: &MediaPlaylist,
+    ) -> Result<Self, String> {
+        let source_hash = digest(source.as_bytes());
+        let media_hash = digest(media_url.as_bytes());
+        let loaded = Self::open_existing(temp).await?;
         let fingerprint = playlist_fingerprint(playlist);
-        let journal: Self = if let Some(bytes) = loaded {
-            serde_json::from_slice(&bytes)
-                .map_err(|_| "M3U8 恢复清单损坏，已保留分片，请选择重新下载")?
+        let journal: Self = if let Some(journal) = loaded {
+            journal
         } else {
             Self {
                 version: JOURNAL_VERSION,
@@ -128,25 +141,18 @@ impl ResumeJournal {
                 entries: Vec::new(),
             }
         };
-        if journal.version != JOURNAL_VERSION
-            || journal.source != source_hash
-            || journal.media_url != media_hash
-            || journal
-                .vod_fingerprint
-                .as_ref()
-                .is_some_and(|saved| saved != &fingerprint)
-        {
+        // Live CDN redirects routinely rotate edge hosts across reconnects/resumes;
+        // enforce strict media_url and playlist fingerprint checks for VOD only.
+        let vod_changed = !journal.live
+            && (journal.media_url != media_hash
+                || journal
+                    .vod_fingerprint
+                    .as_ref()
+                    .is_some_and(|saved| saved != &fingerprint));
+        if journal.version != JOURNAL_VERSION || journal.source != source_hash || vod_changed {
             return Err(
                 "REMOTE_CHANGED:M3U8 播放列表或资源地址已变化，已保留旧分片，请选择重新下载".into(),
             );
-        }
-        if journal
-            .entries
-            .iter()
-            .enumerate()
-            .any(|(index, entry)| entry.index != index)
-        {
-            return Err("M3U8 恢复清单索引无效，已拒绝读取分片".into());
         }
         Ok(journal)
     }
@@ -158,6 +164,22 @@ impl ResumeJournal {
     }
 
     pub fn plan(&mut self, playlist: &MediaPlaylist) -> Result<Vec<(usize, MediaSegment)>, String> {
+        if self.live {
+            if let Some(min_seq) = playlist.segments.iter().map(|s| s.sequence).min() {
+                while self.entries.last().is_some_and(|entry| {
+                    !entry.complete() && entry.sequence.is_some_and(|seq| seq < min_seq)
+                }) {
+                    self.entries.pop();
+                }
+                while self
+                    .entries
+                    .last()
+                    .is_some_and(|entry| !entry.complete() && entry.sequence.is_none())
+                {
+                    self.entries.pop();
+                }
+            }
+        }
         let mut jobs = Vec::new();
         for segment in &playlist.segments {
             if let Some(saved) = self
@@ -170,8 +192,13 @@ impl ResumeJournal {
                 }
             } else {
                 if let Some(previous) = self.entries.iter().rev().find_map(|entry| entry.sequence) {
-                    if segment.sequence != previous.checked_add(1).ok_or("M3U8 序列号溢出")? {
-                        return Err("M3U8 直播已跳过尚未保存的媒体序列，无法保证完整录制，请停止保存或重新开始".into());
+                    if !self.live {
+                        if segment.sequence != previous.checked_add(1).ok_or("M3U8 序列号溢出")? {
+                            return Err("M3U8 直播已跳过尚未保存的媒体序列，无法保证完整录制，请停止保存或重新开始".into());
+                        }
+                    } else if segment.sequence <= previous && previous - segment.sequence <= 1000 {
+                        // Ignore stale segments older than our recorded live edge.
+                        continue;
                     }
                 }
                 if let Some(init) = &segment.initialization {
@@ -203,6 +230,7 @@ impl ResumeJournal {
             let record = self
                 .entries
                 .iter()
+                .rev()
                 .find(|entry| entry.sequence == Some(segment.sequence))
                 .ok_or("M3U8 切片规划失败")?;
             jobs.push((record.index, segment.clone()));

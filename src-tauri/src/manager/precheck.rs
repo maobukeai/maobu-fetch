@@ -71,7 +71,7 @@ impl DownloadManager {
     /// **媒体平台豁免**：YouTube / 抖音 / TikTok / Twitter / B 站 / 微博 等需要 yt-dlp
     /// 解析的 URL 跳过 HTTP HEAD 探测（这类 URL 不是直链，HEAD 会被反爬虫拦截或
     /// 返回 HTML 网页，无意义且容易超时），直接走 yt-dlp 探测，超时放宽到 60 秒。
-    pub async fn precheck(&self, request: PrecheckRequest) -> Result<PrecheckResult, String> {
+    pub async fn precheck(&self, request: PrecheckRequest, lookup_media: bool) -> Result<PrecheckResult, String> {
         let is_media = crate::media_platforms::detect_platform(&request.url)
             != crate::media_platforms::MediaPlatform::Unknown
             || request.url.contains("douyin.com")
@@ -81,7 +81,7 @@ impl DownloadManager {
         } else {
             PRECHECK_OVERALL_TIMEOUT_SECS
         };
-        match tokio::time::timeout(Duration::from_secs(timeout_secs), self.do_precheck(request))
+        match tokio::time::timeout(Duration::from_secs(timeout_secs), self.do_precheck(request,lookup_media))
             .await
         {
             Ok(res) => res,
@@ -91,13 +91,18 @@ impl DownloadManager {
         }
     }
 
-    async fn do_precheck(&self, mut request: PrecheckRequest) -> Result<PrecheckResult, String> {
+    async fn do_precheck(&self, mut request: PrecheckRequest, lookup_media: bool) -> Result<PrecheckResult, String> {
         let extracted_url = crate::media_platforms::extract_url_from_share_text(&request.url)
             .unwrap_or_else(|| request.url.clone());
         let expanded_url = match crate::media_platforms::expand_short_url(&extracted_url).await {
             Ok(u) => u,
-            Err(_) => extracted_url,
+            Err(_) => extracted_url.clone(),
         };
+        request.headers = super::request_headers::retarget(&request.headers,&extracted_url,&expanded_url);
+        if crate::media::guest::applies(&extracted_url)
+            && crate::media_platforms::detect_platform(&extracted_url) != crate::media_platforms::detect_platform(&expanded_url) {
+            super::clear_auth_headers(&mut request.headers);
+        }
         request.url = expanded_url;
 
         let parsed_url = Url::parse(&request.url).map_err(|_| "URL 格式无效".to_string())?;
@@ -106,9 +111,7 @@ impl DownloadManager {
         }
 
         let is_douyin = crate::media_platforms::detect_platform(&request.url)
-            == crate::media_platforms::MediaPlatform::Douyin
-            || request.url.contains("douyin.com")
-            || request.url.contains("iesdouyin.com");
+            == crate::media_platforms::MediaPlatform::Douyin;
 
         if !request
             .headers
@@ -144,8 +147,7 @@ impl DownloadManager {
                 | crate::media_platforms::MediaPlatform::PikPak
                 | crate::media_platforms::MediaPlatform::Lanzou
                 | crate::media_platforms::MediaPlatform::Pan123
-        ) || request.url.contains("douyin.com")
-            || request.url.contains("iesdouyin.com");
+        );
 
         // 媒体平台 URL（YouTube / 抖音 / TikTok / Twitter / B 站 / 微博）不是直链，
         // HTTP HEAD 会被反爬虫拦截或返回 HTML 网页，无意义且容易超时。
@@ -194,31 +196,10 @@ impl DownloadManager {
             }
         }
 
-        if is_media_url && request.suggested_filename.is_none() {
-            // 从 request.headers 取出前端/扩展可能传入的凭证，
-            // 再用 media_credentials 表中按域名存储的凭证回填缺失项。
-            // 这一步至关重要：用户通过浏览器扩展同步的 Cookie 存在数据库里，
-            // 若不回填，yt-dlp 会因无 Cookie 报"Sign in to confirm you're not a bot"。
-            let req_cookie = request.headers.get("Cookie").cloned();
-            let req_referer = request.headers.get("Referer").cloned();
-            let req_ua = request.headers.get("User-Agent").cloned();
-            let (cookie, referer, user_agent) = crate::resolve_media_credentials(
-                &request.url,
-                req_cookie,
-                req_referer,
-                req_ua,
-                &self.store,
-            )
-            .await;
-            let probe_result = crate::media::probe(
-                &self.app,
-                &settings,
-                &request.url,
-                cookie.as_deref(),
-                referer.as_deref(),
-                user_agent.as_deref(),
-            )
-            .await;
+        if lookup_media && is_media_url && request.suggested_filename.is_none() {
+            let header = |name:&str| request.headers.iter().find(|(k,_)|k.eq_ignore_ascii_case(name)).map(|(_,v)|v.clone());
+            let probe_result = crate::media::guest::probe_with_store(&self.app,&settings,&request.url,
+                (header("cookie"), header("referer"), header("user-agent")),false,&self.store).await;
             match probe_result {
                 Ok(probe_res) if !probe_res.title.trim().is_empty() => {
                     let raw_title = probe_res.title.clone();
@@ -427,7 +408,7 @@ fn build_precheck_client(
             // 自动绕过代理直连（builder = builder.no_proxy()），
             // 避免公网代理无法路由私有/Tailscale IP。
             if crate::proxy::is_private_or_tailscale_url(&request.url) {
-                tracing::info!(url = %request.url, "预检检测到局域网/Tailscale 目标，自动绕过代理直连");
+                tracing::info!("预检检测到局域网/Tailscale 目标，自动绕过代理直连");
                 builder = builder.no_proxy();
             } else if settings.proxy_mode == "manual" && !settings.proxy_url.is_empty() {
                 let normalized = crate::proxy::normalize_proxy_scheme(&settings.proxy_url);
@@ -439,11 +420,8 @@ fn build_precheck_client(
             } else if settings.proxy_mode == "none" {
                 builder = builder.no_proxy();
             } else if settings.proxy_mode == "system" {
-                if let Some(sys_proxy) = crate::proxy::get_effective_system_proxy() {
-                    let normalized = crate::proxy::normalize_proxy_scheme(&sys_proxy);
-                    if let Ok(proxy) = reqwest::Proxy::all(&normalized) {
-                        builder = builder.proxy(proxy);
-                    }
+                if let Ok(Some(proxy)) = crate::proxy::system_proxy_rule() {
+                    builder = builder.proxy(proxy);
                 }
             }
         }

@@ -1,0 +1,246 @@
+package app.maobu.fetch.media;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.webkit.WebSettings;
+import org.json.JSONObject;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Queries the shared post only on demand, with the official post and account as fallbacks. */
+public final class XDirect implements PlatformMedia.Cancel {
+    private static final Pattern STATUS=Pattern.compile("^/(?:[A-Za-z0-9_]{1,20}|i/web)/status(?:es)?/([0-9]{1,24})(?:/.*)?$");
+    private static final Pattern SPACE=Pattern.compile("^/i/spaces/([A-Za-z0-9]{13,64})(?:/peek)?/?$");
+    private static final Pattern META=Pattern.compile("(?i)<meta\\s+[^>]{1,2048}>");
+    private static final Pattern REFRESH=Pattern.compile("(?i)\\shttp-equiv\\s*=\\s*[\"']?refresh(?:[\"']|\\s|>)");
+    private static final Pattern TARGET=Pattern.compile("(?i)\\scontent\\s*=\\s*[\"']\\s*0\\s*;\\s*url\\s*=\\s*([^\"'<>]+)[\"']");
+    private static final WeakHashMap<Activity,Once> approved=new WeakHashMap<>();
+    private final Activity activity;
+    private final PlatformMedia.Callback cb;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private volatile boolean closed;
+    private volatile HttpURLConnection connection;
+    private XPostView session;
+    private final String userAgent;
+    interface Connections { HttpURLConnection open(URL target) throws IOException; }
+    private final Connections connections;
+
+    private static final class Once {
+        final PlatformMedia.Result result;
+        final long approvedAt=SystemClock.elapsedRealtime();
+        Once(PlatformMedia.Result result) { this.result=result; }
+    }
+
+    private XDirect(Activity activity,PlatformMedia.Callback cb,Connections connections) {
+        this.activity=activity;
+        this.cb=cb;
+        this.connections=connections;
+        this.userAgent=WebSettings.getDefaultUserAgent(activity);
+    }
+
+    static URI canonical(URI uri) {
+        if (uri==null || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getUserInfo()!=null || uri.getPort()!=-1 && uri.getPort()!=443) return null;
+        String host=uri.getHost();
+        if (host==null || !host.matches("(?i)(?:(?:www|mobile|m)\\.)?(?:x|twitter)\\.com")) return null;
+        String path=uri.getPath();
+        if (path==null) return null;
+        Matcher m=STATUS.matcher(path);
+        if (!m.matches()) return null;
+        return URI.create("https://x.com"+path.substring(0,m.end(1)));
+    }
+
+    static String id(URI page) { Matcher m=STATUS.matcher(page.getPath()); return m.matches()?m.group(1):""; }
+
+    public static boolean isStatus(String page) { return canonical(MediaLinks.web(page))!=null; }
+
+    static URI canonicalSpace(URI uri) {
+        if (uri==null || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getUserInfo()!=null || uri.getPort()!=-1 && uri.getPort()!=443 || uri.getHost()==null
+                || !uri.getHost().matches("(?i)(?:(?:www|mobile|m)\\.)?(?:x|twitter)\\.com")) return null;
+        String path=uri.getRawPath();
+        if (path==null) return null;
+        Matcher space=SPACE.matcher(path);
+        return space.matches()?URI.create("https://x.com/i/spaces/"+space.group(1)):null;
+    }
+
+    static URL fxEndpoint(URI official) throws IOException {
+        URI page=canonical(official);
+        if(page==null) throw new IOException("X 原帖链接无效");
+        return new URL("https://api.fxtwitter.com/status/"+id(page));
+    }
+
+    private PlatformMedia.Result readFxEmbed(URI official) throws IOException,org.json.JSONException {
+        HttpURLConnection http=open(fxEndpoint(official));
+        try {
+            http.setRequestProperty("User-Agent","MaobuFetch/Android");
+            http.setRequestProperty("Accept","application/json");
+            int code=http.getResponseCode();
+            if(code!=200) throw new IOException(FxEmbedPost.status(code));
+            try(InputStream in=http.getInputStream()) {
+                return FxEmbedPost.parse(new JSONObject(MediaResolver.text(in,2*1024*1024)),id(official),official.toString());
+            }
+        } finally { http.disconnect();connection=null; }
+    }
+
+    public static PlatformMedia.Cancel resolve(Activity activity,String page,String episodeId,PlatformMedia.Callback cb) {
+        return resolve(activity,page,cb,url->(HttpURLConnection)url.openConnection());
+    }
+
+    static PlatformMedia.Cancel resolve(Activity activity,String page,PlatformMedia.Callback cb,Connections connections) {
+        XDirect task=new XDirect(activity,cb,connections);
+        URI source=MediaLinks.web(page);
+        Once saved=approved.get(activity);
+        new Thread(()->task.read(source,saved),"maobu-x-post").start();
+        return task;
+    }
+
+    private void read(URI source,Once saved) {
+        URI page=canonical(source);
+        if (page==null && source!=null && "t.co".equalsIgnoreCase(source.getHost()) && source.getPort()==-1) {
+            try { page=shortLink(source); }
+            catch(IOException | IllegalArgumentException unavailable) { send(()->cb.failure("X 短链接未能展开，请检查网络或粘贴原帖链接"));return; }
+        }
+        URI space=canonicalSpace(page==null?source:page);
+        if(space!=null) { send(()->cb.resolvedSpace(space.toString()));return; }
+        if(page==null) { send(()->cb.failure("请粘贴含 status 编号的 X 帖子链接"));return; }
+        URI target=page;
+        String statusId=id(target);
+        if(saved!=null && SystemClock.elapsedRealtime()-saved.approvedAt<60_000 &&
+                statusId.equals(id(URI.create(saved.result.page)))) {
+            main.post(()->{
+                if(!available()) return;
+                if(approved.get(activity)==saved) {
+                    approved.remove(activity);
+                    success(saved.result);
+                } else new Thread(()->read(source,null),"maobu-x-post").start();
+            });
+            return;
+        }
+        try {
+            PlatformMedia.Result result=readFxEmbed(target);
+            main.post(()->success(result));
+            return;
+        } catch(FxEmbedPost.Drm drm) {
+            send(()->cb.failure(drm.getMessage()));return;
+        } catch(IOException | IllegalArgumentException | org.json.JSONException unavailable) {
+            // A missing or unavailable embed may still be visible directly on X.
+            if(closed) return;
+        }
+        try {
+            JSONObject tweet=new JSONObject(publicJson(statusId));
+            PlatformMedia.Result result=TweetMedia.publicPost(tweet,statusId,target.toString());
+            if(!result.formats.isEmpty()) { main.post(()->success(result.asAnonymous()));return; }
+        } catch(Exception unavailable) { /* The authenticated official page is an independent source. */ }
+        main.post(()->{
+            if (!available()) return;
+            session=new XPostView(activity,target,false,new XPostView.Listener() {
+                public void ready(PlatformMedia.Result result) { success(result); }
+                public void blocked(String reason) { finish(()->cb.access(target.toString(),reason)); }
+                public void cancelled() { finish(cb::cancelled); }
+            });
+            session.start();
+        });
+    }
+
+    private URI shortLink(URI url) throws IOException {
+        URI current=URI.create("https://t.co"+url.getRawPath());
+        for(int i=0;i<4 && !closed;i++) {
+            HttpURLConnection http=open(current.toURL());
+            try {
+                int status=http.getResponseCode();
+                String location=null;
+                if(status>=300 && status<400) location=http.getHeaderField("Location");
+                else if(status==200 && http.getContentType()!=null && http.getContentType().toLowerCase(java.util.Locale.ROOT).startsWith("text/html")) {
+                    // t.co also serves a plain meta refresh to mobile browsers.
+                    try(InputStream in=http.getInputStream()) { location=shortRefresh(MediaResolver.text(in,32768)); }
+                }
+                if(location==null) return null;
+                URI next=current.resolve(location);
+                URI target=canonical(next);
+                if(target==null) target=canonicalSpace(next);
+                if(target!=null) return target;
+                if(!"https".equalsIgnoreCase(next.getScheme()) || !"t.co".equalsIgnoreCase(next.getHost()) || next.getUserInfo()!=null || next.getPort()!=-1) return null;
+                current=next;
+            } finally { http.disconnect();connection=null; }
+        }
+        return null;
+    }
+
+    static String shortRefresh(String html) {
+        Matcher tags=META.matcher(html);
+        while(tags.find()) {
+            String tag=tags.group();
+            if(!REFRESH.matcher(tag).find()) continue;
+            Matcher target=TARGET.matcher(tag);
+            if(target.find()) return target.group(1).trim().replace("&amp;","&");
+        }
+        return null;
+    }
+
+    private HttpURLConnection open(URL url) throws IOException {
+        HttpURLConnection http=connections.open(url);
+        connection=http;
+        if(closed) { http.disconnect();throw new IOException("已取消"); }
+        http.setConnectTimeout(6500);http.setReadTimeout(6500);
+        http.setInstanceFollowRedirects(false);http.setUseCaches(false);
+        http.setRequestProperty("User-Agent",userAgent);
+        return http;
+    }
+
+    private String publicJson(String statusId) throws IOException {
+        HttpURLConnection http=open(new URL("https://cdn.syndication.twimg.com/tweet-result?id="+statusId+"&token=5"));
+        try {
+            http.setRequestProperty("Accept","application/json");
+            if(http.getResponseCode()!=200) throw new IOException("未取得公开帖子");
+            try(InputStream in=http.getInputStream()) { return MediaResolver.text(in,2*1024*1024); }
+        } finally { http.disconnect();connection=null; }
+    }
+
+    public static void authorize(Activity a,String page,Consumer<Boolean> done) {
+        URI target=canonical(MediaLinks.web(page));
+        if(target==null || a.isFinishing() || a.isDestroyed()) { done.accept(false);return; }
+        new XPostView(a,target,true,new XPostView.Listener() {
+            public void ready(PlatformMedia.Result result) {
+                // X's per-post "Show" confirmation can be confined to this document. Hand the
+                // already displayed choices to the immediately following retry, once, in memory.
+                approved.put(a,new Once(result));
+                new Handler(Looper.getMainLooper()).postDelayed(()->{
+                    Once s=approved.get(a);
+                    if(s!=null && s.result==result) approved.remove(a);
+                },60000);
+                done.accept(true);
+            }
+            public void blocked(String reason) {
+                android.widget.Toast.makeText(a,reason,android.widget.Toast.LENGTH_LONG).show();
+                done.accept(false);
+            }
+            public void cancelled() { done.accept(false); }
+        }).start();
+    }
+
+    @Override public void cancel() {
+        closed=true;
+        HttpURLConnection http=connection;if(http!=null) http.disconnect();
+        main.post(()->{if(session!=null) session.close();});
+    }
+    private boolean available() { return !closed && !activity.isFinishing() && !activity.isDestroyed(); }
+    private void success(PlatformMedia.Result result) {
+        if(result.source.isEmpty()) result.source="X 官方";
+        finish(()->cb.success(result.withAccess(result.page,"")));
+    }
+    private void send(Runnable run) { main.post(()->finish(run)); }
+    private void finish(Runnable run) {
+        if(!available()) return;
+        closed=true; if(session!=null) session.close();run.run();
+    }
+}

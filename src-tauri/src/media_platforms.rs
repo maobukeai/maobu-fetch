@@ -56,6 +56,7 @@ pub enum MediaPlatform {
     Xiaohongshu,
     Kuaishou,
     Xigua,
+    Telegram,
 }
 
 impl MediaPlatform {
@@ -76,6 +77,7 @@ impl MediaPlatform {
             Self::Xiaohongshu => "小红书",
             Self::Kuaishou => "快手",
             Self::Xigua => "西瓜视频",
+            Self::Telegram => "Telegram / 电报",
             Self::Unknown => "未知平台",
         }
     }
@@ -98,6 +100,7 @@ impl MediaPlatform {
             Self::Xiaohongshu => "xiaohongshu",
             Self::Kuaishou => "kuaishou",
             Self::Xigua => "xigua",
+            Self::Telegram => "telegram",
         }
     }
 
@@ -121,7 +124,7 @@ impl MediaPlatform {
                 "m.youtube.com",
                 "music.youtube.com",
             ],
-            Self::Bilibili => &["bilibili.com", "b23.tv", "m.bilibili.com", "t.bilibili.com"],
+            Self::Bilibili => &["bilibili.com", "b23.tv", "bili2233.cn", "m.bilibili.com", "t.bilibili.com"],
             Self::Weibo => &["weibo.com", "weibo.cn", "m.weibo.cn", "t.cn"],
             Self::PikPak => &["mypikpak.com", "mypikpak.net"],
             Self::Quark => &["pan.quark.cn", "drive.quark.cn", "quark.cn"],
@@ -134,10 +137,24 @@ impl MediaPlatform {
                 "lanzoup.com",
                 "lanzou.com",
             ],
-            Self::Pan123 => &["123pan.com", "123pan.cn", "123684.com"],
-            Self::Xiaohongshu => &["xiaohongshu.com", "xhslink.com", "redbook.com"],
-            Self::Kuaishou => &["kuaishou.com", "v.kuaishou.com", "chenzhongtech.com", "kwai.com"],
+            Self::Pan123 => &[
+                "123pan.com",
+                "123pan.cn",
+                "123684.com",
+                "123865.com",
+                "123952.com",
+            ],
+            Self::Xiaohongshu => &["xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com", "redbook.com"],
+            Self::Kuaishou => &[
+                "kuaishou.com",
+                "v.kuaishou.com",
+                "m.gifshow.com",
+                "chenzhongtech.com",
+                "v.m.chenzhongtech.com",
+                "kwai.com",
+            ],
             Self::Xigua => &["ixigua.com", "v.ixigua.com"],
+            Self::Telegram => &["t.me", "telegram.me", "telegram.dog"],
             Self::Unknown => &[],
         }
     }
@@ -172,11 +189,18 @@ pub fn extract_host(url: &str) -> String {
 /// 未命中返回 `Unknown`。`Unknown` 不阻止 yt-dlp 通用流程，
 /// 仅影响错误提示的平台特定中文文案。
 pub fn detect_platform(url: &str) -> MediaPlatform {
+    if let Ok(mut input) = url::Url::parse(url) {
+        input.set_fragment(None);
+        if telegram::official(&input) {
+            return MediaPlatform::Telegram;
+        }
+    }
     let host = extract_host(url);
     if host.is_empty() {
         return MediaPlatform::Unknown;
     }
-    if host == "v.douyin.com"
+    if host == "webcast.amemv.com"
+        || host == "v.douyin.com"
         || host == "douyin.com"
         || host == "iesdouyin.com"
         || host == "www.iesdouyin.com"
@@ -213,9 +237,11 @@ pub fn detect_platform(url: &str) -> MediaPlatform {
     }
     if host == "bilibili.com"
         || host == "b23.tv"
+        || host == "bili2233.cn"
         || host == "m.bilibili.com"
         || host == "t.bilibili.com"
         || host.ends_with(".bilibili.com")
+        || host.ends_with(".bili2233.cn")
     {
         return MediaPlatform::Bilibili;
     }
@@ -252,24 +278,34 @@ pub fn detect_platform(url: &str) -> MediaPlatform {
     {
         return MediaPlatform::BaiduPan;
     }
-    if host.contains("lanzou") || host.contains("lanzo") || host.contains("baidupan.com.lanzou") {
+    if crate::lanzou::is_lanzou_host(&host) {
         return MediaPlatform::Lanzou;
     }
-    if host.contains("123pan") || host.contains("123684") || host.contains("123952") {
+    if crate::pan123::is_pan123_host(&host) {
         return MediaPlatform::Pan123;
     }
     if host == "xiaohongshu.com"
+        || matches!(host.as_str(), "rednote.com" | "www.rednote.com")
         || host == "xhslink.com"
+        || host == "xhslink.cn"
+        || host == "www.xhslink.cn"
         || host.ends_with(".xiaohongshu.com")
         || host.ends_with(".xhslink.com")
+        || host.ends_with(".xhslink.cn")
     {
         return MediaPlatform::Xiaohongshu;
     }
     if host == "kuaishou.com"
+        || host == "gifshow.com"
+        || host == "m.gifshow.com"
         || host == "v.kuaishou.com"
         || host == "chenzhongtech.com"
+        || host == "v.m.chenzhongtech.com"
+        || kuaishou_public::share_alias(&host)
         || host == "kwai.com"
         || host.ends_with(".kuaishou.com")
+        || host.ends_with(".gifshow.com")
+        || host.ends_with(".chenzhongtech.com")
         || host.ends_with(".kwai.com")
     {
         return MediaPlatform::Kuaishou;
@@ -296,6 +332,7 @@ pub fn is_short_url(url: &str) -> bool {
             | "vt.tiktok.com"
             | "t.co"
             | "b23.tv"
+            | "bili2233.cn"
             | "t.cn"
             | "iesdouyin.com"
             | "www.iesdouyin.com"
@@ -305,7 +342,9 @@ pub fn is_short_url(url: &str) -> bool {
             | "tinyurl.com"
             | "goo.gl"
             | "xhslink.com"
+            | "xhslink.cn"
             | "v.kuaishou.com"
+            | "v.m.chenzhongtech.com"
             | "v.ixigua.com"
     )
 }
@@ -319,6 +358,7 @@ const KNOWN_SHORT_DOMAINS: &[&str] = &[
     "vt.tiktok.com",
     "t.co",
     "b23.tv",
+    "bili2233.cn",
     "t.cn",
     "url.cn",
     "dwz.cn",
@@ -326,7 +366,9 @@ const KNOWN_SHORT_DOMAINS: &[&str] = &[
     "tinyurl.com",
     "goo.gl",
     "xhslink.com",
+    "xhslink.cn",
     "v.kuaishou.com",
+    "v.m.chenzhongtech.com",
     "v.ixigua.com",
 ];
 
@@ -337,8 +379,13 @@ const KNOWN_SHORT_DOMAINS: &[&str] = &[
 fn url_extraction_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"https?://[^\s<>"']+"#).expect("URL extraction regex is statically validated")
+        Regex::new(r#"https?://[^\s<>"'，。；、【】《》！？（）“”‘’]+"#)
+            .expect("URL extraction regex is statically validated")
     })
+}
+
+fn trim_share_url_tail(raw: &str) -> &str {
+    raw.trim_end_matches(['.', ',', ';', '!', '?', ')', ']'])
 }
 
 /// 从分享文本中提取首个 URL（Task 41.2）。
@@ -359,7 +406,11 @@ pub fn extract_url_from_share_text(text: &str) -> Option<String> {
         return None;
     }
     let regex = url_extraction_regex();
-    let all_matches: Vec<&str> = regex.find_iter(trimmed).map(|m| m.as_str()).collect();
+    let all_matches: Vec<&str> = regex
+        .find_iter(trimmed)
+        .map(|m| trim_share_url_tail(m.as_str()))
+        .filter(|s| s.len() > "http://".len())
+        .collect();
     if all_matches.is_empty() {
         return None;
     }
@@ -413,20 +464,15 @@ pub(crate) async fn expand_short_url_with_client(
     if final_url.is_empty() {
         return Err("短链解析失败：未返回最终地址".into());
     }
-    if final_url.contains("iesdouyin.com/share/video/") {
-        if let Some(re) = Regex::new(r"/share/video/(\d+)").ok() {
-            if let Some(caps) = re.captures(&final_url) {
-                if let Some(id) = caps.get(1) {
-                    final_url = format!("https://www.douyin.com/video/{}", id.as_str());
-                }
-            }
-        }
-    } else if final_url.contains("iesdouyin.com/share/note/") {
-        if let Some(re) = Regex::new(r"/share/note/(\d+)").ok() {
-            if let Some(caps) = re.captures(&final_url) {
-                if let Some(id) = caps.get(1) {
-                    final_url = format!("https://www.douyin.com/note/{}", id.as_str());
-                }
+    if final_url.contains("iesdouyin.com/share/") {
+        static SHARE_WORK_RE: OnceLock<Regex> = OnceLock::new();
+        let re = SHARE_WORK_RE.get_or_init(|| {
+            Regex::new(r"/share/(video|note|slides)/(\d+)")
+                .expect("Douyin share work regex is statically validated")
+        });
+        if let Some(caps) = re.captures(&final_url) {
+            if let (Some(kind), Some(id)) = (caps.get(1), caps.get(2)) {
+                final_url = format!("https://www.douyin.com/{}/{}", kind.as_str(), id.as_str());
             }
         }
     }
@@ -450,12 +496,12 @@ pub fn is_douyin_gallery(url: &str) -> bool {
         return false;
     }
     let lower = url.to_ascii_lowercase();
-    // 图集 URL 含 /note/ 路径段
-    if lower.contains("/note/") {
+    // 图集 URL 含 /note/ 或 /slides/ 路径段
+    if lower.contains("/note/") || lower.contains("/slides/") {
         return true;
     }
     // 旧版 iesdouyin 分享图集
-    if lower.contains("/share/note/") {
+    if lower.contains("/share/note/") || lower.contains("/share/slides/") {
         return true;
     }
     // 抖音分享域名 + mode=image 标志（部分短链展开后含此参数）
@@ -470,11 +516,9 @@ pub fn is_douyin_gallery(url: &str) -> bool {
 /// 匹配 `live.douyin.com/<room_id>` 格式，room_id 为纯数字或字母数字组合
 /// （抖音号也可能是字母）。
 pub fn is_douyin_live(url: &str) -> bool {
-    if detect_platform(url) != MediaPlatform::Douyin {
-        return false;
-    }
-    let lower = url.to_ascii_lowercase();
-    lower.contains("live.douyin.com/")
+    url::Url::parse(url).ok().is_some_and(|u| {
+        u.host_str() == Some("live.douyin.com") || douyin_guest_live::share_id(&u).is_some()
+    })
 }
 
 /// 从抖音直播 URL 中提取房间号（web_rid）。
@@ -964,16 +1008,18 @@ pub fn convert_douyin_live_to_yt_dlp_json(detail: &serde_json::Value) -> serde_j
     }
 
     serde_json::json!({
-        "title": format!("{}的直播间", nickname),
+        "title": if detail.get("guest_formats").is_some() { title.to_string() } else { format!("{}的直播间", nickname) },
+        "id": detail.get("room_id").and_then(serde_json::Value::as_str),
         "fulltitle": title,
         "uploader": nickname,
+        "upload_date":detail.get("upload_date").and_then(serde_json::Value::as_str),
         "uploader_id": detail.get("room_id").and_then(serde_json::Value::as_str).unwrap_or(""),
         "extractor": "douyin",
         "extractor_key": "DouyinLive",
         "is_live": is_live,
         "live_status": if is_live { "is_live" } else { "was_live" },
         "duration": null,
-        "formats": formats,
+        "formats": detail.get("guest_formats").cloned().unwrap_or_else(|| serde_json::json!(formats)),
         "_is_douyin_live": true,
         "_is_douyin_gallery": false,
     })
@@ -1265,6 +1311,9 @@ pub fn normalize_douyin_ssr_detail(detail: &serde_json::Value) -> serde_json::Va
                 "url_list": cover_urls,
             }
         });
+        if let Some(variants) = video_obj.get("bit_rate").or_else(|| video_obj.get("bitRateList")).or_else(|| video_obj.get("bitRate")) {
+            normalized["bit_rate"] = variants.clone();
+        }
         native_tracks::copy_douyin_ssr(video_obj, &mut normalized);
         normalized
     } else {
@@ -1671,6 +1720,9 @@ pub fn convert_douyin_aweme_to_yt_dlp_json(detail: &serde_json::Value) -> serde_
         }
     }
 
+    if images.is_empty() {
+        if let Some(video) = video { douyin_guest_formats::add_variants(video, &mut formats); }
+    }
     let thumbnail = thumbnails
         .first()
         .and_then(|t| t.get("url"))
@@ -1694,6 +1746,7 @@ pub fn convert_douyin_aweme_to_yt_dlp_json(detail: &serde_json::Value) -> serde_
 
     serde_json::json!({
         "title": if desc.is_empty() { "抖音媒体" } else { desc },
+        "id": aweme.get("aweme_id").or_else(||aweme.get("awemeId")).and_then(serde_json::Value::as_str),
         "extractor": "douyin",
         "extractor_key": "Douyin",
         "uploader": nickname,
@@ -1702,7 +1755,7 @@ pub fn convert_douyin_aweme_to_yt_dlp_json(detail: &serde_json::Value) -> serde_
         "duration": duration_sec,
         "thumbnail": thumbnail,
         "thumbnails": thumbnails,
-        "formats": formats,
+        "formats": detail.get("_maobu_public_formats").cloned().unwrap_or_else(|| serde_json::json!(formats)),
         "_is_douyin_gallery": is_gallery,
     })
 }
@@ -2805,8 +2858,30 @@ mod credential_check;
 mod native_tracks;
 mod url_normalization;
 mod douyin_ssr;
+mod douyin_guest;
+mod douyin_guest_formats;
+mod mp4_probe;
+#[cfg(not(target_os = "android"))]
+mod douyin_guest_audio;
+#[cfg(windows)]
+mod douyin_guest_proxy;
+mod douyin_guest_live;
+#[cfg(not(target_os = "android"))]
+mod douyin_guest_webview;
+#[cfg(not(target_os = "android"))]
+pub(crate) use douyin_guest::fetch_douyin_public_work;
+pub(crate) use douyin_guest::public_media as douyin_public_media;
+pub(crate) use douyin_guest_live::fetch_douyin_public_live;
 
 pub mod xiaohongshu;
+pub(crate) mod tiktok;
+pub(crate) mod telegram;
+pub(crate) mod xigua_public;
+pub(crate) mod weibo_public;
+#[cfg(not(target_os = "android"))]
+pub(crate) mod bilibili_ugc;
+mod public_post_http;
+pub(crate) mod kuaishou_public;
 
 pub use xiaohongshu::*;
 
@@ -3309,6 +3384,16 @@ mod tests {
 
     #[test]
     fn detect_kuaishou_platform() {
+        assert_eq!(detect_platform("https://m.gifshow.com/fw/photo/3xwwuqndapzs6nu"),MediaPlatform::Kuaishou);
+        assert_eq!(
+            detect_platform("https://kph1tf76.m.chenzhongtech.com/fw/photo/3xwwuqndapzs6nu"),
+            MediaPlatform::Kuaishou
+        );
+        assert_eq!(
+            detect_platform("https://kph1tf76.m.chenzhongtech.com.example.test/fw/photo/3xwwuqndapzs6nu"),
+            MediaPlatform::Unknown
+        );
+        assert_eq!(detect_platform("https://m.gifshow.com.example.net/fw/photo/3xwwuqndapzs6nu"),MediaPlatform::Unknown);
         assert_eq!(
             detect_platform("https://www.kuaishou.com/short-video/3xabcdef123"),
             MediaPlatform::Kuaishou
@@ -4951,6 +5036,55 @@ mod tests {
         let text = r#"链接 "https://v.douyin.com/abc/" 已复制"#;
         let result = extract_url_from_share_text(text);
         assert_eq!(result.as_deref(), Some("https://v.douyin.com/abc/"));
+    }
+
+    #[test]
+    fn extract_url_from_share_text_strips_adjacent_chinese_and_trailing_punctuation() {
+        assert_eq!(
+            extract_url_from_share_text("快来看（https://v.douyin.com/abc123/），太赞了！").as_deref(),
+            Some("https://v.douyin.com/abc123/")
+        );
+        assert_eq!(
+            extract_url_from_share_text("推荐【https://bili2233.cn/xyz】。").as_deref(),
+            Some("https://bili2233.cn/xyz")
+        );
+        assert_eq!(
+            extract_url_from_share_text("看这个 https://www.xiaohongshu.com/explore/65ab1234.").as_deref(),
+            Some("https://www.xiaohongshu.com/explore/65ab1234")
+        );
+    }
+
+    #[test]
+    fn detect_platform_and_short_links_cover_cross_platform_aliases() {
+        assert_eq!(detect_platform("https://bili2233.cn/abc"), MediaPlatform::Bilibili);
+        assert!(is_short_url("https://bili2233.cn/abc"));
+        assert_eq!(
+            detect_platform("https://v.m.chenzhongtech.com/f/X-demo"),
+            MediaPlatform::Kuaishou
+        );
+        assert!(is_short_url("https://v.m.chenzhongtech.com/f/X-demo"));
+        assert_eq!(
+            extract_url_from_share_text("参考 https://example.com/a 快手 https://v.m.chenzhongtech.com/f/X-demo！").as_deref(),
+            Some("https://v.m.chenzhongtech.com/f/X-demo")
+        );
+        assert_eq!(
+            detect_platform("https://www.gifshow.com/fw/photo/demo1"),
+            MediaPlatform::Kuaishou
+        );
+        assert_eq!(
+            detect_platform("https://m.xhslink.cn/abc"),
+            MediaPlatform::Xiaohongshu
+        );
+        assert_eq!(
+            detect_platform("https://lanzoux.com.evil.test/id"),
+            MediaPlatform::Unknown
+        );
+        assert_eq!(
+            detect_platform("https://notlanzou.com/id"),
+            MediaPlatform::Unknown
+        );
+        assert!(is_douyin_gallery("https://www.douyin.com/slides/7510000000000000001"));
+        assert!(is_douyin_gallery("https://www.iesdouyin.com/share/slides/7510000000000000001/"));
     }
 
     // ---- is_short_url：Task 41 扩展域名 ----

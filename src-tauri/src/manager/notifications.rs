@@ -20,7 +20,9 @@ impl DownloadManager {
                 body.clone(),
                 &settings,
             ),
-            CompletionNoticeMode::System => self.show_system_notification(task, &title, &body),
+            CompletionNoticeMode::System => self.show_system_notification(
+                task, &title, &body, settings.notify_sound_enabled,
+            ),
         };
         self.report_notification_error(mode, result);
         self.emit_task_notification(task, "completed", title, body);
@@ -31,7 +33,7 @@ impl DownloadManager {
         if let Some((title, body)) = failure_notification(&settings, task) {
             self.report_notification_error(
                 CompletionNoticeMode::System,
-                self.show_system_notification(task, &title, &body),
+                self.show_system_notification(task, &title, &body, settings.notify_failure_sound_enabled),
             );
             self.emit_task_notification(task, "failed", title, body);
         }
@@ -42,11 +44,17 @@ impl DownloadManager {
         task: &DownloadTask,
         title: &str,
         body: &str,
+        _sound: bool,
     ) -> Result<(), String> {
         #[cfg(windows)]
         return windows::show(self.app.clone(), task, title, body);
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "android")]
+        return crate::platform::emit_transfer_notice(
+            &self.app, &task.id, title, body, task.status == TaskStatus::Completed, _sound,
+        );
+
+        #[cfg(not(any(windows,target_os = "android")))]
         {
             use tauri_plugin_notification::NotificationExt;
             let _ = task;
@@ -64,7 +72,7 @@ impl DownloadManager {
         if let Err(error) = result {
             let hint = match mode {
                 CompletionNoticeMode::Desktop => "无法显示桌面完成提醒，可在主窗口查看任务",
-                CompletionNoticeMode::System => "系统通知发送失败，请检查 Windows 设置中的通知权限",
+                CompletionNoticeMode::System => "系统通知发送失败，请检查系统通知权限",
             };
             let message = format!("{hint}：{}", redact_sensitive(&error));
             tracing::warn!(%message);
@@ -139,13 +147,14 @@ pub(super) fn failure_notification(
     if !settings.notifications || !settings.notify_on_failure || task.status != TaskStatus::Failed {
         return None;
     }
-    Some((
-        format!("下载失败：{}", notification_text(&task.file_name, 255)),
-        notification_text(
-            &redact_sensitive(task.error.as_deref().unwrap_or("未知错误")),
-            1024,
-        ),
-    ))
+    let file_name = notification_text(&task.file_name, 255);
+    let (title, fallback) = if settings.language == "en" {
+        (format!("Download failed: {file_name}"), "Unknown error")
+    } else {
+        (format!("下载失败：{file_name}"), "未知错误")
+    };
+    let reason = redact_sensitive(task.error.as_deref().unwrap_or(fallback));
+    Some((title, notification_text(&reason, 1024)))
 }
 
 #[cfg(test)]

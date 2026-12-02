@@ -10,6 +10,12 @@ export const TASK_PRIORITY_PRESETS = {
   low: 1,
 } as const;
 
+export const MIN_PRIORITY = -1000;
+export const MAX_PRIORITY = 1000;
+export const PRIORITY_STEP = 10;
+export const clampPriority = (value: number): number =>
+  Math.max(MIN_PRIORITY, Math.min(MAX_PRIORITY, value));
+
 type QueueOrderTask = {
   id: string;
   priority: number;

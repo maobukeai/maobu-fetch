@@ -9,6 +9,7 @@ PATCHED = {
     "src/limits.rs", "src/session.rs", "src/torrent_state/mod.rs",
     "src/torrent_state/live/mod.rs",
     "src/bitv.rs", "src/session_persistence/json.rs",
+    "src/session_persistence/mod.rs",
     "src/torrent_state/initializing.rs",
     "src/create_torrent_file.rs",
 }

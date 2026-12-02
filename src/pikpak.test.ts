@@ -9,7 +9,9 @@ import {
   md5,
   isPikPakShareUrl,
   parsePikPakShareUrl,
+  selectPikPakOriginalUrl,
 } from "./services/pikpak";
+import { officialCloudSharePage } from "./services/share-url";
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
   if (actual !== expected) {
@@ -124,6 +126,27 @@ test("parsePikPakShareUrl 提取文本中附带的提取码", () => {
     assertEqual(withTextPwd.shareId, "VN_a123bc", "shareId 匹配");
     assertEqual(withTextPwd.passCode, "6688", "提取码解析成功");
   }
+});
+
+test("PikPak 原文件解析接受原件地址并拒绝只有播放清单的响应", () => {
+  const original = "https://download.example.invalid/original.mkv";
+  const playback = { medias: [{ link: { url: "https://download.example.invalid/preview.m3u8" } }], web_content_link: " " };
+  assertEqual(selectPikPakOriginalUrl({
+    file_info: { ...playback, links: { "application/octet-stream": { url: original } } },
+  }), original, "转码清单不能覆盖原件");
+  let message = "";
+  try {
+    selectPikPakOriginalUrl({ file_info: playback });
+  } catch (error) {
+    message = error instanceof Error ? error.message : "";
+  }
+  assertTrue(message.includes("打开官方分享页确认权限"), "只有播放地址时应提供权限提示");
+});
+
+test("官方回退保留 PikPak 备用域名和子目录", () => {
+  const share = "https://www.mypikpak.net/s/synthetic/folder?pwd=1234";
+  assertEqual(officialCloudSharePage(share), share, "应原样打开官方分享页");
+  assertEqual(officialCloudSharePage("https://mypikpak.net.example/s/synthetic"), undefined, "不打开仿冒域名");
 });
 
 // 执行所有测试用例

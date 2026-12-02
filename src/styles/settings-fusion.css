@@ -538,3 +538,4 @@
     animation: none;
   }
 }
+.settings-page .task-migration-actions { flex-wrap: wrap; }

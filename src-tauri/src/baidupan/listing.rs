@@ -96,6 +96,7 @@ impl Source for BaiduSource<'_> {
             });
         }
         Ok(Page {
+            omitted: 0,
             entries,
             next,
             total,

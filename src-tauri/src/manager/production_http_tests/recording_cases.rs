@@ -186,10 +186,24 @@ async fn cancel_remove_exit(h: &Harness, fixture: &RecordingFixture) {
 async fn spoofed_vod_flag(app: &AppHandle) {
     let h = Harness::new(app, None).await;
     let fixture = super::fixture::Fixture::new(super::fixture::Mode::SilentBody).await;
-    let media = serde_json::json!({"is_live":true,"extractor":"native-hls","format_id":null,"format_label":null,"subtitles":[],"thumbnail":null,"requires_ffmpeg":false,"url":null});
-    let task = create(&h, &fixture.url, "not-live.bin", media).await;
+    let task = create(&h, &fixture.url, "not-live.bin", serde_json::Value::Null).await;
     h.resume(&task.id).await;
     super::support::await_started(&fixture, 0).await;
+    let forged = h
+        .manager
+        .store
+        .set_task_media_live(&task.id, true)
+        .await
+        .unwrap()
+        .expect("inject the stale live flag only after the ordinary HTTP worker starts");
+    assert!(forged.media.is_some_and(|media| media.is_live));
+    assert!(h
+        .manager
+        .controls
+        .lock()
+        .await
+        .get(&task.id)
+        .is_some_and(|control| !control.observed_live.load(Ordering::Acquire)));
     assert!(h
         .manager
         .action(&task.id, "finish-recording")

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_picker_title">Extract page links</string>
+    <string name="web_picker_read">Read file links</string>
+    <string name="web_picker_reopen">Reload</string>
+    <string name="web_cancel">Cancel</string>
+    <string name="web_close">Close</string>
+    <string name="web_download">Download</string>
+    <string name="web_back">Back</string>
+    <string name="web_picker_opening">Opening webpage…</string>
+    <string name="web_loading">Loading webpage…</string>
+    <string name="web_picker_protected">This page has protected content. File links are unavailable.</string>
+    <string name="web_picker_no_links">No file links found. Scroll to the files and try again.</string>
+    <string name="web_picker_read_failed">Unable to read page links. Reload and try again.</string>
+    <string name="web_picker_invalid_page">File links cannot be read from this page</string>
+    <string name="web_picker_loaded">%1$s · File links can be read from this page</string>
+    <string name="web_picker_network_failed">Page unavailable. Check your connection and try again.</string>
+    <string name="web_picker_http_failed">The page returned HTTP %1$d. Reload and try again.</string>
+    <string name="web_source_missing_component">The webpage reader could not be loaded. Reinstall the app.</string>
+    <string name="web_source_opening">Opening source webpage…</string>
+    <string name="web_source_douyin">Douyin post</string>
+    <string name="web_source_title">Source webpage</string>
+    <string name="web_source_read">Read media</string>
+    <string name="web_source_open_original">Open original</string>
+    <string name="web_source_ready">Play the media, then tap Read media. For cloud files, use the download button on the page.</string>
+    <string name="web_source_network_failed">Page unavailable. Check your connection, then tap Open original.</string>
+    <string name="web_source_http_failed">The source page returned HTTP %1$d. Tap Open original to view it.</string>
+    <string name="web_source_confirm_download">Download this file?</string>
+    <string name="web_source_drm">This media is protected by DRM and cannot be downloaded</string>
+    <string name="web_source_probe_failed">No readable media was returned. Open the original page and try again.</string>
+    <string name="web_source_no_media">No downloadable media found</string>
+    <string name="web_source_no_media_hint">Play the media on the page or try enhanced extraction for this link.</string>
+    <string name="web_source_continue">Continue browsing</string>
+    <string name="web_source_enhanced">Enhanced extraction</string>
+    <string name="web_source_one_available">%1$s available to download</string>
+    <string name="web_source_many_available">%1$s · %2$d items available to download</string>
+</resources>

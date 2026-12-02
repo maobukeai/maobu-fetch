@@ -210,6 +210,11 @@ pub async fn copy_box(
             .map_err(io_error)?;
         out.write_all(&buffer[..length]).await.map_err(io_error)?;
         remaining -= length as u64;
+        #[cfg(test)]
+        if item.kind == *b"mdat" && super::tests::CANCEL_MDAT_AFTER
+            .try_with(|threshold| item.size - remaining >= *threshold).unwrap_or(false) {
+            cancel.cancel();
+        }
     }
     Ok(item.size)
 }

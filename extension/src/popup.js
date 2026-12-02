@@ -1,4 +1,4 @@
-import { sendWithCurrentPageAuth, buildCookieHeader, exportCurrentPageCookies } from "./auth-download.js";
+import { sendWithCurrentPageAuth, buildCookieHeader, exportCurrentPageCookies, readQuarkCredentialJar } from "./auth-download.js";
 import { readTargetCookies } from "./cookie-context.js";
 import { describeIgnoredReason, shortReasonLabel } from "./reasons.js";
 import { matchMediaDomain } from "./domains.js";
@@ -34,13 +34,13 @@ syncMinSizeUi(stored.minSizeMb ?? 0);
 
 const takeoverModeEl = $("takeoverMode");
 if (takeoverModeEl) takeoverModeEl.value = stored.takeoverMode === "ask" ? "ask" : "auto";
-// 自动接管倒计时（0–5000ms，默认 1500）。不在预设中的值就近吸附到最近的档位。
+// 自动接管倒计时（0–5000ms，默认 0）。不在预设中的值就近吸附到最近的档位。
 const autoDelayEl = $("autoDelay");
 const AUTO_DELAY_PRESETS = [0, 1000, 1500, 2000, 3000, 5000];
 if (autoDelayEl) {
-  const value = Number(stored.autoDelayMs ?? 1500);
+  const value = Number(stored.autoDelayMs ?? 0);
   const nearest = AUTO_DELAY_PRESETS.reduce((best, preset) =>
-    Math.abs(preset - value) < Math.abs(best - value) ? preset : best, 1500);
+    Math.abs(preset - value) < Math.abs(best - value) ? preset : best, 0);
   autoDelayEl.value = String(nearest);
 }
 const interceptMagnetEl = $("interceptMagnet");
@@ -118,7 +118,7 @@ if (refreshEl) refreshEl.onclick = async () => {
 // ---- 配对（P2-12：粘贴自动去非数字、满 6 位自动提交） ----
 async function doPair() {
   const codeEl = $("pairCode");
-  if (!codeEl) return;
+  if (!codeEl || $("pair")?.disabled || $("pairBox")?.classList.contains("hidden")) return;
   const code = codeEl.value.replace(/\D/g, "").slice(0, 6);
   codeEl.value = code;
   if (!/^\d{6}$/.test(code)) return message("请输入 6 位配对码", true);
@@ -127,6 +127,7 @@ async function doPair() {
   try {
     const result = await call({ type: "pair", code });
     if (result?.ok) {
+      codeEl.value = "";
       message("配对成功");
       await health().catch(() => {});
     } else {
@@ -341,17 +342,22 @@ if (useAuthDownloadEl) {
         return;
       }
       if (!authSyncCredentialEl.disabled) authSyncCredentialEl.disabled = true;
+      let quarkSync = false;
       try {
         const urlObj = new URL(currentTabUrl);
         const { customMediaDomains = [] } = await chrome.storage.local.get("customMediaDomains").catch(() => ({}));
         const baseDomain = matchMediaDomain(urlObj.hostname, customMediaDomains);
         const targetDomain = baseDomain || urlObj.hostname.toLowerCase().replace(/^www\./, "");
         const targetUrl = credentialSyncUrl(baseDomain, currentTabUrl);
+        quarkSync = targetDomain === "pan.quark.cn";
         message("正在读取并同步当前站点 Cookie…");
-        const cookies = await readTargetCookies(chrome.cookies, targetUrl, { tab });
-        const cookieHeader = buildCookieHeader(cookies);
+        const cookieHeader = quarkSync
+          ? await readQuarkCredentialJar(chrome.cookies, tab)
+          : buildCookieHeader(await readTargetCookies(chrome.cookies, targetUrl, { tab }));
         if (!cookieHeader) {
-          message("未读取到当前站点的可用 Cookie，请确认已登录（无痕模式需使用导出 cookies.txt）", true);
+          message(quarkSync
+            ? "请在 Chrome 或 Edge 的普通窗口打开夸克网盘，在官方页面登录后再同步"
+            : "未读取到当前站点的可用 Cookie，请确认已登录（无痕模式需使用导出 cookies.txt）", true);
           return;
         }
         if (targetDomain === "pan.baidu.com") {
@@ -376,10 +382,11 @@ if (useAuthDownloadEl) {
         if (response?.ok) {
           message(`已将 ${targetDomain} 凭证同步到桌面端（可在设置页点击检测确认）`);
         } else {
-          message(`同步失败：${response?.error || "请检查桌面端是否已连接并配对"}`, true);
+          const reason = quarkSync ? "请检查桌面端是否已连接并配对" : response?.error || "请检查桌面端是否已连接并配对";
+          message(`同步失败：${reason}`, true);
         }
       } catch (error) {
-        message(`同步失败：${error?.message || error}`, true);
+        message(quarkSync ? "夸克登录态同步失败，请检查配对后重试" : `同步失败：${error?.message || error}`, true);
       } finally {
         authSyncCredentialEl.disabled = false;
       }
@@ -488,16 +495,19 @@ if (minSizeCustomEl) {
 
 const editRulesEl = $("editRules");
 if (editRulesEl) {
-  editRulesEl.onclick = () => {
+  editRulesEl.onclick = async () => {
     try {
-      chrome.tabs.create({ url: chrome.runtime.getURL("options.html") });
-    } catch {}
+      await chrome.runtime.openOptionsPage();
+    } catch {
+      message("无法打开规则页，请从浏览器扩展管理页打开扩展选项", true);
+    }
   };
 }
 
 // ---- 当前站点快捷决策（P2-10） ----
 const siteMatches = (hostname, key) => hostname === key || hostname.endsWith(`.${key}`);
 const currentHost = (() => {
+  if (!isHttpTab) return "";
   try { return new URL(currentTabUrl).hostname.toLowerCase(); } catch { return ""; }
 })();
 
@@ -818,9 +828,6 @@ function buildTaskRow(task) {
     + `<div class="task-error"></div>`
     + `</div>`
     + `<div class="task-actions">${actionBtn}${openBtn}</div>`;
-  const nameEl = row.querySelector(".task-name");
-  nameEl.textContent = task.file_name || task.url || "未知文件";
-  nameEl.title = task.file_name || task.url || "";
   row.querySelectorAll("button[data-action]").forEach((btn) => {
     btn.onclick = async (event) => {
       const action = event.currentTarget.dataset.action;
@@ -832,6 +839,7 @@ function buildTaskRow(task) {
         message(action === "open_file" ? "已请求打开文件" : action === "pause" ? "已暂停" : "已继续");
       }
       await renderTasks().catch(() => {});
+      btn.disabled = false;
     };
   });
   updateTaskRow(row, task);
@@ -839,6 +847,12 @@ function buildTaskRow(task) {
 }
 
 function updateTaskRow(row, task) {
+  const name = task.file_name || task.url || "未知文件";
+  const nameEl = row.querySelector(".task-name");
+  if (nameEl.textContent !== name) {
+    nameEl.textContent = name;
+    nameEl.title = name;
+  }
   const progress = Math.round((task.progress || 0) * 100);
   row.querySelector(".task-bar > span").style.width = `${progress}%`;
   row.querySelector(".task-speed").textContent = formatSpeed(task.speed);
@@ -863,12 +877,15 @@ function updateTaskRow(row, task) {
 // 差量渲染（P1-9）：同一任务状态不变时只更新进度/速度/ETA 文本节点，
 // 不重建 DOM——此前每秒全量重建会替换掉用户正要点击的按钮。
 const taskRows = new Map();
+let taskRequest = 0;
 
 async function renderTasks() {
   const tasksEl = $("tasks");
   const countEl2 = $("taskCount");
   if (!tasksEl) return;
+  const request = ++taskRequest;
   const response = await call({ type: "recent-tasks" });
+  if (request !== taskRequest) return;
   if (!response?.ok) {
     // 桌面端错误文本可能含 URL/尖括号，用 textContent 渲染避免注入。
     const errReason = response?.error || "桌面端离线或未配对";
@@ -912,8 +929,10 @@ async function renderTasks() {
     }
   }
   // 按最新顺序重排（appendChild 会移动既有节点，不触发重建）。
-  for (const task of tasks) {
-    tasksEl.appendChild(taskRows.get(task.id).row);
+  for (const [index, task] of tasks.entries()) {
+    const row = taskRows.get(task.id).row;
+    const atIndex = tasksEl.children[index];
+    if (row !== atIndex) tasksEl.insertBefore(row, atIndex || null);
   }
 }
 
@@ -961,26 +980,12 @@ if (retryFailedEl) {
   };
 }
 
-await renderTasks().catch(() => {
-  const tasksEl = $("tasks");
-  if (tasksEl) tasksEl.innerHTML = '<div class="empty">桌面端离线或未配对</div>';
-});
-
 // 智能轮询：有活动任务时 1 秒刷新进度；空闲时降到 3 秒，减少无意义的桥接请求。
 // （AGENTS §8：仅弹窗打开期间轮询，桌面端仍为事件驱动增量更新，非全量高频轮询。）
-let pollTimer = 0;
-let pollIntervalMs = 0;
-function scheduleTaskPoll(intervalMs) {
-  if (pollIntervalMs === intervalMs) return;
-  pollIntervalMs = intervalMs;
-  clearInterval(pollTimer);
-  pollTimer = setInterval(() => { void pollTasks(); }, intervalMs);
-}
 async function pollTasks() {
   await renderTasks().catch(() => {});
-  const activeCount = [...taskRows.values()]
-    .filter((entry) => ACTIVE_STATUSES.has(entry.status)).length;
-  scheduleTaskPoll(activeCount > 0 ? 1000 : 3000);
+  const active = [...taskRows.values()].some((entry) => ACTIVE_STATUSES.has(entry.status));
+  setTimeout(pollTasks, active ? 1000 : 3000);
 }
 void pollTasks();
 

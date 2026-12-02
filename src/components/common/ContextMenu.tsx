@@ -37,11 +37,12 @@ import {
 } from "../../formatters";
 import { FILTER_STATUS_TONES } from "../modals/advanced-filter-model";
 import {
+  canRefreshTaskUrl,
   clampMenuPosition,
   formatSpeedLimitBadge,
 } from "../modals/light-modals-model";
-import { inferCategory } from "./EmptyState";
 import { isImageFile, isMediaTask, isVideoFile } from "./TaskRow";
+import { useHttpDownloadPreview } from "../player/http-download-preview";
 
 export function ContextMenu({
   x,
@@ -86,6 +87,7 @@ export function ContextMenu({
     }
     return new Set([task.id]);
   }, [selectedTaskIds, task.id]);
+  const previewAvailable = useHttpDownloadPreview(targetTaskIds.size <= 1 ? task : undefined);
 
   const targetTasks = useMemo(() => {
     return allTasks.filter((t) => targetTaskIds.has(t.id));
@@ -195,19 +197,12 @@ export function ContextMenu({
           {t("contextMenu.pause")}
         </button>
       );
-      const isAudioVisual =
-        task.task_kind === "bt" ||
-        ["video", "audio"].includes(inferCategory(task.file_name, task.category));
-      if (isAudioVisual) {
+      if (task.task_kind === "bt" || previewAvailable) {
         sections.push(
           <button
             key="stream-play"
-            onClick={() =>
-              void api
-                .openFile(task.id)
-                .then(close)
-                .catch((e) => notify(String(e), "error"))
-            }
+            onClick={() => void (previewAvailable ? api.openHttpDownloadPreview(task.id) : api.openFile(task.id))
+              .then(close).catch((error) => notify(String(error), "error"))}
           >
             <Film size={13} />
             {t("contextMenu.streamPlay")}
@@ -534,7 +529,7 @@ export function ContextMenu({
     );
   }
 
-  if (onRefreshUrl && targetTaskIds.size <= 1 && task.status !== "completed") {
+  if (onRefreshUrl && targetTaskIds.size <= 1 && canRefreshTaskUrl(task)) {
     sections.push(
       <button
         key="refresh-url"

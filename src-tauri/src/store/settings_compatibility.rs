@@ -50,11 +50,12 @@ async fn partial_old_json_defaults_missing_fields_without_losing_explicit_prefer
     let saved = store.get_settings().await.unwrap();
     assert_eq!(saved.min_file_size_mb, 1);
     assert_eq!(saved.theme, "dark");
+    assert_eq!(saved.open_file_action, "builtin");
     assert_eq!(
         saved.completion_notice_mode,
         crate::models::CompletionNoticeMode::Desktop
     );
-    assert_eq!(saved.completion_notice_seconds, 30);
+    assert_eq!(saved.completion_notice_seconds, 180);
     assert!(
         !saved.frosted_glass,
         "old per-field defaults remain authoritative"

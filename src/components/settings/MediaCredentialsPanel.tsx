@@ -310,7 +310,7 @@ export function MediaCredentialsPanel({
   return (
     <SettingsGroup title="媒体凭证管理">
       <p className="settings-note">
-        按域名保存 Cookie 和 Referer 等凭证以在下载时自动附带。Cookie 使用 Windows DPAPI 加密存储。深度支持 Bilibili / 抖音 / Twitter(X) / YouTube / 百度网盘 在线有效性检测。
+        视频平台先以游客身份解析和下载。原站要求账号权限时，再使用本机保存的对应站点凭证。X 帖子优先通过 FxEmbed 查询公开媒体，只发送帖子编号。Cookie 使用 Windows DPAPI 加密存储。
       </p>
       <div className="category-rules-toolbar">
         <button className="input-button" onClick={startAdd}>

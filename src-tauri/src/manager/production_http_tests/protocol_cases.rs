@@ -81,15 +81,27 @@ async fn unvalidated_resume(app: &AppHandle) {
     let harness = Harness::new(app, None).await;
     let task = harness.task(&fixture, 4).await;
     await_started(&fixture, 0).await;
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while !startup_recovery::has_existing_bytes(&task, &harness.manager.store)
+            .await
+            .expect("inspect persisted download bytes")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the client must write a real shard before pause");
     harness.pause(&task.id).await;
     let before = harness.fingerprints(&task).await;
-    assert!(before.iter().any(|(_, bytes, _)| *bytes > 0));
     fixture.state.version.store(2, Ordering::Release);
     fixture.resume();
     harness.resume(&task.id).await;
+    let resumed = terminal(&harness, &task.id).await;
     assert_eq!(
-        terminal(&harness, &task.id).await.status,
-        TaskStatus::RemoteChanged
+        resumed.status,
+        TaskStatus::RemoteChanged,
+        "resuming real shards without validators should preserve them: {:?}",
+        resumed.error,
     );
     assert_eq!(
         harness.fingerprints(&task).await,

@@ -225,6 +225,12 @@
   transition: filter 0.18s ease;
 }
 
+.maobu-viewer-image.actual-size {
+  max-width: none;
+  max-height: none;
+  flex: none;
+}
+
 .maobu-viewer-root.checkerboard-bg .maobu-viewer-image {
   box-shadow: none;
 }

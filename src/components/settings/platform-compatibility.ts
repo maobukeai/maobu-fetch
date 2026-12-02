@@ -11,17 +11,52 @@ function validDate(value: string): boolean {
     && new Date(timestamp).toISOString().slice(0, 10) === value.slice(0, 10);
 }
 
-export function compatibilityBadge(item: PlatformCompatibility, appVersion?: string): { label: string; color: string } {
+function normalizeVersion(value?: string): string {
+  return (value || "").trim().replace(/^v/i, "");
+}
+
+function matchesAppVersion(recorded?: string, current?: string): boolean {
+  const rec = normalizeVersion(recorded);
+  const cur = normalizeVersion(current);
+  if (!rec || !cur) return false;
+  if (rec === cur) return true;
+  return /^\d+\.\d+\.\d+$/.test(rec) && cur.startsWith(`${rec}.`);
+}
+
+const BADGE_LABELS = {
+  unsupported: "不支持",
+  unverified: "未验证",
+  incomplete: "证据不完整",
+  failed: "验证未通过",
+  historical: "历史样本通过",
+  verified: "已验证",
+  metadataVerified: "解析已验证",
+};
+
+export type CompatibilityBadgeKind = keyof typeof BADGE_LABELS | "scopeOnly";
+
+function defaultBadgeLabel(kind: CompatibilityBadgeKind, scope?: string): string {
+  return kind === "scopeOnly" ? `仅${verificationScopeLabel(scope)}通过` : BADGE_LABELS[kind];
+}
+
+export function compatibilityBadge(
+  item: PlatformCompatibility,
+  appVersion?: string,
+  describe = defaultBadgeLabel,
+): { label: string; color: string } {
   const warning = "var(--warning-color, #b57408)";
-  if (item.level === "unsupported") return { label: "不支持", color: "var(--danger-color, #c94444)" };
+  const danger = "var(--danger-color, #c94444)";
+  const muted = "var(--muted)";
+  if (item.level === "unsupported") return { label: describe("unsupported"), color: danger };
   const record = item.verification;
-  if (!record) return { label: "未验证", color: "var(--muted)" };
+  if (!record) return { label: describe("unverified"), color: muted };
   const complete = !!record.app_version.trim() && !!record.tool_version.trim() && !!record.sample.trim()
     && validDate(item.last_tested_at || "") && ["metadata", "download", "merge", "login", "playback"].includes(record.scope);
-  if (!complete) return { label: "证据不完整", color: warning };
-  if (record.result === "failed") return { label: "验证未通过", color: "var(--danger-color, #c94444)" };
-  if (record.result !== "passed") return { label: "未验证", color: "var(--muted)" };
-  if (!appVersion || record.app_version !== appVersion) return { label: "历史样本通过", color: warning };
-  if (record.scope === "download" && item.level === "verified") return { label: "下载样本已验证", color: "var(--success-color, #16814c)" };
-  return { label: `仅${verificationScopeLabel(record.scope)}通过`, color: warning };
+  if (!complete) return { label: describe("incomplete"), color: warning };
+  if (record.result === "failed") return { label: describe("failed"), color: danger };
+  if (record.result !== "passed") return { label: describe("unverified"), color: muted };
+  if (!matchesAppVersion(record.app_version, appVersion)) return { label: describe("historical"), color: warning };
+  if (record.scope === "download" && item.level === "verified") return { label: describe("verified"), color: "var(--success-color, #16814c)" };
+  if (record.scope === "metadata") return { label: describe("metadataVerified"), color: warning };
+  return { label: describe("scopeOnly", record.scope), color: warning };
 }

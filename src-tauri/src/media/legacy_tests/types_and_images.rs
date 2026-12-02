@@ -212,3 +212,20 @@ fn parse_formats_does_not_set_image_url_for_video_audio_items() {
     assert!(!formats[1].has_video);
     assert!(formats[1].has_audio);
 }
+
+#[test]
+fn xiaohongshu_note_url_preserves_the_media_type_and_selected_source() {
+    let url="https://www.xiaohongshu.com/explore/fixture";
+    let data=serde_json::json!({"extractor_key":"Xiaohongshu","_is_xiaohongshu_gallery":false,
+        "formats":[{"format_id":"video-h264-0","url":"https://v.xhscdn.com/video.mp4","height":720,"ext":"mp4","vcodec":"avc1"}],
+        "thumbnails":[{"url":"https://p.xhscdn.com/cover.png"}]});
+    let result=probe_result::parse(data,url,MediaPlatform::Xiaohongshu,false,false).unwrap();
+    assert_eq!(result.media_type,MediaType::Video);
+    assert_eq!(result.formats.len(),1);
+    assert!(result.formats[0].audio_unknown && !result.formats[0].requires_ffmpeg);
+    assert_eq!(result.formats[0].url.as_deref(),Some("https://v.xhscdn.com/video.mp4"));
+    let gallery=serde_json::json!({"_is_xiaohongshu_gallery":true,"formats":[{"format_id":"image-0","ext":"heic","vcodec":"none","acodec":"none","url":"https://p.xhscdn.com/note.heic"}]});
+    let result=probe_result::parse(gallery,url,MediaPlatform::Xiaohongshu,false,false).unwrap();
+    assert_eq!(result.media_type,MediaType::Gallery);
+    assert_eq!(result.formats[0].image_url.as_deref(),Some("https://p.xhscdn.com/note.heic"));
+}

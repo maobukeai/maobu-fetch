@@ -1,11 +1,10 @@
 //! 123云盘 (123pan) 公开分享解析与直链获取模块。
 //!
-//! 支持 `123pan.com/s/xxxx`、`123pan.cn`、`123684.com`、`*.share.123pan.cn/123pan/xxxx` 等分享链接，
-//! 支持公开分享免登录解析、多层目录递归展开与 32 线程满载多并发下载。
+//! 识别个人分享域和企业分享子域，按分享权限读取公开目录和原文件。
 
-use regex::Regex;
 use std::collections::HashMap;
-use std::sync::LazyLock;
+#[path = "pan123/attachment.rs"]
+mod attachment;
 #[path = "pan123/listing.rs"]
 mod listing;
 
@@ -13,11 +12,6 @@ pub const PAN123_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 pub const PAN123_API_BASE: &str = "https://www.123684.com/api";
-
-static RE_PAN123_URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?(?:123pan\.(?:com|cn)|123684\.com|123952\.com)(?:/s/|/123pan/|/)([a-zA-Z0-9_-]+)(?:\.html)?(?:\?[^\s#]*)?")
-        .expect("RE_PAN123_URL regex compile")
-});
 
 #[path = "pan123/models.rs"]
 mod models;
@@ -31,24 +25,39 @@ pub struct ParsedPan123Url {
 }
 
 pub fn parse_pan123_url(raw: &str) -> Option<ParsedPan123Url> {
-    let parsed = url::Url::parse(raw).ok()?;
+    let cleaned = raw
+        .trim()
+        .trim_end_matches(['，', '。', '；', '、', '！', '？', '）', ')', '】', '》', '”', '’']);
+    let parsed = url::Url::parse(cleaned).ok()?;
     let host = parsed.host_str()?.to_ascii_lowercase();
-    if !is_pan123_host(&host) {
+    if !matches!(parsed.scheme(), "https" | "http")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !is_pan123_host(&host)
+    {
         return None;
     }
 
     let path_segments: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
     let last_seg = path_segments.last()?;
     let share_key = last_seg.trim_end_matches(".html").to_string();
-    if share_key.is_empty() {
+    if share_key.is_empty()
+        || !share_key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
         return None;
     }
 
     let mut pass_code = None;
     for (k, v) in parsed.query_pairs() {
-        if (k == "pwd" || k == "p" || k == "passcode" || k == "SharePwd") && !v.is_empty() {
-            pass_code = Some(v.to_string());
-            break;
+        if k == "pwd" || k == "p" || k == "passcode" || k == "SharePwd" {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                pass_code = Some(trimmed.to_string());
+                break;
+            }
         }
     }
 
@@ -61,7 +70,20 @@ pub fn parse_pan123_url(raw: &str) -> Option<ParsedPan123Url> {
 
 pub fn is_pan123_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host.contains("123pan") || host.contains("123684") || host.contains("123952")
+    [
+        "123pan.com",
+        "123pan.cn",
+        "123684.com",
+        "123865.com",
+        "123952.com",
+    ]
+    .into_iter()
+    .any(|domain| {
+        host == domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    })
 }
 
 pub async fn inspect_pan123_share(
@@ -107,8 +129,12 @@ async fn inspect_pan123_share_impl(
     let parsed =
         parse_pan123_url(share_url).ok_or_else(|| "无法识别的 123云盘分享链接".to_string())?;
     let effective_pwd = pass_code
+        .filter(|value| !value.trim().is_empty())
         .map(|s| s.to_string())
         .or(parsed.pass_code.clone());
+    let mut referer = url::Url::parse(share_url).map_err(|_| "无法识别的 123云盘分享链接")?;
+    referer.set_query(None);
+    referer.set_fragment(None);
 
     let mut source = listing::Pan123Source {
         context: crate::cloud_pagination::Context::new(
@@ -121,7 +147,7 @@ async fn inspect_pan123_share_impl(
         .with_network(network.clone()),
         share_key: &parsed.share_key,
         password: effective_pwd.as_deref().unwrap_or(""),
-        referer: share_url,
+        referer: referer.as_str(),
     };
     let entries = match crate::cloud_pagination::collect(&mut source, "0").await {
         Ok(entries) => entries,
@@ -245,7 +271,7 @@ async fn resolve_pan123_file_impl(
     token_or_cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<Pan123DirectUrlResult, String> {
-    let client = network;
+    let client = network.without_redirects();
 
     let api_url = format!("{}/share/download/info", PAN123_API_BASE);
 
@@ -275,12 +301,14 @@ async fn resolve_pan123_file_impl(
                 let scoped =
                     crate::media_cookies::header_for_url(cred_trim, PAN123_API_BASE, &api_url);
                 if let Some(tok) = scoped.split(';').find_map(|p| {
-                    let p_trim = p.trim();
-                    if p_trim.starts_with("token=") || p_trim.starts_with("authorization=") {
-                        Some(p_trim.split('=').nth(1)?.trim())
-                    } else {
-                        None
+                    let (name, value) = p.trim().split_once('=')?;
+                    if !name.eq_ignore_ascii_case("token")
+                        && !name.eq_ignore_ascii_case("authorization")
+                    {
+                        return None;
                     }
+                    let token = value.trim().strip_prefix("Bearer ").unwrap_or(value.trim());
+                    (!token.is_empty()).then_some(token)
                 }) {
                     req = req.header("Authorization", format!("Bearer {tok}"));
                 }
@@ -302,6 +330,9 @@ async fn resolve_pan123_file_impl(
 
     let code = json_val.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
     if code == 5112 {
+        #[cfg(target_os = "android")]
+        return Err("这个 123 云盘分享要求登录或付费权限。请返回链接，点“在分享页中选择下载”，在 123 云盘官方页面登录有权限的账号后重试。".into());
+        #[cfg(not(target_os = "android"))]
         return Err("123云盘提示：该分享设置了【仅限登录或付费用户下载】。如需下载受限分享，请在【设置 -> 平台凭证管理】中添加 123云盘 Token/Cookie，或测试公开免登录分享。".to_string());
     }
 
@@ -315,14 +346,14 @@ async fn resolve_pan123_file_impl(
         .get("data")
         .and_then(|d| d.get("DownloadURL"))
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "123云盘未返回 DownloadURL 直链".to_string())?
-        .to_string();
+        .ok_or_else(|| "123云盘未返回 DownloadURL 直链".to_string())?;
+    let dlink = attachment::verify(dlink, size, network).await?;
 
     let mut headers = HashMap::new();
     headers.insert("User-Agent".to_string(), PAN123_USER_AGENT.to_string());
     headers.insert(
         "Referer".to_string(),
-        format!("https://www.123pan.com/s/{}", share_key),
+        attachment::REFERER.to_string(),
     );
 
     Ok(Pan123DirectUrlResult {
@@ -357,5 +388,37 @@ mod tests {
             .unwrap();
         assert_eq!(p2.host, "1683912.share.123pan.cn");
         assert_eq!(p2.share_key, "z3h9-rtFzh");
+
+        let p3 = parse_pan123_url("  https://www.123pan.com/s/Abcd-Efgh.html?pwd=xy12。 ").unwrap();
+        assert_eq!(p3.share_key, "Abcd-Efgh");
+        assert_eq!(p3.pass_code.as_deref(), Some("xy12"));
+    }
+
+    #[test]
+    fn accepts_publisher_alias_and_rejects_untrusted_hosts_or_urls() {
+        let input = "https://www.123865.com/s/DkxzVv-BwJVh?pwd=demo";
+        let alias = parse_pan123_url(input).unwrap();
+        assert_eq!(alias.share_key, "DkxzVv-BwJVh");
+        assert_eq!(alias.pass_code.as_deref(), Some("demo"));
+        assert_eq!(
+            crate::media_platforms::detect_platform(input),
+            crate::media_platforms::MediaPlatform::Pan123
+        );
+        assert!(parse_pan123_url("https://www.123952.com/s/existing").is_some());
+        for invalid in [
+            "https://123pan.com.evil.test/s/share",
+            "https://unrelated123865.com/s/share",
+            "https://123pan.evil.test/s/share",
+            "https://login@www.123865.com/s/share",
+            "https://www.123865.com:8443/s/share",
+            "ftp://www.123865.com/s/share",
+            "https://www.123865.com/s/%0Ainvalid",
+        ] {
+            assert!(parse_pan123_url(invalid).is_none(), "accepted {invalid}");
+        }
+        assert_eq!(
+            crate::media_platforms::detect_platform("https://123pan.com.evil.test/s/share"),
+            crate::media_platforms::MediaPlatform::Unknown
+        );
     }
 }

@@ -4,6 +4,43 @@ use super::{
     harness::Harness,
 };
 
+pub(super) async fn retry_and_replace_url_preserve_user_selection(app: &AppHandle) {
+    let fixture = Fixture::new(Mode::Good).await;
+    let harness = Harness::new(app, None).await;
+    let mut task = harness.queued_task(&fixture, 1).await;
+    task.status = TaskStatus::Failed;
+    task.url = "https://first.example/file".into();
+    task.final_url = Some("https://first.example/resolved".into());
+    task.etag = Some("original".into());
+    task.headers = HashMap::from([
+        ("Authorization".into(), "synthetic".into()),
+        ("User-Agent".into(), "Test".into()),
+    ]);
+    let selection = crate::models::MediaSelection {
+        format_id: Some("audio-only".into()),
+        subtitles: vec!["zh".into()],
+        ..Default::default()
+    };
+    task.media = Some(crate::models::MediaSelection {
+        url: Some("https://first.example/expired".into()),
+        ..selection.clone()
+    });
+    harness.manager.store.upsert_task(&task).await.unwrap();
+    harness.manager.action(&task.id, "retry").await.unwrap();
+    let retried = harness.row(&task.id).await;
+    assert_eq!(retried.media.as_ref(), Some(&selection));
+    let target = "https://second.example/file";
+    assert!(harness.manager.refresh_url(&task.id, "magnet:?xt=invalid", None).await.is_err());
+    let refreshed = harness.manager.refresh_url(&task.id, target, None).await.unwrap();
+    assert_eq!(refreshed.status, TaskStatus::Paused);
+    assert_eq!(refreshed.etag, task.etag);
+    assert_eq!(refreshed.url, target);
+    assert_eq!(refreshed.final_url, None);
+    assert_eq!(refreshed.headers.len(), 1);
+    assert!(refreshed.headers.contains_key("User-Agent"));
+    harness.manager.shutdown_bt().await.unwrap();
+}
+
 pub(super) async fn bt_lifecycle_and_background_seeding(app: &AppHandle) {
     eprintln!("native manager: real BT lifecycle and background seeding slot isolation");
     let harness = Harness::new(app, None).await;

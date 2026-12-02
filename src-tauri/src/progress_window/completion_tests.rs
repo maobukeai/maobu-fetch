@@ -1,7 +1,7 @@
 use super::{
     completions::RETENTION, layout::placement_with_completions, state::Cache, tests::task,
 };
-use crate::models::{AppSettings, BtRuntimeStatus, TaskKind, TaskStatus};
+use crate::models::{AppSettings, BtRuntimeStatus, CompletionNoticeMode, TaskKind, TaskStatus};
 use std::time::{Duration, Instant};
 
 fn done(cache: &mut Cache, id: usize, now: Instant) {
@@ -11,9 +11,16 @@ fn done(cache: &mut Cache, id: usize, now: Instant) {
     cache.update_at(&completed, now);
 }
 
+fn fallback_settings() -> AppSettings {
+    AppSettings {
+        completion_notice_mode: CompletionNoticeMode::System,
+        ..Default::default()
+    }
+}
+
 fn initialized() -> Cache {
     let mut cache = Cache::default();
-    cache.initialize(Vec::new(), &AppSettings::default());
+    cache.initialize(Vec::new(), &fallback_settings());
     cache
 }
 
@@ -22,7 +29,7 @@ fn completed_history_and_unknown_terminal_events_do_not_create_notices() {
     let mut cache = Cache::default();
     cache.initialize(
         vec![task(1, TaskStatus::Completed)],
-        &AppSettings::default(),
+        &fallback_settings(),
     );
     cache.update(&task(1, TaskStatus::Completed));
     cache.update(&task(2, TaskStatus::Completed));
@@ -40,7 +47,7 @@ fn completion_during_initial_read_survives_without_resurrecting_active_history()
             task(1, TaskStatus::Downloading),
             task(2, TaskStatus::Completed),
         ],
-        &AppSettings::default(),
+        &fallback_settings(),
     );
     assert_eq!(cache.snapshot().total_count, 0);
     assert_eq!(cache.snapshot().completed_count, 1);
@@ -162,11 +169,11 @@ fn disabled_window_clears_notices_and_does_not_replay_finishes_on_enable() {
     cache.update_at(&task(2, TaskStatus::Downloading), now);
     cache.preferences(&AppSettings {
         progress_window_enabled: false,
-        ..Default::default()
+        ..fallback_settings()
     });
     cache.update_at(&task(2, TaskStatus::Completed), Instant::now());
     assert_eq!(cache.snapshot().completed_count, 0);
-    cache.preferences(&AppSettings::default());
+    cache.preferences(&fallback_settings());
     assert!(!cache.should_show());
 }
 
@@ -177,12 +184,12 @@ fn late_interaction_on_an_empty_or_disabled_window_cannot_pause_a_future_complet
         if disabled {
             cache.preferences(&AppSettings {
                 progress_window_enabled: false,
-                ..Default::default()
+                ..fallback_settings()
             });
         }
         cache.set_interacting(true, Instant::now());
         if disabled {
-            cache.preferences(&AppSettings::default());
+            cache.preferences(&fallback_settings());
         }
         done(&mut cache, 1, Instant::now());
         assert!(cache.completion_deadline().is_some());
@@ -340,4 +347,25 @@ fn completed_only_sizing_preserves_other_modes_and_small_work_area_bounds() {
     assert!(bounded.x >= -100 && bounded.y >= -100);
     assert!(i64::from(bounded.x) + i64::from(bounded.width) <= 100);
     assert!(i64::from(bounded.y) + i64::from(bounded.height) <= 100);
+}
+
+#[test]
+fn desktop_completion_mode_suppresses_duplicate_progress_window_completions() {
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    cache.initialize(Vec::new(), &AppSettings::default());
+    done(&mut cache, 1, now);
+    assert_eq!(cache.snapshot().completed_count, 0);
+    assert!(!cache.should_show());
+
+    cache.preferences(&fallback_settings());
+    done(&mut cache, 2, now);
+    assert_eq!(cache.snapshot().completed_count, 1);
+    assert!(cache.set_revealed(true));
+    assert!(cache.should_show());
+
+    cache.preferences(&AppSettings::default());
+    assert_eq!(cache.snapshot().completed_count, 0);
+    assert!(!cache.snapshot().revealed);
+    assert!(!cache.should_show());
 }

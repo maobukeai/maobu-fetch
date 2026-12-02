@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -13,7 +13,12 @@ test("Extension build is cwd-independent and never deploys into installed APPDAT
   await mkdir(path.join(installed, "src"), { recursive: true });
   await writeFile(path.join(installed, "manifest.json"), "KEEP_INSTALLED_MANIFEST");
   await writeFile(path.join(installed, "src", "landisk-injected.js"), "KEEP_INSTALLED_SCRIPT");
-  const extensionRoot = fileURLToPath(new URL("../", import.meta.url));
+  const source = fileURLToPath(new URL("../", import.meta.url));
+  const extensionRoot = path.join(temp, "source");
+  await mkdir(extensionRoot);
+  for (const name of ["build.mjs", "manifest.json", "src"]) {
+    await cp(path.join(source, name), path.join(extensionRoot, name), { recursive: true });
+  }
   await promisify(execFile)(process.execPath, [path.join(extensionRoot, "build.mjs")], {
     cwd: temp, env: { ...process.env, APPDATA: temp },
   });

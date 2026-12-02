@@ -6,6 +6,40 @@ pub(super) async fn douyin(
     effective_url: &str,
 ) -> Result<Value, String> {
     let client = session.client;
+    #[cfg(not(target_os = "android"))]
+    if session.cookie.is_none() {
+        let detail = if is_douyin_live(effective_url) {
+            crate::media_platforms::fetch_douyin_public_live(effective_url, client)
+                .await
+                .map(|detail| convert_douyin_live_to_yt_dlp_json(&detail))
+        } else if let Some(id) = extract_douyin_aweme_id(effective_url) {
+            crate::media_platforms::fetch_douyin_public_work(
+                session.app,
+                effective_url,
+                &id,
+                client,
+                session.proxy_address,
+                session.cancel,
+            )
+            .await
+            .map(|detail| convert_douyin_aweme_to_yt_dlp_json(&detail))
+        } else {
+            return session.yt_dlp(effective_url).await;
+        };
+        match detail {
+            Ok(mut value) => {
+                value["webpage_url"] = Value::String(effective_url.to_owned());
+                return Ok(value);
+            }
+            Err(error)
+                if error.starts_with("DOUYIN_EMPTY:")
+                    && resolve_yt_dlp(session.app, session.settings).is_some() =>
+            {
+                return session.yt_dlp(effective_url).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
     let native_target = if is_douyin_live(effective_url) {
         "https://live.douyin.com/"
     } else {
@@ -86,6 +120,9 @@ pub(super) async fn twitter(
     effective_url: &str,
 ) -> Result<Value, String> {
     let client = session.client;
+    if session.cookie.is_some() {
+        return session.yt_dlp(effective_url).await;
+    }
     let cookie = session.cookie;
     let referer = session.referer;
     let user_agent = session.user_agent;
@@ -232,27 +269,29 @@ pub(super) async fn xiaohongshu(
     session: &ProbeSession<'_>,
     effective_url: &str,
 ) -> Result<Value, String> {
-    let client = session.client;
-    let cookie = session.cookie;
-    let referer = session.referer;
-    let user_agent = session.user_agent;
-    match crate::media_platforms::fetch_xiaohongshu_note_detail_with_client(
-        effective_url,
-        cookie,
-        referer,
-        user_agent,
-        client,
-    )
-    .await
-    {
-        Ok(mut json) => {
-            json["webpage_url"] = Value::String(effective_url.to_owned());
-            tracing::info!(url = %effective_url, "小红书直连解析成功，跳过 yt-dlp 调用");
-            Ok(json)
-        }
-        Err(err) => {
-            tracing::warn!(url = %effective_url, error = %err, "小红书直连解析未命中或失败，回退到 yt-dlp 流程");
-            session.yt_dlp(effective_url).await
+    let result = xiaohongshu_metadata(session, effective_url).await;
+    match result {
+        Err(reason) if reason == crate::media_platforms::XHS_ACCESS =>
+            Err(format!("MEDIA_ACCESS_REQUIRED: {reason}")),
+        result => result,
+    }
+}
+
+async fn xiaohongshu_metadata(session: &ProbeSession<'_>, effective_url: &str) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    if session.cookie.is_none() {
+        // The normal international share uses a browser view for anonymous access.
+        // An explicit access denial is returned immediately to the account fallback.
+        let guest = Box::pin(crate::media_platforms::probe_rednote_guest(
+            session.app, session.source_url, session.proxy_address, session.cancel,
+        )).await?;
+        if let Some(note) = guest {
+            return Ok(note);
         }
     }
+    let context = session.cloud_context()?;
+    crate::media_platforms::inspect_xhs_share(
+        &context, effective_url, session.cookie,
+        session.user_agent.unwrap_or(crate::media_platforms::XHS_DESKTOP_UA),
+    ).await
 }

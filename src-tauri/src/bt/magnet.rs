@@ -20,9 +20,38 @@ pub struct MagnetInfo {
     pub trackers: Vec<String>,
 }
 
-/// 解析 magnet URI。`input` 前后空白会被去除。
-pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
+/// 清理用户粘贴磁力链接时的首尾空白与末尾中文/句子标点（保留 `[javdb.com]`、中文名等合法内容）。
+pub fn clean_magnet_input(input: &str) -> String {
     let trimmed = input.trim();
+    trimmed
+        .trim_end_matches(['。', '，', '；', '、', '！', '？', '”', '’', '》', '】', '）'])
+        .trim()
+        .to_string()
+}
+
+/// 规范化磁力链接：校验 `xt=urn:btih:...`、统一小写 `magnet:` scheme、安全百分号编码 `dn` 与 `tr`，
+/// 兼容上游 `librqbit` 的大小写敏感匹配与特殊字符输入。
+pub fn normalize_magnet_uri(input: &str) -> Result<String, String> {
+    let cleaned = clean_magnet_input(input);
+    let info = parse_magnet(&cleaned)?;
+    let mut out = format!("magnet:?xt=urn:btih:{}", info.info_hash);
+    if let Some(dn) = info.display_name.as_deref().filter(|s| !s.is_empty()) {
+        let enc: String = url::form_urlencoded::byte_serialize(dn.as_bytes()).collect();
+        out.push_str("&dn=");
+        out.push_str(&enc);
+    }
+    for tr in &info.trackers {
+        let enc: String = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect();
+        out.push_str("&tr=");
+        out.push_str(&enc);
+    }
+    Ok(out)
+}
+
+/// 解析 magnet URI。`input` 前后空白及粘贴尾随中文标点会被清理。
+pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
+    let cleaned = clean_magnet_input(input);
+    let trimmed = cleaned.as_str();
     let (scheme, rest) = trimmed
         .split_once(':')
         .ok_or_else(|| "磁力链接缺少 scheme，正确格式为 magnet:?xt=urn:btih:…".to_string())?;
@@ -253,5 +282,23 @@ mod tests {
         let magnet = format!("magnet:?xt=urn:btih:{HEX_HASH}&dn=%ZZok");
         let info = parse_magnet(&magnet).unwrap();
         assert_eq!(info.display_name.as_deref(), Some("%ZZok"));
+    }
+
+    #[test]
+    fn normalizes_uppercase_scheme_brackets_cjk_and_trailing_punctuation() {
+        let raw = "  MAGNET:?xt=urn:btih:F6F04FD0892F7F4DC4B8DFEA3B6F2B6690BF9925&dn=[javdb.com]SONE-454-UC.torrent.无码破解。 ";
+        let info = parse_magnet(raw).unwrap();
+        assert_eq!(info.info_hash, "f6f04fd0892f7f4dc4b8dfea3b6f2b6690bf9925");
+        assert_eq!(
+            info.display_name.as_deref(),
+            Some("[javdb.com]SONE-454-UC.torrent.无码破解")
+        );
+        let normalized = normalize_magnet_uri(raw).unwrap();
+        assert!(normalized.starts_with("magnet:?xt=urn:btih:f6f04fd0892f7f4dc4b8dfea3b6f2b6690bf9925"));
+        let parsed = librqbit::Magnet::parse(&normalized).unwrap();
+        assert_eq!(
+            parsed.as_id20().unwrap().as_string(),
+            "f6f04fd0892f7f4dc4b8dfea3b6f2b6690bf9925"
+        );
     }
 }

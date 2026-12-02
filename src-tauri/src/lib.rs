@@ -10,12 +10,17 @@ pub(crate) mod cloud_request;
 mod deep_link;
 mod desktop_completion;
 pub mod file_assoc;
+mod fxembed;
+mod lan_drop;
 mod logging;
+#[path = "../../mobile/native/src/live_flv.rs"]
+mod live_flv;
 pub mod m3u8;
 mod manager;
 mod media;
 mod media_cookies;
 pub mod media_protocol;
+mod http_preview_player;
 // 纯 Rust 实现的 fragmented MP4 合并器。
 // 用于 Twitter/X 等平台：yt-dlp 在没有 FFmpeg 时下载视频和音频为两个独立的 fMP4 文件，
 // 本模块将其合并为单个 fMP4 文件（视频 track_id=1 + 音频 track_id=2），
@@ -209,12 +214,24 @@ async fn tasks_export(path: String, manager: State<'_, SharedManager>) -> Result
 }
 
 #[tauri::command]
+async fn tasks_export_portable(path: String, manager: State<'_, SharedManager>) -> Result<task_transfer::portable_tasks::Counts, String> {
+    task_transfer::export_portable_file(&path, &manager.list().await?).await
+}
+
+#[tauri::command]
 async fn tasks_import(
     path: String,
     destination: String,
     manager: State<'_, SharedManager>,
 ) -> Result<Vec<DownloadTask>, String> {
     manager.inner().import_tasks(&path, &destination).await
+}
+
+#[tauri::command]
+async fn tasks_import_report(path: String, destination: String, manager: State<'_, SharedManager>) -> Result<serde_json::Value, String> {
+    let report = manager.inner().import_task_file(&path, &destination).await?;
+    Ok(serde_json::json!({"task_count": report.tasks.len(), "skipped_tasks": report.skipped_tasks,
+        "failed_tasks": report.failed_tasks}))
 }
 
 /// Task 27.2：导出完整备份。
@@ -372,9 +389,12 @@ async fn task_refresh_url(
     id: String,
     new_url: String,
     headers: Option<std::collections::HashMap<String, String>>,
+    header_updates: Option<std::collections::HashMap<String, String>>,
     manager: State<'_, SharedManager>,
 ) -> Result<DownloadTask, String> {
-    manager.refresh_url(&id, &new_url, headers).await
+    manager
+        .refresh_url_with_header_updates(&id, &new_url, headers, header_updates)
+        .await
 }
 
 #[tauri::command]
@@ -450,9 +470,10 @@ async fn task_verify(id: String, manager: State<'_, SharedManager>) -> Result<St
 #[tauri::command]
 async fn task_precheck(
     request: PrecheckRequest,
+    lookup_media: Option<bool>,
     manager: State<'_, SharedManager>,
 ) -> Result<PrecheckResult, String> {
-    manager.precheck(request).await
+    manager.precheck(request,lookup_media.unwrap_or(true)).await
 }
 
 /// 检测新任务是否与已有任务重复（Task 10）。
@@ -563,7 +584,8 @@ async fn cache_inspect(
     manager: State<'_, SharedManager>,
 ) -> Result<CacheInspectResult, String> {
     let app_data_dir = portable::resolve_data_dir(&app);
-    cache::inspect_cache(&app_data_dir, &manager.store).await
+    let download_dir = manager.settings().await.download_dir;
+    cache::inspect_cache(&app_data_dir, std::path::Path::new(&download_dir), &manager.store).await
 }
 
 #[tauri::command]
@@ -572,7 +594,8 @@ async fn cache_clear(
     manager: State<'_, SharedManager>,
 ) -> Result<CacheClearResult, String> {
     let app_data_dir = portable::resolve_data_dir(&app);
-    cache::clear_cache(&app_data_dir, &manager.store).await
+    let download_dir = manager.settings().await.download_dir;
+    cache::clear_cache(&app_data_dir, std::path::Path::new(&download_dir), &manager.store).await
 }
 
 #[tauri::command]
@@ -612,16 +635,7 @@ pub(crate) async fn resolve_media_credentials(
         Ok(Some(credential)) => credential,
         _ => return (cookie, referer, user_agent),
     };
-    let merged_cookie = cookie.or_else(|| {
-        if stored.cookie.is_empty() {
-            None
-        } else {
-            Some(stored.cookie.clone())
-        }
-    });
-    let merged_referer = referer.or(stored.referer);
-    let merged_user_agent = user_agent.or(stored.user_agent);
-    (merged_cookie, merged_referer, merged_user_agent)
+    bridge::merge_probe_credentials(cookie,referer,user_agent,Some(&stored))
 }
 
 #[tauri::command]
@@ -634,30 +648,82 @@ async fn media_probe(
     app: tauri::AppHandle,
     manager: State<'_, SharedManager>,
 ) -> Result<MediaProbeResult, String> {
-    // Task 46：前端显式传入的凭证优先；缺失时回退到数据库按域名存储的凭证。
-    // 解密失败（换机器/密文损坏）时安全降级为"无凭证"，不阻塞 probe。
-    let (cookie, referer, user_agent) =
-        resolve_media_credentials(&url, cookie, referer, user_agent, &manager.store).await;
-    if include_collection.unwrap_or(false) {
-        return media::probe_collection(
-            &app,
-            &manager.settings().await,
-            &url,
-            cookie.as_deref(),
-            referer.as_deref(),
-            user_agent.as_deref(),
-        )
-        .await;
-    }
-    media::probe(
-        &app,
+    media::guest::probe_with_store(&app, &manager.settings().await, &url, (cookie, referer, user_agent),
+        include_collection.unwrap_or(false), &manager.store).await
+}
+
+#[tauri::command]
+async fn telegram_scan(
+    input: serde_json::Value,
+    manager: State<'_, SharedManager>,
+) -> Result<serde_json::Value, String> {
+    let client = manager::build_client_with_redirect_policy(
         &manager.settings().await,
-        &url,
-        cookie.as_deref(),
-        referer.as_deref(),
-        user_agent.as_deref(),
-    )
-    .await
+        reqwest::redirect::Policy::none(),
+    )?;
+    media_platforms::telegram::scan(&client, &input).await
+}
+
+mod telegram_web;
+
+#[tauri::command]
+async fn telegram_web_open(
+    message_url: String,
+    app: tauri::AppHandle,
+    manager: State<'_, SharedManager>,
+) -> Result<String, String> {
+    telegram_web::open(&app, manager.inner(), &message_url).await
+}
+
+#[tauri::command]
+fn telegram_web_status(session_id: String) -> Result<telegram_web::CaptureStatus, String> {
+    telegram_web::status(&session_id)
+}
+
+#[tauri::command]
+async fn telegram_web_accept(
+    session_id: String,
+    manager: State<'_, SharedManager>,
+) -> Result<DownloadTask, String> {
+    telegram_web::accept(manager.inner(), &session_id).await
+}
+
+#[tauri::command]
+fn telegram_web_close(session_id: String, app: tauri::AppHandle) -> Result<(), String> {
+    telegram_web::close(&app, &session_id)
+}
+
+#[tauri::command]
+fn lan_drop_interfaces() -> Vec<String> {
+    lan_drop::list_interfaces()
+}
+
+#[tauri::command]
+async fn lan_drop_start(
+    bind_ip: String,
+    links: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<lan_drop::LanDropSession, String> {
+    lan_drop::start(app, &bind_ip, links).await
+}
+
+#[tauri::command]
+fn lan_drop_update_links(links: Vec<String>) -> Result<Vec<String>, String> {
+    lan_drop::update_links(links)
+}
+
+#[tauri::command]
+fn lan_drop_stop() {
+    lan_drop::stop();
+}
+
+/// Explicit third-party lookup from the local new-task dialog. No request credentials are accepted.
+#[tauri::command]
+async fn media_probe_fxembed(
+    post_id: String,
+    manager: State<'_, SharedManager>,
+) -> Result<MediaProbeResult, String> {
+    fxembed::probe(&post_id, &manager.settings().await).await
 }
 
 /// Task 37.1：识别 URL 所属媒体平台。
@@ -1327,6 +1393,18 @@ async fn platform_compatibility_get(
     manager: State<'_, SharedManager>,
 ) -> Result<Option<PlatformCompatibility>, String> {
     manager.store.platform_compatibility_get(&platform).await
+}
+
+/// 按需单平台验证（仅用户手动点击触发，绝不后台静默扫描）。
+#[tauri::command]
+async fn platform_compatibility_verify(
+    platform: String,
+    app: tauri::AppHandle,
+    manager: State<'_, SharedManager>,
+) -> Result<PlatformCompatibility, String> {
+    let updated = manager.store.verify_platform_on_demand(&platform).await?;
+    let _ = app.emit("platform-compatibility-updated", &updated);
+    Ok(updated)
 }
 
 /// Task 46：返回 ISO 8601 UTC 时间字符串（如 `2026-07-20T10:30:00Z`）。
@@ -2416,6 +2494,9 @@ async fn cli_action(store: &Arc<Store>, id: &str, action: &str) -> Result<(), St
 
     match action {
         "pause" => {
+            if task.status == models::TaskStatus::Completed {
+                return Ok(());
+            }
             task.status = models::TaskStatus::Paused;
             task.speed = 0;
             task.eta_seconds = None;
@@ -2430,6 +2511,7 @@ async fn cli_action(store: &Arc<Store>, id: &str, action: &str) -> Result<(), St
             } else {
                 models::TaskStatus::Queued
             };
+            task.completed_at = None;
             task.error = None;
             task.active_connections = 0;
         }
@@ -2455,17 +2537,7 @@ async fn cli_remove(store: &Arc<Store>, id: &str, delete_file: bool) -> Result<(
             bt::delete_task_files(&task).await?;
         }
     } else if delete_file {
-        if !manager::is_safe_path_component(&task.file_name) {
-            return Err("任务文件名无效，未删除文件".into());
-        }
-        let path = PathBuf::from(&task.destination).join(&task.file_name);
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("删除任务文件失败，任务记录已保留：{error}")),
-        }
-        manager::clear_task_parts(&task, store).await?;
-        media::cleanup_task_workspace(&task).await?;
+        manager::delete_http_task_files(&task, store).await?;
     }
 
     store.remove_task(id).await?;
@@ -2849,6 +2921,17 @@ async fn pikpak_resolve_file(
     .await
 }
 
+async fn cloud_share_credential(
+    manager: &SharedManager,
+    supplied: Option<String>,
+    domain: &str,
+) -> Option<String> {
+    if let Some(value) = supplied.filter(|value| !value.trim().is_empty()) {
+        return Some(value);
+    }
+    manager.store.media_credential_get_matching(domain).await.ok().flatten().map(|credential| credential.cookie)
+}
+
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn quark_inspect_share(
@@ -2856,24 +2939,18 @@ async fn quark_inspect_share(
     pass_code: Option<String>,
     passCode: Option<String>,
     cookie: Option<String>,
+    allow_visible: Option<bool>,
     manager: State<'_, SharedManager>,
 ) -> Result<quark::QuarkShareInfo, String> {
     let network = cloud_network(manager.inner()).await?;
     let effective_pass_code = pass_code.or(passCode);
-    let mut effective_cookie = cookie;
-    if effective_cookie.as_deref().unwrap_or("").trim().is_empty() {
-        if let Ok(Some(cred)) = manager
-            .store
-            .media_credential_get_matching("pan.quark.cn")
-            .await
-        {
-            if !cred.cookie.trim().is_empty() {
-                effective_cookie = Some(cred.cookie);
-            }
-        }
-    }
-    quark::inspect_quark_share_with_context(&url, effective_pass_code, effective_cookie, &network)
-        .await
+    cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), cookie, "pan.quark.cn"),
+        |credential| quark::inspect_quark_share_for_selection(
+            &url, effective_pass_code.clone(), credential, &network, allow_visible.unwrap_or(false),
+        ),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -2886,33 +2963,45 @@ async fn quark_resolve_file(
     shareFidToken: Option<String>,
     stoken: Option<String>,
     cookie: Option<String>,
+    allow_save: Option<bool>,
+    allowSave: Option<bool>,
+    track_refresh: Option<bool>,
+    pass_code: Option<String>,
+    expected_size: Option<u64>,
     manager: State<'_, SharedManager>,
 ) -> Result<quark::QuarkDirectUrlResult, String> {
     let network = cloud_network(manager.inner()).await?;
     let effective_pwd_id = pwd_id.or(pwdId).ok_or("缺少 pwd_id")?;
     let effective_fid = fid.ok_or("缺少 fid")?;
     let effective_share_fid_token = share_fid_token.or(shareFidToken);
-    let mut effective_cookie = cookie;
-    if effective_cookie.as_deref().unwrap_or("").trim().is_empty() {
-        if let Ok(Some(cred)) = manager
-            .store
-            .media_credential_get_matching("pan.quark.cn")
+    let allow_save = allow_save.or(allowSave).unwrap_or(false);
+    let supplied_credential = cookie.as_deref().is_some_and(|value| !value.trim().is_empty());
+    let refresh = track_refresh.unwrap_or(false).then_some(quark::QuarkRefreshOptions {
+        pass_code: pass_code.as_deref(),
+        expected_size,
+    });
+    let (id, file, token, share, network) = (
+        effective_pwd_id.as_str(), effective_fid.as_str(),
+        effective_share_fid_token.as_deref(), stoken.as_deref(), &network,
+    );
+    let mut direct = cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), cookie, "pan.quark.cn"),
+        |credential| async move {
+            quark::resolve_quark_file_with_refresh(
+                id, file, token, share, credential.as_deref(), allow_save, refresh, network,
+            )
             .await
-        {
-            if !cred.cookie.trim().is_empty() {
-                effective_cookie = Some(cred.cookie);
-            }
-        }
-    }
-    quark::resolve_quark_file_with_context(
-        &effective_pwd_id,
-        &effective_fid,
-        effective_share_fid_token.as_deref(),
-        stoken.as_deref(),
-        effective_cookie.as_deref(),
-        &network,
+        },
     )
-    .await
+    .await?;
+    // A credential supplied only for this request cannot be replaced automatically by an unrelated vault entry.
+    if supplied_credential
+        && direct.cloud_refresh.as_ref().and_then(|meta| meta.quark.as_ref())
+            .is_some_and(|meta| meta.used_account)
+    {
+        direct.cloud_refresh = None;
+    }
+    Ok(direct)
 }
 
 #[tauri::command]
@@ -2926,23 +3015,12 @@ async fn baidupan_inspect_share(
 ) -> Result<baidupan::BaiduShareInfo, String> {
     let network = cloud_network(manager.inner()).await?;
     let effective_pass_code = pass_code.or(passCode);
-    let mut effective_cookie = cookie;
-    if effective_cookie.as_deref().unwrap_or("").trim().is_empty() {
-        if let Ok(Some(cred)) = manager
-            .store
-            .media_credential_get_matching("pan.baidu.com")
-            .await
-        {
-            if !cred.cookie.trim().is_empty() {
-                effective_cookie = Some(cred.cookie);
-            }
-        }
-    }
-    baidupan::inspect_baidu_share_with_context(
-        &url,
-        effective_pass_code.as_deref(),
-        effective_cookie.as_deref(),
-        &network,
+    let (url, pass, network) = (url.as_str(), effective_pass_code.as_deref(), &network);
+    cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), cookie, "pan.baidu.com"),
+        |credential| async move {
+            baidupan::inspect_baidu_share_with_context(url, pass, credential.as_deref(), network).await
+        },
     )
     .await
 }
@@ -2966,29 +3044,17 @@ async fn baidupan_resolve_file(
     let network = cloud_network(manager.inner()).await?;
     let effective_fs_id = fs_id.or(fsId).ok_or("缺少 fs_id")?;
     let effective_share_id = share_id.or(shareId);
-    let mut effective_cookie = cookie;
-    if effective_cookie.as_deref().unwrap_or("").trim().is_empty() {
-        if let Ok(Some(cred)) = manager
-            .store
-            .media_credential_get_matching("pan.baidu.com")
-            .await
-        {
-            if !cred.cookie.trim().is_empty() {
-                effective_cookie = Some(cred.cookie);
-            }
-        }
-    }
-    baidupan::resolve_baidu_file_with_context(
-        &surl,
-        &effective_fs_id,
-        effective_share_id.as_deref(),
-        uk.as_deref(),
-        sign.as_deref(),
-        timestamp,
-        seckey.as_deref(),
-        randsk.as_deref(),
-        effective_cookie.as_deref(),
-        &network,
+    let (surl, file, share, network) = (
+        surl.as_str(), effective_fs_id.as_str(), effective_share_id.as_deref(), &network,
+    );
+    let (uk, sign, seckey, randsk) = (uk.as_deref(), sign.as_deref(), seckey.as_deref(), randsk.as_deref());
+    cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), cookie, "pan.baidu.com"),
+        |credential| async move {
+            baidupan::resolve_baidu_file_with_context(
+                surl, file, share, uk, sign, timestamp, seckey, randsk, credential.as_deref(), network,
+            ).await
+        },
     )
     .await
 }
@@ -3003,7 +3069,13 @@ async fn lanzou_inspect_share(
 ) -> Result<lanzou::LanzouShareInfo, String> {
     let network = cloud_network(manager.inner()).await?;
     let effective_pass_code = pass_code.or(passCode);
-    lanzou::inspect_lanzou_share_with_context(&url, effective_pass_code.as_deref(), &network).await
+    let (url, pass, network) = (url.as_str(), effective_pass_code.as_deref(), &network);
+    cloud_request::share_with_account(
+        || lanzou_share_credential(manager.inner(), url),
+        |cookie| async move {
+            lanzou::inspect_lanzou_share_with_session(url, pass, cookie.as_deref(), network).await
+        },
+    ).await
 }
 
 #[tauri::command]
@@ -3021,13 +3093,21 @@ async fn lanzou_resolve_file(
     let effective_url = share_url.or(shareUrl).unwrap_or_default();
     let effective_fid = file_id.or(fileId).unwrap_or_default();
     let effective_pass_code = pass_code.or(passCode);
-    lanzou::resolve_lanzou_file_with_context(
-        &effective_url,
-        &effective_fid,
-        effective_pass_code.as_deref(),
-        &network,
+    let (url, fid, pass, network) = (
+        effective_url.as_str(), effective_fid.as_str(), effective_pass_code.as_deref(), &network,
+    );
+    cloud_request::share_with_account(
+        || lanzou_share_credential(manager.inner(), url),
+        |cookie| async move {
+            lanzou::resolve_lanzou_file_with_session(url, fid, pass, cookie.as_deref(), network).await
+        },
     )
     .await
+}
+
+async fn lanzou_share_credential(manager: &SharedManager, url: &str) -> Option<String> {
+    let host = lanzou::share_host(url)?;
+    manager.store.media_credential_get(&host).await.ok().flatten().map(|credential| credential.cookie)
 }
 
 #[tauri::command]
@@ -3064,27 +3144,16 @@ async fn pan123_resolve_file(
     let effective_s3 = s3_key_flag.or(s3KeyFlag).unwrap_or_default();
     let effective_pass_code = pass_code.or(passCode);
 
-    let stored_cred = match manager.store.media_credential_get(".123pan.com").await {
-        Ok(Some(c)) => Some(c),
-        _ => manager
-            .store
-            .media_credential_get("123pan.com")
-            .await
-            .ok()
-            .flatten(),
-    };
-
-    let token_str = stored_cred.as_ref().map(|c| c.cookie.as_str());
-
-    pan123::resolve_pan123_file_with_context(
-        &effective_key,
-        effective_fid,
-        &effective_s3,
-        size,
-        &etag,
-        effective_pass_code.as_deref(),
-        token_str,
-        &network,
+    let (key, s3, etag, pass, network) = (
+        effective_key.as_str(), effective_s3.as_str(), etag.as_str(), effective_pass_code.as_deref(), &network,
+    );
+    cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), None, "123pan.com"),
+        |credential| async move {
+            pan123::resolve_pan123_file_with_context(
+                key, effective_fid, s3, size, etag, pass, credential.as_deref(), network,
+            ).await
+        },
     )
     .await
 }
@@ -3118,9 +3187,11 @@ pub struct PlayerState {
 
 #[tauri::command]
 async fn player_get_current_file(
+    webview: tauri::WebviewWindow,
     state: State<'_, PlayerState>,
 ) -> Result<Option<(String, Option<String>)>, String> {
-    Ok(state.current_file.lock().unwrap().clone())
+    if webview.label() != "player" { return Err("只有播放器可以读取当前来源".into()); }
+    state.current_file.lock().map(|file| file.clone()).map_err(|_| "无法读取当前播放来源".into())
 }
 
 #[tauri::command]
@@ -3302,39 +3373,7 @@ pub struct PlaylistItem {
     pub size_bytes: u64,
 }
 
-fn natural_sort_key(s: &str) -> Vec<(bool, String, u64)> {
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut is_num = false;
-
-    for c in s.chars() {
-        if c.is_ascii_digit() {
-            if !is_num && !current.is_empty() {
-                chunks.push((false, current.to_lowercase(), 0));
-                current = String::new();
-            }
-            is_num = true;
-            current.push(c);
-        } else {
-            if is_num && !current.is_empty() {
-                let val = current.parse::<u64>().unwrap_or(0);
-                chunks.push((true, current, val));
-                current = String::new();
-            }
-            is_num = false;
-            current.push(c);
-        }
-    }
-    if !current.is_empty() {
-        if is_num {
-            let val = current.parse::<u64>().unwrap_or(0);
-            chunks.push((true, current, val));
-        } else {
-            chunks.push((false, current.to_lowercase(), 0));
-        }
-    }
-    chunks
-}
+mod media_files;
 
 #[tauri::command]
 async fn player_get_folder_videos(current_file_path: String) -> Result<Vec<PlaylistItem>, String> {
@@ -3385,7 +3424,7 @@ async fn player_get_folder_videos(current_file_path: String) -> Result<Vec<Playl
         }
     }
 
-    items.sort_by(|a, b| natural_sort_key(&a.name).cmp(&natural_sort_key(&b.name)));
+    items.sort_by_cached_key(|item| media_files::natural_sort_key(&item.name));
 
     if !items.iter().any(|it| it.path == current_file_path) {
         items.insert(
@@ -3483,26 +3522,7 @@ async fn player_get_matched_subtitles(video_path: String) -> Result<Vec<Subtitle
 
 #[tauri::command]
 async fn player_read_subtitle_content(subtitle_path: String) -> Result<String, String> {
-    let p = PathBuf::from(&subtitle_path);
-    if !p.exists() {
-        return Err("字幕文件不存在".to_string());
-    }
-    let bytes = tokio::fs::read(&p)
-        .await
-        .map_err(|e| format!("读取字幕失败: {e}"))?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        return Err("字幕文件过大 (超过 10MB)".to_string());
-    }
-
-    let content = if let Ok(s) = std::str::from_utf8(&bytes) {
-        s.trim_start_matches('\u{feff}').to_string()
-    } else {
-        String::from_utf8_lossy(&bytes)
-            .trim_start_matches('\u{feff}')
-            .to_string()
-    };
-
-    Ok(content)
+    media_files::read_subtitle(std::path::Path::new(&subtitle_path)).await
 }
 
 #[tauri::command]
@@ -3521,16 +3541,31 @@ pub fn open_or_focus_player_window(
     file_path: &str,
     title: Option<&str>,
 ) -> Result<(), String> {
+    if file_path.starts_with(http_preview_player::PREFIX) { return Err("播放器来源无效".into()); }
+    if let Some(preview) = app.try_state::<http_preview_player::PlayerPreview>() {
+        preview.close(None);
+    }
+    focus_player_source(app, file_path, title, false)
+}
+
+fn focus_player_source(
+    app: &tauri::AppHandle,
+    file_path: &str,
+    title: Option<&str>,
+    is_download_preview: bool,
+) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
     if let Some(state) = app.try_state::<PlayerState>() {
-        *state.current_file.lock().unwrap() =
+        *state.current_file.lock().map_err(|_| "无法更新播放来源")? =
             Some((file_path.to_string(), title.map(|s| s.to_string())));
     }
 
     let encoded_path = urlencoding_encode(file_path);
     let title_param = title.map(urlencoding_encode).unwrap_or_default();
-    let query = if title_param.is_empty() {
+    let query = if is_download_preview {
+        "?view=player".into()
+    } else if title_param.is_empty() {
         format!("?view=player&file={encoded_path}")
     } else {
         format!("?view=player&file={encoded_path}&title={title_param}")
@@ -3542,12 +3577,18 @@ pub fn open_or_focus_player_window(
         let _ = player_win.show();
         let _ = player_win.unminimize();
         let _ = player_win.set_focus();
-        let _ = player_win.emit(
-            "player-load-file",
+        let payload = if is_download_preview {
+            serde_json::json!({ "refresh": true })
+        } else {
             serde_json::json!({
                 "file": file_path,
                 "title": title
-            }),
+            })
+        };
+        let _ = player_win.emit_to(
+            tauri::EventTarget::webview_window("player"),
+            "player-load-file",
+            payload,
         );
     } else {
         let builder = WebviewWindowBuilder::new(app, "player", WebviewUrl::App(query.into()))
@@ -3573,6 +3614,49 @@ async fn open_media_player(
     title: Option<String>,
 ) -> Result<(), String> {
     open_or_focus_player_window(&app, &file_path, title.as_deref())
+}
+
+#[tauri::command]
+fn http_download_preview_available(webview: tauri::WebviewWindow, manager: State<'_, SharedManager>, id: String) -> bool {
+    webview.label() == "main" && manager.http_previews.open(&id).is_some()
+}
+
+#[tauri::command]
+async fn open_http_download_preview(
+    app: tauri::AppHandle,
+    webview: tauri::WebviewWindow,
+    manager: State<'_, SharedManager>,
+    preview: State<'_, http_preview_player::PlayerPreview>,
+    id: String,
+) -> Result<(), String> {
+    if webview.label() != "main" { return Err("请从主窗口的任务列表打开下载预览".into()); }
+    let task = manager.store.get_task(&id).await?.ok_or("下载任务不存在")?;
+    let reader = manager.http_previews.open(&id).ok_or("首段尚未下载完成，请稍后重试")?;
+    let ext = std::path::Path::new(&task.file_name).extension().and_then(|value| value.to_str()).unwrap_or("");
+    let source = preview.replace(reader, media_protocol::mime_type_from_ext(ext))?;
+    if let Err(error) = focus_player_source(&app, &source, Some(&task.file_name), true) {
+        close_player_preview(&app, Some(&source));
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn release_http_download_preview(app: tauri::AppHandle, webview: tauri::WebviewWindow, source: String) {
+    if webview.label() == "player" { close_player_preview(&app, Some(&source)); }
+}
+
+fn close_player_preview(app: &tauri::AppHandle, source: Option<&str>) {
+    if let Some(preview) = app.try_state::<http_preview_player::PlayerPreview>() {
+        preview.close(source);
+    }
+    let Some(state) = app.try_state::<PlayerState>() else { return; };
+    if let Ok(mut current) = state.current_file.lock() {
+        if current.as_ref().is_some_and(|(file, _)| file.starts_with(http_preview_player::PREFIX)
+            && source.is_none_or(|value| file == value)) {
+            *current = None;
+        }
+    };
 }
 
 #[derive(Default)]
@@ -3764,7 +3848,7 @@ async fn image_viewer_get_folder_images(
         }
     }
 
-    items.sort_by(|a, b| natural_sort_key(&a.name).cmp(&natural_sort_key(&b.name)));
+    items.sort_by_cached_key(|item| media_files::natural_sort_key(&item.name));
 
     if !items.iter().any(|it| it.path == current_file_path) {
         items.insert(
@@ -4106,7 +4190,23 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
     let data_directory = Arc::new(std::sync::OnceLock::<PathBuf>::new());
     let setup_directory = data_directory.clone();
     let built = tauri::Builder::default()
-        .register_asynchronous_uri_scheme_protocol("stream", |_ctx, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("stream", |ctx, request, responder| {
+            let source = request.uri().path().trim_start_matches('/');
+            if source.starts_with(http_preview_player::PREFIX) {
+                let session = ctx.app_handle().try_state::<http_preview_player::PlayerPreview>()
+                    .and_then(|preview| preview.authorize(ctx.webview_label(), source));
+                let Some(session) = session else {
+                    responder.respond(http_preview_player::empty(tauri::http::StatusCode::NOT_FOUND));
+                    return;
+                };
+                let dev_origin = ctx.app_handle().config().build.dev_url.as_ref()
+                    .map(|url| url.origin().ascii_serialization());
+                let (parts, _) = request.into_parts();
+                tauri::async_runtime::spawn(async move {
+                    responder.respond(http_preview_player::respond(session, parts, dev_origin).await);
+                });
+                return;
+            }
             tauri::async_runtime::spawn(async move {
                 let path = request.uri().path().to_string();
                 let full_uri = if let Some(q) = request.uri().query() {
@@ -4124,6 +4224,11 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                 responder.respond(response);
             });
         })
+        .on_window_event(|window, event| {
+            if window.label() == "player" && matches!(event, tauri::WindowEvent::Destroyed) {
+                close_player_preview(window.app_handle(), None);
+            }
+        })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -4134,6 +4239,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
         }))
         .setup(move |app| {
             app.manage(PlayerState::default());
+            app.manage(http_preview_player::PlayerPreview::default());
             app.manage(ImageViewerState::default());
 
             #[cfg(windows)]
@@ -4380,7 +4486,9 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             bt_request_seeding,
             bt_inspect_torrent,
             tasks_export,
+            tasks_export_portable,
             tasks_import,
+            tasks_import_report,
             backup_export,
             backup_preview,
             backup_restore,
@@ -4418,6 +4526,16 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             pairing_rotate,
             pairing_revoke,
             media_probe,
+            telegram_scan,
+            telegram_web_open,
+            telegram_web_status,
+            telegram_web_accept,
+            telegram_web_close,
+            lan_drop_interfaces,
+            lan_drop_start,
+            lan_drop_update_links,
+            lan_drop_stop,
+            media_probe_fxembed,
             media_detect_platform,
             media_normalize_url,
             media_tool_status,
@@ -4454,6 +4572,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             media_credential_check,
             platform_compatibility_list,
             platform_compatibility_get,
+            platform_compatibility_verify,
             filename_cleanup_rule_add,
             filename_cleanup_rule_update,
             filename_cleanup_rule_delete,
@@ -4498,6 +4617,9 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             pan123_inspect_share,
             pan123_resolve_file,
             open_media_player,
+            http_download_preview_available,
+            open_http_download_preview,
+            release_http_download_preview,
             open_image_viewer,
             image_viewer_get_current_file,
             image_viewer_notify_file_changed,

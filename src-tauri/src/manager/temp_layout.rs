@@ -1,7 +1,7 @@
 //! 恢复文件名固定属于任务，最终目标重命名/变更封装后仍能找到旧分片。
 use super::*;
 
-const LAYOUT: &str = "temp-layout.json";
+pub(super) const LAYOUT: &str = "temp-layout.json";
 
 pub(super) fn redirected(metadata: &std::fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
@@ -23,6 +23,19 @@ struct Layout {
     source_name: String,
     #[serde(default)]
     legacy_root: bool,
+}
+
+pub(super) fn owned_cache_basename(raw: &[u8], task_id: &str) -> Option<String> {
+    let encoded: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    if encoded["legacy_root"].as_bool() != Some(false) {
+        return None;
+    }
+    let layout: Layout = serde_json::from_value(encoded).ok()?;
+    (layout.version == 1
+        && layout.task_id == task_id
+        && !layout.legacy_root
+        && is_safe_path_component(&layout.source_name))
+        .then(|| format!("{}.lumaget", layout.source_name))
 }
 
 pub(super) async fn validate_ancestors(task: &DownloadTask) -> Result<(), String> {
@@ -90,6 +103,19 @@ pub(super) async fn ensure(task: &DownloadTask) -> Result<PathBuf, String> {
     let layout = directory.join(LAYOUT);
     write_layout(task, &layout, false).await?;
     Ok(source)
+}
+
+pub(super) async fn preserve_for_rename(task: &DownloadTask, store: &Store) -> Result<(), String> {
+    resolve(task).await?;
+    if super::task_publication::has_journal(task).await? {
+        return Err("任务已有待恢复的完成文件，请继续任务完成校验后再操作".into());
+    }
+    if has_private_payload(task).await?
+        || (store.get_task_name_intent(&task.id).await?.is_none() && !legacy_files(task).await?.is_empty())
+    {
+        ensure_owned(task, store).await?;
+    }
+    Ok(())
 }
 
 async fn write_layout(task: &DownloadTask, layout: &Path, legacy_root: bool) -> Result<(), String> {

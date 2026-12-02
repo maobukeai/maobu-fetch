@@ -10,10 +10,14 @@ use std::{collections::HashMap, path::PathBuf};
 use tokio::sync::Mutex;
 
 mod bt_progress;
+mod archived_output;
 mod error_redaction;
 mod http_progress;
 mod media_live;
-mod platform_compatibility;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod mobile_queue;
+pub(crate) mod platform_compatibility;
+mod dispatch_queue;
 #[cfg(test)]
 mod settings_compatibility;
 mod task_name;
@@ -209,8 +213,37 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
+    pub(crate) async fn with_missing_task<T>(
+        &self,
+        id: &str,
+        operation: impl FnOnce() -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let connection = self.connection.lock().await;
+        let registered: bool = connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)", [id], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        if registered {
+            return Ok(None);
+        }
+        operation().map(Some)
+    }
+
     pub async fn upsert_task(&self, task: &DownloadTask) -> Result<(), String> {
         let connection = self.connection.lock().await;
+        if task.status == TaskStatus::Downloading && crate::media::guest::transfer(task) {
+            let old = connection.query_row("SELECT * FROM tasks WHERE id=?1",[&task.id],task_from_row)
+                .optional().map_err(|e| e.to_string())?;
+            if let Some(old) = old {
+                // Retain only the user's submitted credentials for a resumed original-site task.
+                // Accounts loaded from the separate credentials store stay in the running request.
+                let mut persisted = task.clone();
+                crate::manager::clear_auth_headers(&mut persisted.headers);
+                if old.url == task.url {
+                    persisted.headers.extend(old.headers.into_iter().filter(|(n,_)|crate::manager::is_temporary_request_header(n)));
+                }
+                return Self::upsert_with(&connection,&persisted);
+            }
+        }
         Self::upsert_with(&connection, task)
     }
 
@@ -246,7 +279,7 @@ impl Store {
                     task.response_status.map(i64::from),
                     task.content_type,
                     task.accepts_ranges.map(i64::from),
-                    serde_json::to_string(&task.headers).unwrap_or_else(|_| "{}".into()),
+                    encode_task_headers(&task.headers)?,
                     serde_json::to_string(&task.media).unwrap_or_else(|_| "null".into()),
                     task.per_task_speed_limit as i64,
                     serde_json::to_string(&task.collision_policy)
@@ -284,7 +317,7 @@ impl Store {
             .execute("DELETE FROM tasks WHERE id=?1", [id])
             .map_err(|e| e.to_string())?;
         transaction
-            .execute("DELETE FROM app_state WHERE key=?1", [task_name::key(id)])
+            .execute("DELETE FROM app_state WHERE key IN (?1,?2)", [task_name::key(id), archived_output::key(id)])
             .map_err(|e| e.to_string())?;
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(())
@@ -418,6 +451,8 @@ impl Store {
         transaction.execute(sql, []).map_err(|e| e.to_string())?;
         transaction.execute("DELETE FROM app_state WHERE key LIKE 'task-name-intent:%' AND substr(key,18) NOT IN (SELECT id FROM tasks)",[])
             .map_err(|e|e.to_string())?;
+        transaction.execute("DELETE FROM app_state WHERE key LIKE 'archived-output:%' AND substr(key,length('archived-output:')+1) NOT IN (SELECT id FROM tasks)", [])
+            .map_err(|e| e.to_string())?;
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -1453,8 +1488,7 @@ impl Store {
             if exists {
                 stats.skipped_tasks += 1;
             } else {
-                let headers_json =
-                    serde_json::to_string(&task.headers).map_err(|e| e.to_string())?;
+                let headers_json = encode_task_headers(&task.headers)?;
                 let media_json = task
                     .media
                     .as_ref()
@@ -1771,8 +1805,25 @@ fn seed_builtin_platform_naming_templates(connection: &Connection) -> Result<(),
     Ok(())
 }
 
+fn encode_task_headers(headers: &HashMap<String,String>) -> Result<String,String> {
+    let json = serde_json::to_string(headers).map_err(|_| "请求头无法保存")?;
+    #[cfg(target_os = "android")]
+    if !headers.is_empty() {
+        return encrypt_password(&json).map(|cipher| format!("keystore:v1:{cipher}"));
+    }
+    Ok(json)
+}
+
 fn task_from_row(row: &Row<'_>) -> rusqlite::Result<DownloadTask> {
     let headers_json: String = row.get("headers_json")?;
+    #[cfg(target_os = "android")]
+    let headers_json = match headers_json.strip_prefix("keystore:v1:") {
+        Some(cipher) => decrypt_password(cipher).map_err(|_| rusqlite::Error::FromSqlConversionFailure(
+            row.as_ref().column_index("headers_json").unwrap_or(0), rusqlite::types::Type::Text,
+            "无法解密下载请求头，请解锁设备后重试".into()
+        ))?,
+        None => headers_json,
+    };
     let media_json: String = row.get("media_json")?;
     let collision_json: String = row.get("collision_policy")?;
     let segments_json: String = row.get("segments_json")?;
@@ -3753,8 +3804,8 @@ mod tests {
             let list = store.platform_compatibility_list().await.unwrap();
             assert_eq!(
                 list.len(),
-                14,
-                "expected 14 builtin records, got {}",
+                15,
+                "expected 15 builtin records, got {}",
                 list.len()
             );
             // 包含所有内置平台
@@ -3766,6 +3817,7 @@ mod tests {
             assert!(platforms.contains(&"pan123"));
             assert!(platforms.contains(&"pikpak"));
             assert!(platforms.contains(&"quark"));
+            assert!(platforms.contains(&"telegram"));
             assert!(platforms.contains(&"tiktok"));
             assert!(platforms.contains(&"twitter"));
             assert!(platforms.contains(&"weibo"));
@@ -3866,13 +3918,14 @@ mod tests {
                 .expect("youtube record should exist");
             // 用户修改被保留，未被覆盖为 verified
             assert_eq!(youtube.level, SupportLevel::Unsupported);
-            // 其它记录仍为默认值
+            // 其它记录具备当前版本真实基线证据时保持已验证
             let bilibili = store
                 .platform_compatibility_get("bilibili")
                 .await
                 .unwrap()
                 .expect("bilibili record should exist");
-            assert_eq!(bilibili.level, SupportLevel::Experimental);
+            assert_eq!(bilibili.level, SupportLevel::Verified);
+            assert!(bilibili.verification.is_some());
         });
     }
 
@@ -3883,10 +3936,10 @@ mod tests {
         {
             let store = Store::open(path.clone()).unwrap();
             let connection = store.connection.blocking_lock();
-            // 模拟旧版本数据库：设置为旧抖音文案
+            // 模拟旧版本数据库：设置为旧抖音文案（无验证证据与测试日期）
             connection
                 .execute(
-                    "UPDATE platform_compatibility SET notes='抖音短链、图集、单视频全功能正常支持' WHERE platform='douyin'",
+                    "UPDATE platform_compatibility SET notes='抖音短链、图集、单视频全功能正常支持', last_tested_at='', verification_json=NULL WHERE platform='douyin'",
                     [],
                 )
                 .unwrap();
@@ -3916,10 +3969,10 @@ mod tests {
         {
             let store = Store::open(path.clone()).unwrap();
             let connection = store.connection.blocking_lock();
-            // 模拟旧版本数据库：Twitter 仍为 experimental + 旧文案
+            // 模拟旧版本数据库：Twitter 仍为 experimental + 旧文案（无验证证据与测试日期）
             connection
                 .execute(
-                    "UPDATE platform_compatibility SET level='experimental', notes='Twitter/X 普通推文视频可下载，需提供 Cookie' WHERE platform='twitter'",
+                    "UPDATE platform_compatibility SET level='experimental', notes='Twitter/X 普通推文视频可下载，需提供 Cookie', last_tested_at='', verification_json=NULL WHERE platform='twitter'",
                     [],
                 )
                 .unwrap();
@@ -3933,7 +3986,8 @@ mod tests {
                 .await
                 .unwrap()
                 .expect("twitter record should exist");
-            assert_eq!(twitter.level, SupportLevel::Experimental);
+            assert_eq!(twitter.level, SupportLevel::Verified);
+            assert!(twitter.verification.is_some());
             assert_eq!(
                 twitter.notes,
                 "提供Twitter/X媒体与Spaces解析入口；不同媒体类型和登录权限需分别验证。"
@@ -3960,10 +4014,16 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let list = store.platform_compatibility_list().await.unwrap();
-            assert_eq!(list.len(), 14);
+            assert_eq!(list.len(), 15);
             // 损坏 JSON 降级为空数组，不报错
             let youtube = list.iter().find(|r| r.platform == "youtube").unwrap();
             assert!(youtube.known_issues.is_empty());
+            let telegram = list.iter().find(|r| r.platform == "telegram").unwrap();
+            assert_eq!(telegram.level, SupportLevel::Verified);
+            assert!(telegram.notes.contains("Telegram（电报）") && telegram.verification.is_some());
+            let weibo = list.iter().find(|r| r.platform == "weibo").unwrap();
+            assert_eq!(weibo.level, SupportLevel::Experimental);
+            assert!(weibo.verification.is_none());
         });
     }
 

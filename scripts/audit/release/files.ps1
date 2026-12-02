@@ -75,5 +75,5 @@ function Get-AuditPathHits([string[]]$Files,[string[]]$Prefixes) {
 }
 
 function Test-AuditMediaName([string]$Name) {
-    return [IO.Path]::GetFileName($Name.Replace('/',[IO.Path]::DirectorySeparatorChar)) -match '^(?i:yt-dlp|ffmpeg|ffprobe)\.exe$'
+    return [IO.Path]::GetFileName($Name.Replace('/',[IO.Path]::DirectorySeparatorChar)) -match '^(?i:yt-dlp|ffmpeg|ffprobe|deno)\.exe$'
 }

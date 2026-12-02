@@ -89,24 +89,13 @@ pub fn parse_range_header(range_val: &str, total_size: u64) -> Option<(u64, u64)
 
 /// 从 URI 路径或查询参数中提取并规范化为 Windows 本地文件路径。
 pub fn decode_local_file_path(uri_raw: &str) -> Option<PathBuf> {
-    // 1. 如果带有 query 参数 ?file=... 或 ?path=...，优先提取
-    let path_str = if let Some(idx) = uri_raw.find("?file=") {
-        &uri_raw[idx + 6..]
-    } else if let Some(idx) = uri_raw.find("&file=") {
-        &uri_raw[idx + 6..]
-    } else if let Some(idx) = uri_raw.find("?path=") {
-        &uri_raw[idx + 6..]
-    } else if let Some(idx) = uri_raw.find("&path=") {
-        &uri_raw[idx + 6..]
-    } else {
-        uri_raw
-    };
-
-    let mut decoded = urlencoding_decode(path_str);
-    // 去除 query 尾部其它参数
-    if let Some(q_idx) = decoded.find('&') {
-        decoded.truncate(q_idx);
-    }
+    let (raw_path, query) = uri_raw.split_once('?').unwrap_or((uri_raw, ""));
+    let encoded = query.split('&')
+        .filter_map(|part| part.split_once('='))
+        .find(|(name, _)| matches!(*name, "file" | "path"))
+        .map_or(raw_path, |(_, path)| path);
+    // 必须先拆分参数再解码，否则文件名中的 %26 会被当成下一个参数。
+    let decoded = urlencoding_decode(encoded);
     let mut clean_path = decoded.trim();
 
     // 剥离 scheme 如 stream:// 或 asset://
@@ -355,5 +344,17 @@ mod tests {
         let raw = "C%3A/Users/Test%20User/Videos/my%20video.mp4";
         let decoded = urlencoding_decode(raw);
         assert_eq!(decoded, "C:/Users/Test User/Videos/my video.mp4");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stream_serves_exact_filename_with_query_delimiters() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("猫 & 狗+100%.png");
+        tokio::fs::write(&path, b"selected image").await.unwrap();
+        let encoded = crate::urlencoding_encode(&path.to_string_lossy());
+        let response = handle_media_request(&format!("stream://localhost?file={encoded}&v=1"), None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), b"selected image");
     }
 }

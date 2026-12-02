@@ -1,0 +1,300 @@
+.mlRoot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.mlBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 6px;
+}
+
+.mlSearch {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  background: var(--soft);
+  border-radius: 9px;
+}
+
+.mlSearch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 9px 2px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.mlLocalActions {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0 14px 6px;
+}
+
+.mlLocalActions button {
+  margin: 0 8px 2px 0;
+  min-height: 34px;
+}
+
+.mlFilters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 14px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+@media (max-width: 360px) {
+  .mlFilters .mbSeg.mbSeg-sm .mbSegBtn { padding: 4px 2px; gap: 3px; }
+  .mlFilters .mbSegBadge { min-width: 12px; padding: 1px 3px; }
+}
+
+.mlChip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 16px;
+  font-size: 13px;
+  gap: 5px;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.mlChip[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.mlChip span {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.mlBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 20px;
+}
+
+.mlGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 560px) {
+  .mlGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.mlCard {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+  overflow: hidden;
+}
+
+.mlThumbBtn {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--soft);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.mlThumbImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mlThumbBadge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(15, 17, 21, 0.78);
+  color: #f4f5f7;
+}
+
+.mlKindBadge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(15, 17, 21, 0.72);
+  color: #f4f5f7;
+}
+
+.mlCardInfo {
+  display: grid;
+  gap: 4px;
+  padding: 8px 9px;
+}
+
+.mlCardTitle {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mlCardFolder {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mlCardMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mlCardActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mlCardMeta .mlCardActions { margin-inline-start: auto; }
+
+.mlMiniIcon {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.mlMiniIcon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.mlList {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.mlListRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mlListRow:last-child {
+  border-bottom: 0;
+}
+
+.mlListMain {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+}
+
+.mlListThumb {
+  width: 56px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--soft);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.mlListText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mlListText strong {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mlListText small {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mlEmpty {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 28px 18px;
+  color: var(--muted);
+}
+
+.mlEmpty h2 {
+  font-size: 17px;
+  color: var(--ink);
+}

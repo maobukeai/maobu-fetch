@@ -6,6 +6,55 @@ fn headers(referer: &str) -> HashMap<String, String> {
 }
 
 #[test]
+fn direct_public_media_uses_each_sites_validated_target_and_fixed_headers() {
+    for (extractor, address, referer) in [
+        (
+            "TikTokPublic",
+            "https://v.tiktokcdn.com/video.mp4",
+            "https://www.tiktok.com/",
+        ),
+        (
+            "KuaishouPublic",
+            "https://video.kwaicdn.com/video.mp4",
+            "https://www.kuaishou.com/",
+        ),
+        (
+            "XiguaPublic",
+            "https://v3-xgwap.ixigua.com/vod/video.mp4",
+            "https://m.ixigua.com/",
+        ),
+        (
+            "WeiboPublic",
+            "https://f.video.weibocdn.com/video.mp4",
+            "https://m.weibo.cn/",
+        ),
+        (
+            "TelegramPublic",
+            "https://cdn4.telesco.pe/file/clip.mp4?token=fixture",
+            "https://t.me/",
+        ),
+    ] {
+        let (_, actual) = verified_public_headers(Some(extractor), address)
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual, referer);
+        for invalid in [
+            "https://external.example/video.mp4",
+            "http://video.kwaicdn.com/video.mp4",
+            "https://video.kwaicdn.com.example.test/video.mp4",
+            "https://user@f.video.weibocdn.com/video.mp4",
+            "https://cdn4.telesco.pe.example.test/file/clip.mp4",
+        ] {
+            assert!(verified_public_headers(Some(extractor), invalid).is_err());
+        }
+    }
+    assert_eq!(
+        verified_public_headers(Some("Youtube"), "https://example.test/clip"),
+        Ok(None)
+    );
+}
+
+#[test]
 fn concrete_task_source_survives_automatically_injected_root_referer() {
     assert_eq!(
         probe_source(SOURCE, None, &headers("https://www.douyin.com/")),

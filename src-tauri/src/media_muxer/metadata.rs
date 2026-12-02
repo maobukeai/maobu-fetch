@@ -71,7 +71,38 @@ impl Input {
 }
 
 pub(super) fn parse(moov: Vec<u8>, header: usize) -> Result<Metadata, String> {
+    parse_with_edit_duration(moov, header, false)
+}
+
+pub(super) fn parse_with_edit_duration(moov: Vec<u8>, header: usize, bounded: bool) -> Result<Metadata, String> {
     let data = &moov[header..];
+    let (kind, id) = validate_single_track(data, bounded)?;
+    let mvex = payload(data, only(data, b"mvex")?);
+    let trex = payload(mvex, only(mvex, b"trex")?);
+    if u32_at(trex, 0)? != 0 || u32_at(trex, 4)? != id || u32_at(trex, 8)? != 1 || trex.len() != 24
+    {
+        return Err("MP4 trex 版本、长度或 track_id 无效".into());
+    }
+    let default_size = u32_at(trex, 16)?;
+    Ok(Metadata {
+        kind,
+        id,
+        default_size,
+        moov,
+        header,
+    })
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn validate_progressive_track(moov: &[u8]) -> Result<(), String> {
+    let data = payload(moov, only(moov, b"moov")?);
+    if children(data)?.iter().any(|item| item.kind == *b"mvex") {
+        return Err("渐进式 MP4 包含未索引的片段声明".into());
+    }
+    validate_single_track(data, true).map(|_| ())
+}
+
+fn validate_single_track(data: &[u8], bounded: bool) -> Result<(TrackKind, u32), String> {
     let mvhd = payload(data, only(data, b"mvhd")?);
     if !matches!((mvhd.first(), mvhd.len()), (Some(0), 100) | (Some(1), 112)) {
         return Err("MP4 mvhd 版本或长度无效".into());
@@ -81,11 +112,14 @@ pub(super) fn parse(moov: Vec<u8>, header: usize) -> Result<Metadata, String> {
     if children(data)?.iter().any(|item| item.kind == *b"pssh") {
         return Err("DRM/加密 MP4 不受支持".into());
     }
-    if children(track)?
-        .iter()
-        .any(|item| matches!(&item.kind, b"tref" | b"edts"))
-    {
-        return Err("暂不支持含跨轨引用或编辑列表的 fMP4，请使用 FFmpeg 合并".into());
+    for item in children(track)? {
+        if item.kind == *b"tref" {
+            return Err("暂不支持含跨轨引用的 fMP4".into());
+        }
+        if item.kind == *b"edts" {
+            let edits = payload(track, only(track, b"edts")?);
+            validate_edit(edits, bounded)?;
+        }
     }
     let tkhd = only(track, b"tkhd")?;
     let tkhd_data = payload(track, tkhd);
@@ -106,20 +140,73 @@ pub(super) fn parse(moov: Vec<u8>, header: usize) -> Result<Metadata, String> {
         _ => return Err("MP4 轨道不是唯一的视频或音频轨".into()),
     };
     validate_sample_entry(mdia, kind)?;
-    let mvex = payload(data, only(data, b"mvex")?);
-    let trex = payload(mvex, only(mvex, b"trex")?);
-    if u32_at(trex, 0)? != 0 || u32_at(trex, 4)? != id || u32_at(trex, 8)? != 1 || trex.len() != 24
-    {
-        return Err("MP4 trex 版本、长度或 track_id 无效".into());
+    Ok((kind, id))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ForwardEdit {
+    pub start: u64,
+    pub duration: u64,
+    pub leading: u64,
+}
+
+pub(crate) fn indexed_edit(edits: &[u8]) -> Result<ForwardEdit,String> {
+    validate_edit(edits,true)
+}
+
+fn edit_entry(entry: &[u8], version: u32, at: usize) -> Result<(u64, i64),String> {
+    let (duration, start, rate) = if version == 0 {
+        (u64::from(u32_at(entry,at)?), i64::from(u32_at(entry,at+4)? as i32), u32_at(entry,at+8)?)
+    } else {
+        (u64_at(entry,at)?, u64_at(entry,at+8)? as i64, u32_at(entry,at+16)?)
+    };
+    if rate != 0x10000 { return Err(super::UNSUPPORTED_EDIT.into()); }
+    Ok((duration,start))
+}
+
+// Copy-only fragmented output accepts the original open edit. The indexed writer
+// can additionally express one forward bounded interval with an optional leading gap.
+fn validate_edit(edits: &[u8], bounded: bool) -> Result<ForwardEdit, String> {
+    if children(edits)?.len() != 1 { return Err("MP4 编辑列表包含额外操作".into()); }
+    let entry = payload(edits, only(edits, b"elst")?);
+    let version=u32_at(entry,0)?;
+    let stride = match version {
+        0 => 12, 0x01000000 => 20, _ => return Err(super::UNSUPPORTED_EDIT.into()),
+    };
+    let count=u32_at(entry,4)?;
+    let pair=bounded && count==2;
+    if (!pair && count!=1) || entry.len()!=8+count as usize*stride { return Err(super::UNSUPPORTED_EDIT.into()); }
+    let (mut duration,mut start)=edit_entry(entry,version,8)?;
+    let mut leading=0;
+    if pair {
+        if start != -1 || duration==0 {return Err(super::UNSUPPORTED_EDIT.into());}
+        leading=duration;
+        (duration,start)=edit_entry(entry,version,8+stride)?;
+        if duration==0 {return Err(super::UNSUPPORTED_EDIT.into());}
     }
-    let default_size = u32_at(trex, 16)?;
-    Ok(Metadata {
-        kind,
-        id,
-        default_size,
-        moov,
-        header,
-    })
+    if start<0 || (!bounded && duration!=0) {return Err(super::UNSUPPORTED_EDIT.into());}
+    Ok(ForwardEdit{start:start as u64,duration,leading})
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn open_track_offset_is_preserved_but_timeline_edits_are_rejected() {
+        let mut entry = [0u8;20];
+        entry[7] = 1;
+        entry[14] = 8;
+        entry[17] = 1;
+        assert!(validate_edit(&boxed(b"elst",&entry).unwrap(),false).is_ok());
+        for (i,value) in [(11,1),(12,255),(17,2),(7,2)] {
+            let mut changed = entry;
+            changed[i] = value;
+            let edit = boxed(b"elst",&changed).unwrap();
+            assert!(validate_edit(&edit,false).is_err());
+            assert_eq!(validate_edit(&edit,true).is_ok(), i == 11);
+        }
+    }
 }
 
 fn validate_sample_entry(mdia: &[u8], kind: TrackKind) -> Result<(), String> {

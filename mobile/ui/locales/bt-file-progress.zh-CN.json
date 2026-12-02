@@ -1,0 +1,8 @@
+{
+  "title": "种子文件",
+  "verified": "已校验 {done} / {total}（{percent}%）",
+  "progress": "{file} 的已校验进度",
+  "failed": "暂时无法读取种子文件。",
+  "stale": "暂时无法刷新文件进度，显示上次读取的结果。",
+  "retry": "刷新种子文件"
+}

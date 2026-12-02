@@ -2,6 +2,16 @@
 use super::*;
 
 const JOURNAL: &str = "task-publication.json";
+
+pub(super) async fn has_journal(task: &DownloadTask) -> Result<bool, String> {
+    let path = task_temp_dir(&task.destination, &task.id).join(JOURNAL);
+    match fs::symlink_metadata(path).await {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("读取完成恢复记录失败：{error}")),
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Journal {
     version: u32,

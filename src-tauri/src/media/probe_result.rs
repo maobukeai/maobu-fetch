@@ -26,6 +26,14 @@ pub(super) fn parse(
         .and_then(Value::as_bool)
         .unwrap_or(false)
         || value
+            .get("_is_tiktok_gallery")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || value
+            .get("_is_kuaishou_gallery")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || value
             .get("_is_twitter_gallery")
             .and_then(Value::as_bool)
             .unwrap_or(false)
@@ -57,6 +65,12 @@ pub(super) fn parse(
     // 同时识别图片格式项（vcodec=none, acodec=none, ext 为图片扩展名），
     // 填充 `image_url` 字段供图集场景前端展示。
     let mut formats: Vec<MediaFormat> = parse_formats(&value);
+    if platform == MediaPlatform::Telegram && value["extractor_key"] == "TelegramPublic" {
+        // An official video element and MP4 container establish the media kind. Track codecs stay unknown.
+        for format in formats.iter_mut().filter(|format| format.id == "telegram-original") {
+            format.has_video = true;
+        }
+    }
     format_selection::append_merged_format(&mut formats);
     // Task 42：图集类型且 `formats` 中未含图片项时，从 `thumbnails` 数组补充。
     // 部分图集 URL（如抖音 note）yt-dlp 把图片放在 thumbnails 而非 formats，

@@ -1,8 +1,11 @@
 import {
   SPEED_LIMIT_PRESETS,
+  buildRefreshHeaderUpdates,
+  canRefreshTaskUrl,
   clampMenuPosition,
   formatSpeedLimitBadge,
   validateRenameFilename,
+  validRefreshUrl,
 } from "./light-modals-model";
 
 const assert = {
@@ -23,6 +26,24 @@ const assert = {
 };
 
 function runTests() {
+  assert.equal(canRefreshTaskUrl({ task_kind: "http", status: "paused" }), true);
+  assert.equal(canRefreshTaskUrl({ task_kind: "bt", status: "paused" }), false);
+  assert.equal(canRefreshTaskUrl({ status: "downloading" }), false);
+  assert.equal(canRefreshTaskUrl({ status: "completed" }), false);
+  assert.equal(validRefreshUrl("https://example.test/file"), true);
+  assert.equal(validRefreshUrl("magnet:?xt=urn:btih:example"), false);
+  assert.equal(validRefreshUrl("https://user:secret@example.test/file"), false);
+  assert.deepEqual(buildRefreshHeaderUpdates({ Cookie: "   " }), {}, "blank fields send no header changes");
+  assert.deepEqual(
+    buildRefreshHeaderUpdates({ Cookie: " sid=sample== ", "User-Agent": "Example/1.0" }),
+    { updates: { "User-Agent": "Example/1.0", Cookie: "sid=sample==" } },
+    "only submitted fields are updated"
+  );
+  assert.deepEqual(
+    buildRefreshHeaderUpdates({ Authorization: "example\r\nInjected: example" }),
+    { invalidHeader: "Authorization" },
+    "reject control characters without returning any credential value"
+  );
   // 1. Speed limit presets sanity
   assert.equal(SPEED_LIMIT_PRESETS.length, 6, "should expose 6 speed presets");
   assert.equal(SPEED_LIMIT_PRESETS[0]?.kb, 0, "first preset should be unlimited");

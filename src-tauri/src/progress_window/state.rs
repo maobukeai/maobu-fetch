@@ -1,5 +1,5 @@
 use super::completions::Completions;
-use crate::models::{AppSettings, ColorScheme, DownloadTask, TaskStatus};
+use crate::models::{AppSettings, ColorScheme, CompletionNoticeMode, DownloadTask, TaskStatus};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -52,6 +52,7 @@ pub(super) struct Cache {
     pub expanded: bool,
     revealed: bool,
     pub enabled: bool,
+    desktop_completion_enabled: bool,
     pub pinned: bool,
     pub pin_inflight: bool,
     completions: Completions,
@@ -74,6 +75,7 @@ impl Default for Cache {
             expanded: false,
             revealed: false,
             enabled: true,
+            desktop_completion_enabled: false,
             pinned: true,
             pin_inflight: false,
             completions: Completions::default(),
@@ -123,7 +125,10 @@ impl Cache {
         if task.status == TaskStatus::Completed {
             // Only an observed transition may create a notice. Startup history,
             // repeated terminal/seeding updates and expired IDs cannot reappear.
-            if self.enabled && self.tasks.contains_key(&task.id) {
+            if self.enabled
+                && !self.desktop_completion_enabled
+                && self.tasks.contains_key(&task.id)
+            {
                 self.completions
                     .insert(super::task_view::completed(task), now);
                 self.dismissed = None;
@@ -163,9 +168,12 @@ impl Cache {
             self.dismissed = None;
         }
         self.enabled = settings.progress_window_enabled;
-        if !self.enabled {
-            self.revealed = false;
+        self.desktop_completion_enabled = desktop_completion_active(settings);
+        if !self.enabled || self.desktop_completion_enabled {
             self.completions.clear(Instant::now());
+            if !self.enabled || self.tasks.is_empty() {
+                self.revealed = false;
+            }
         }
         self.pinned = settings.progress_window_always_on_top;
         self.theme = settings.theme.clone();
@@ -294,6 +302,12 @@ impl Cache {
             error: self.error.clone(),
         }
     }
+}
+
+fn desktop_completion_active(settings: &AppSettings) -> bool {
+    settings.notifications
+        && settings.notify_on_complete
+        && settings.completion_notice_mode == CompletionNoticeMode::Desktop
 }
 
 pub(crate) struct ProgressWindowState {

@@ -1,0 +1,86 @@
+import type { DownloadTask } from "../bridge";
+import { singleTaskMediaFile, taskMediaFiles, type TaskMediaFile } from "../task-media-file";
+
+export type MediaKind = "video" | "image" | "audio";
+export type MediaFilter = "all" | MediaKind;
+export type MediaLayout = "grid" | "list";
+
+const VIDEO_EXTS = new Set(["mp4", "m4v", "webm", "mkv", "mov", "flv", "ts", "avi"]);
+const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"]);
+const AUDIO_EXTS = new Set(["mp3", "m4a", "ogg", "opus", "wav", "aac", "flac"]);
+
+export function fileExtension(filename: string): string {
+  const clean = filename.trim();
+  const dot = clean.lastIndexOf(".");
+  if (dot <= 0 || dot === clean.length - 1) return "";
+  return clean.slice(dot + 1).toLowerCase();
+}
+
+export function classifyMediaTask(task: DownloadTask): MediaKind | null {
+  if (task.status !== "completed") return null;
+  const file = singleTaskMediaFile(task);
+  if (!file) return null;
+  const ext = fileExtension(file.file_name);
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  return null;
+}
+
+export interface MediaLibraryItem {
+  task: TaskMediaFile;
+  kind: MediaKind;
+  ext: string;
+  qualityLabel: string;
+  durationLabel: string;
+}
+
+export function formatShortDuration(seconds?: number): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return "";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export function collectMediaItems(tasks: readonly DownloadTask[]): MediaLibraryItem[] {
+  const items: MediaLibraryItem[] = [];
+  for (const task of tasks) {
+    if (task.status !== "completed") continue;
+    for (const file of taskMediaFiles(task)) {
+      const kind = classifyMediaTask(file);
+      if (!kind) continue;
+      const ext = fileExtension(file.file_name).toUpperCase();
+      const qualityLabel = task.media?.format_label?.trim() || ext;
+      items.push({ task: file, kind, ext, qualityLabel, durationLabel: "" });
+    }
+  }
+  items.sort((a, b) => (b.task.completed_at || b.task.created_at) - (a.task.completed_at || a.task.created_at));
+  return items;
+}
+
+export function filterMediaItems(
+  items: readonly MediaLibraryItem[],
+  filter: MediaFilter,
+  query: string
+): MediaLibraryItem[] {
+  const needle = query.trim().toLowerCase();
+  return items.filter(item => {
+    if (filter !== "all" && item.kind !== filter) return false;
+    if (!needle) return true;
+    return item.task.file_name.toLowerCase().includes(needle)
+      || (item.task.fileRelative || "").toLowerCase().includes(needle)
+      || (item.task.media?.format_label || "").toLowerCase().includes(needle)
+      || (item.task.media?.extractor || "").toLowerCase().includes(needle)
+      || item.ext.toLowerCase().includes(needle);
+  });
+}
+
+export function countByMediaKind(items: readonly MediaLibraryItem[]): Record<MediaFilter, number> {
+  const counts: Record<MediaFilter, number> = { all: items.length, video: 0, image: 0, audio: 0 };
+  for (const item of items) counts[item.kind] += 1;
+  return counts;
+}

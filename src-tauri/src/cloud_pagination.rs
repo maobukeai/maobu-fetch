@@ -64,6 +64,11 @@ pub struct Page {
     pub entries: Vec<Entry>,
     pub next: Option<PageKey>,
     pub total: Option<u64>,
+    pub omitted: usize,
+}
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub omitted: usize,
 }
 pub trait Source: Send {
     fn page<'a>(
@@ -179,12 +184,17 @@ impl Context {
 }
 
 pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>, String> {
+    Ok(collect_listing(source, root, false).await?.entries)
+}
+
+pub async fn collect_listing<S: Source>(source: &mut S, root: &str, allow_omitted: bool) -> Result<Listing, String> {
     let mut result = Vec::new();
     let mut queue = VecDeque::from([(root.to_owned(), String::new(), 0usize)]);
     let mut visited = HashSet::new();
     let mut unique: HashMap<String, (String, bool, u64)> = HashMap::new();
     let mut total_size = 0u64;
     let mut metadata_bytes = 0usize;
+    let mut omitted = 0usize;
     while let Some((folder, parent_path, depth)) = queue.pop_front() {
         source.context().check()?;
         if !visited.insert(folder.clone()) {
@@ -198,6 +208,7 @@ pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>
         let mut cursors = HashSet::new();
         let mut folder_ids = HashSet::new();
         let mut expected = None;
+        let mut folder_omitted = 0usize;
         let mut pages = 0;
         loop {
             source.context().check()?;
@@ -211,6 +222,14 @@ pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>
                 return Err(source.context().incomplete("分页次数超限或分页游标循环"));
             }
             let page = source.page(&folder, key).await?;
+            if page.omitted > 0 && (!allow_omitted || page.total.is_none()) {
+                return Err(source.context().incomplete("目录分页未返回全部条目"));
+            }
+            folder_omitted = folder_omitted.saturating_add(page.omitted);
+            omitted = omitted.saturating_add(page.omitted);
+            if unique.len().saturating_add(omitted) > source.context().limits.entries {
+                return Err(source.context().incomplete("条目数量达到保护上限"));
+            }
             if let Some(total) = page.total {
                 if expected.is_some_and(|saved| saved != total) {
                     return Err(source.context().incomplete("分页期间目录总数发生变化"));
@@ -238,7 +257,7 @@ pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>
                         .checked_add(entry.size)
                         .ok_or_else(|| source.context().incomplete("文件总大小溢出"))?;
                 }
-                if unique.len() > source.context().limits.entries {
+                if unique.len().saturating_add(omitted) > source.context().limits.entries {
                     return Err(source.context().incomplete("条目数量达到保护上限"));
                 }
                 entry.path = if parent_path.is_empty() {
@@ -270,7 +289,7 @@ pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>
             match page.next {
                 Some(next) => key = next,
                 None => {
-                    if expected.is_some_and(|total| total != folder_ids.len() as u64) {
+                    if expected.is_some_and(|total| total != folder_ids.len().saturating_add(folder_omitted) as u64) {
                         return Err(source
                             .context()
                             .incomplete("分页记录缺失、重复或总数不匹配"));
@@ -280,7 +299,7 @@ pub async fn collect<S: Source>(source: &mut S, root: &str) -> Result<Vec<Entry>
             }
         }
     }
-    Ok(result)
+    Ok(Listing { entries: result, omitted })
 }
 
 pub fn number(value: &Value) -> Option<u64> {

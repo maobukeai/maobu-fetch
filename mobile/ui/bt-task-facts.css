@@ -1,0 +1,16 @@
+.btTaskHashRow .miniBtn {
+  min-height: 44px;
+}
+
+@media (max-width: 360px) {
+  .facts .btTaskHashRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .btTaskHashRow .factAction {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}

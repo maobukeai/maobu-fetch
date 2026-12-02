@@ -1,46 +1,44 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Clipboard, ExternalLink, Link2, RefreshCw } from "lucide-react";
+import { AlertCircle, ChevronDown, Clipboard, ExternalLink, Link2, RefreshCw } from "lucide-react";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { api } from "../../api";
 import { t, useLocale } from "../../i18n";
 import type { DownloadTask } from "../../types";
 import { Modal } from "../common/Modal";
+import { buildRefreshHeaderUpdates, REFRESH_HEADER_NAMES, validRefreshUrl, type RefreshHeaderName } from "./light-modals-model";
 
 export function RefreshUrlDialog({
   task,
   onClose,
-  onRefreshed,
   notify,
 }: {
   task: DownloadTask;
   onClose: () => void;
-  onRefreshed: (updatedTask: DownloadTask) => void;
   notify?: (msg: string, type?: "ok" | "error") => void;
 }) {
   useLocale();
   const [newUrl, setNewUrl] = useState("");
+  const [showHeaders, setShowHeaders] = useState(false);
+  const [headerValues, setHeaderValues] = useState<Partial<Record<RefreshHeaderName, string>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
+    let active = true;
     // 尝试读取剪贴板中是否有可用链接
     void readText()
       .then((clip) => {
-        if (clip) {
+        if (active && clip) {
           const trimmed = clip.trim();
-          if (
-            (trimmed.startsWith("http://") ||
-              trimmed.startsWith("https://") ||
-              trimmed.startsWith("magnet:?")) &&
-            trimmed !== task.url
-          ) {
-            setNewUrl(trimmed);
+          if (validRefreshUrl(trimmed) && trimmed !== task.url) {
+            setNewUrl(current => current || trimmed);
           }
         }
       })
       .catch(() => {});
+    return () => { active = false; };
   }, [task.url]);
 
   const handlePasteClipboard = async () => {
@@ -56,7 +54,7 @@ export function RefreshUrlDialog({
 
   const handleOpenSource = () => {
     if (task.url.startsWith("http://") || task.url.startsWith("https://")) {
-      void api.openExternalUrl(task.url);
+      void api.openExternalUrl(task.url).catch(err => setError(String(err)));
     }
   };
 
@@ -66,28 +64,31 @@ export function RefreshUrlDialog({
       setError(t("dialogs.urlRequired") || "请输入新的下载链接");
       return;
     }
-    if (
-      !trimmed.startsWith("http://") &&
-      !trimmed.startsWith("https://") &&
-      !trimmed.startsWith("magnet:?")
-    ) {
-      setError(t("dialogs.invalidUrlProtocol") || "仅支持 http://、https:// 或 magnet:? 链接");
+    if (!validRefreshUrl(trimmed)) {
+      setError(t("dialogs.invalidUrlProtocol"));
+      return;
+    }
+    const { updates, invalidHeader } = buildRefreshHeaderUpdates(headerValues);
+    if (invalidHeader) {
+      setShowHeaders(true);
+      setError(t("dialogs.invalidRefreshHeader", { header: invalidHeader }));
       return;
     }
 
     setBusy(true);
     setError(undefined);
     try {
-      const updated = await api.refreshTaskUrl(task.id, trimmed);
+      await api.refreshTaskUrl(task.id, trimmed, undefined, updates);
       if (andResume) {
         try {
           await api.action(task.id, "resume");
-        } catch {
-          // 若启动失败不影响链接更新完成
+        } catch (err) {
+          notify?.(t("dialogs.urlResumeFailed", { error: String(err) }), "error");
+          onClose();
+          return;
         }
       }
       notify?.(t("dialogs.urlRefreshed") || "下载链接已更新", "ok");
-      onRefreshed(updated);
       onClose();
     } catch (err: unknown) {
       setError(String(err));
@@ -100,7 +101,7 @@ export function RefreshUrlDialog({
     <Modal
       title={t("dialogs.refreshUrlTitle") || "刷新下载链接"}
       onClose={onClose}
-      dialogClassName="lm-dialog"
+      dialogClassName="lm-dialog lm-refresh-dialog"
       headerAction={
         <span className="lm-eyebrow">{t("dialogs.refreshResumeBadge")}</span>
       }
@@ -167,6 +168,42 @@ export function RefreshUrlDialog({
             }}
             disabled={busy}
           />
+        </div>
+
+        <div className="lm-field lm-refresh-headers">
+          <button
+            type="button"
+            className="lm-ghost-btn"
+            aria-expanded={showHeaders}
+            aria-controls="refresh-url-headers"
+            onClick={() => setShowHeaders((current) => !current)}
+          >
+            <ChevronDown size={13} aria-hidden="true" />
+            {t("dialogs.refreshHeaders")}
+          </button>
+          <div id="refresh-url-headers" hidden={!showHeaders}>
+            <p className="lm-refresh-header-hint">{t("dialogs.refreshHeadersHint")}</p>
+            <div className="lm-refresh-header-grid">
+              {REFRESH_HEADER_NAMES.map((name) => (
+                <label key={name} className="lm-field">
+                  <span className="lm-field-label">{name}</span>
+                  <input
+                    className="lm-input"
+                    type={name === "Cookie" || name === "Authorization" ? "password" : "text"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={headerValues[name] ?? ""}
+                    onChange={(e) => {
+                      const value = e.currentTarget.value;
+                      setHeaderValues((current) => ({ ...current, [name]: value }));
+                      setError(undefined);
+                    }}
+                    disabled={busy}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
         </div>
 
         {error && (

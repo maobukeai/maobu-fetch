@@ -46,6 +46,7 @@ pub enum Scenario {
     Malformed,
     Repeated,
     Truncated,
+    QuarkOmittedSlots,
     EntryLimit,
     FolderLimit,
     PageLimit,
@@ -251,6 +252,7 @@ async fn respond(State(state): State<Arc<FixtureState>>, uri: Uri) -> Response {
         match state.case {
             Scenario::Flat201 => 201,
             Scenario::Flat301 | Scenario::Repeated => 301,
+            Scenario::QuarkOmittedSlots => 123,
             _ => 101,
         }
     };
@@ -276,6 +278,9 @@ async fn respond(State(state): State<Arc<FixtureState>>, uri: Uri) -> Response {
         records.push(record(state.style, &id, &name, folder, depth + 1));
     } else if !matches!(state.case, Scenario::Truncated) {
         for index in offset..end {
+            if matches!(state.case, Scenario::QuarkOmittedSlots) && (12..19).contains(&index) {
+                continue;
+            }
             records.push(record(
                 state.style,
                 &(index + 1).to_string(),
@@ -306,7 +311,9 @@ async fn respond(State(state): State<Arc<FixtureState>>, uri: Uri) -> Response {
         Style::Baidu => {
             json!({"errno":0,"list":records,"total":count,"has_more":if more{1}else{0}})
         }
-        Style::Quark => json!({"code":0,"data":{"list":records},"metadata":{"_total":count}}),
+        Style::Quark => json!({"code":0,"data":{"list":records},"metadata":{
+            "_page":page,"_size":100,"_count":end.saturating_sub(offset),"_total":count,
+        }}),
         Style::Pan123 => {
             json!({"code":0,"data":{"InfoList":records,"Total":count,"Next":if more{end as i64}else{-1}}})
         }

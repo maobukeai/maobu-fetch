@@ -41,24 +41,80 @@ pub(super) fn retarget(
         .collect()
 }
 
-fn sensitive_name(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "cookie"
-            | "authorization"
-            | "proxy-authorization"
-            | "x-api-key"
-            | "x-auth-token"
-            | "x-access-token"
-            | "x-csrf-token"
-            | "x-luma-token"
-            | "x-luma-signature"
-    )
+pub(super) fn sensitive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "authorization" | "proxy-authorization" | "x-pin" | "x-luma-signature")
+        || ["cookie", "token", "secret", "credential", "session", "csrf", "api-key", "apikey"]
+            .iter().any(|part| lower.contains(part))
+}
+
+/// Apply explicitly supplied headers to the new URL; old credentials use the existing scope rules.
+pub(super) fn merge_refresh_updates(
+    headers: &mut HashMap<String, String>,
+    updates: HashMap<String, String>,
+    target: &Url,
+) -> Result<(), String> {
+    const MAX_VALUE_BYTES: usize = 16 * 1024;
+    if updates.len() > 4 {
+        return Err("刷新链接最多可更新四个请求头".into());
+    }
+    let mut validated = HashMap::new();
+    for (key, value) in updates {
+        let name = match key.to_ascii_lowercase().as_str() {
+            "referer" => "Referer",
+            "user-agent" => "User-Agent",
+            "cookie" => "Cookie",
+            "authorization" => "Authorization",
+            _ => return Err("刷新链接只允许更新 Referer、User-Agent、Cookie 和 Authorization".into()),
+        };
+        if matches!(name, "Cookie" | "Authorization") && target.scheme() != "https" {
+            return Err("请使用 HTTPS 下载链接来更新 Cookie 或 Authorization".into());
+        }
+        let trimmed = value.trim_matches([' ', '\t']);
+        if trimmed.is_empty() || value.len() > MAX_VALUE_BYTES
+            || value.bytes().any(|byte| byte.is_ascii_control())
+            || reqwest::header::HeaderValue::from_str(trimmed).is_err()
+            || validated.contains_key(name)
+        {
+            return Err(format!("{name} 请求头无效，请输入一行有效内容"));
+        }
+        validated.insert(name.to_owned(), trimmed.to_owned());
+    }
+    headers.retain(|key, _| !validated.keys().any(|name| key.eq_ignore_ascii_case(name)));
+    headers.extend(validated);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_updates_apply_only_valid_explicit_fields() {
+        let source = "https://old.example/file";
+        let target = Url::parse("https://new.example/file").unwrap();
+        let mut headers = retarget(
+            &HashMap::from([("Cookie".into(), "old=private".into()), ("Accept".into(), "*/*".into())]),
+            source, target.as_str(),
+        );
+        assert!(!headers.contains_key("Cookie"));
+        headers.insert("cookie".into(), "legacy=private".into());
+        merge_refresh_updates(&mut headers, HashMap::from([("cookie".into(), "new=private".into())]), &target).unwrap();
+        assert_eq!(headers.get("Cookie").unwrap(), "new=private");
+        assert!(!headers.contains_key("cookie"));
+        assert_eq!(headers.get("Accept").unwrap(), "*/*");
+        let original = headers.clone();
+        for invalid in [
+            HashMap::from([("Cookie".into(), "sid=x\r\nInjected: y".into())]),
+            HashMap::from([("Range".into(), "bytes=0-1".into())]),
+            HashMap::from([("Cookie".into(), "a=b".into()), ("cookie".into(), "b=a".into())]),
+        ] {
+            assert!(merge_refresh_updates(&mut headers, invalid, &target).is_err());
+            assert_eq!(headers, original);
+        }
+        let cleartext = Url::parse("http://new.example/file").unwrap();
+        assert!(merge_refresh_updates(&mut headers, HashMap::from([("Authorization".into(), "value".into())]), &cleartext).is_err());
+    }
     #[test]
     fn native_cdn_requests_keep_referer_but_not_page_credentials() {
         let headers = HashMap::from([

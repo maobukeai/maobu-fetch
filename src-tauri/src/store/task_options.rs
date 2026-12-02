@@ -44,7 +44,7 @@ impl Store {
         Ok(task)
     }
     pub async fn update_cloud_link(&self, task: &DownloadTask) -> Result<(), String> {
-        let headers = serde_json::to_string(&task.headers).map_err(|_| "刷新认证信息序列化失败")?;
+        let headers = super::encode_task_headers(&task.headers)?;
         let refresh =
             serde_json::to_string(&task.cloud_refresh).map_err(|_| "刷新元数据序列化失败")?;
         let affected=self.connection.lock().await.execute(

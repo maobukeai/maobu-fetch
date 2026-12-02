@@ -13,11 +13,19 @@ pub(crate) struct Sample {
     #[serde(default)]
     allow_unknown_audio: bool,
     #[serde(default)]
+    audio_only: bool,
+    #[serde(default)]
     proxy_from_environment: bool,
     #[serde(default)]
     expected_duration: Option<f64>,
     #[serde(default)]
     format_id: Option<String>,
+    #[serde(default)]
+    expected_extractor: Option<String>,
+    #[serde(default)]
+    use_verified_direct_url: bool,
+    #[serde(default)]
+    expected_probe_error: Option<String>,
 }
 
 pub(crate) async fn run(
@@ -122,7 +130,8 @@ async fn one(
     task.per_task_speed_limit = 1024 * 1024;
     task.url = sample.url.clone();
     task.destination = output.to_string_lossy().into_owned();
-    task.file_name = format!("public-{}.mp4", sample.id);
+    let extension = if sample.audio_only { "m4a" } else { "mp4" };
+    task.file_name = format!("public-{}.{extension}", sample.id);
     task.headers.clear();
     task.status = crate::models::TaskStatus::Paused;
     task.proxy_override = if sample.proxy_from_environment {
@@ -140,13 +149,35 @@ async fn one(
         .store
         .create_task_with_name_intent(&task, true)
         .await?;
-    let probe = probe_for_task(app, &settings, &task, cancel, manager)
-        .await
-        .map_err(|e| format!("元数据阶段：{e}"))?;
+    let probe = probe_for_task(app, &settings, &task, cancel, manager).await;
+    if let Some(code) = sample.expected_probe_error.as_deref() {
+        let valid_code = code.strip_suffix(':').is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+        });
+        if !sample.probe_only || !valid_code {
+            return Err("预期的网站状态只用于探测样本，且必须是明确的错误代码".into());
+        }
+        return match probe {
+            Err(error) if error.starts_with(code) => Ok(
+                serde_json::json!({"passed":true,"observed":safe_error(&error),"complete_download":false}),
+            ),
+            Err(error) => Err(format!("元数据阶段：{error}")),
+            Ok(_) => Err("站点当前返回了可解析结果，原有的预期状态已经变化".into()),
+        };
+    }
+    let probe = probe.map_err(|e| format!("元数据阶段：{e}"))?;
     if probe.drm || probe.is_live {
         return Err("样本为DRM或直播，拒绝当作完整点播测试".into());
     }
-    let metadata = serde_json::json!({"title":probe.title,"duration":probe.duration,"formats":probe.formats.len(),"layer":"production-probe"});
+    if let Some(expected) = sample.expected_extractor.as_deref() {
+        if probe.extractor.as_deref() != Some(expected) {
+            return Err(format!("样本未使用指定的解析路径 {expected}"));
+        }
+    }
+    let metadata = serde_json::json!({"title":probe.title,"duration":probe.duration,"formats":probe.formats.len(),"extractor":probe.extractor,"layer":"production-probe"});
     eprintln!(
         "PUBLIC_SAMPLE_PROBE {}",
         serde_json::json!({"id":sample.id,"metadata":metadata})

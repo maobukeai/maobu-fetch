@@ -109,6 +109,7 @@ pub(super) async fn apply(
         Some("tiktok") => MediaPlatform::TikTok,
         Some("weibo") => MediaPlatform::Weibo,
         Some("pikpak") => MediaPlatform::PikPak,
+        Some("telegram") => MediaPlatform::Telegram,
         _ => detect_platform(&task.url),
     };
     let Some(template) = find_template_for_platform(templates, platform.as_str()) else {

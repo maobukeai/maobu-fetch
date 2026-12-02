@@ -4,7 +4,53 @@ import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import type { AppSettings, ProxyAuth, ToolComponent, ToolStatus, YtDlpUpdateInfo } from "../../types";
 import { formatBytes } from "../../formatters";
-import { SettingRow } from "../common/FormComponents";
+import { SettingRow, Toggle } from "../common/FormComponents";
+
+type MediaComponent = Exclude<ToolComponent, "aria2">;
+
+function componentDetails(
+  component: MediaComponent,
+  status: ToolStatus,
+  ytUpdate?: YtDlpUpdateInfo | null
+) {
+  switch (component) {
+    case "yt-dlp": {
+      const downloadBytes = ytUpdate?.size_bytes || status.yt_dlp_download_bytes;
+      return {
+        title: "yt-dlp 基础媒体组件",
+        description: "媒体分析、单文件视频和音频下载",
+        available: status.yt_dlp_available,
+        version: status.yt_dlp_version,
+        source: status.yt_dlp_source,
+        downloadBytes,
+        installEstimate: downloadBytes,
+        installedBytes: status.yt_dlp_installed_bytes,
+      };
+    }
+    case "ffmpeg":
+      return {
+        title: "FFmpeg 高清合并组件",
+        description: "最高画质音视频合并、转码与格式处理",
+        available: status.ffmpeg_available,
+        version: status.ffmpeg_version,
+        source: status.ffmpeg_source,
+        downloadBytes: status.ffmpeg_download_bytes,
+        installEstimate: 199 * 1024 * 1024,
+        installedBytes: status.ffmpeg_installed_bytes,
+      };
+    case "deno":
+      return {
+        title: "YouTube 下载组件（Deno）",
+        description: "帮助获取公开视频的可下载画质",
+        available: Boolean(status.deno_available),
+        version: status.deno_version ?? "",
+        source: status.deno_available ? "bundled" as const : "missing" as const,
+        downloadBytes: status.deno_download_bytes ?? 0,
+        installEstimate: status.deno_install_bytes ?? 0,
+        installedBytes: status.deno_installed_bytes ?? 0,
+      };
+  }
+}
 
 export function MeteredCheckButton({
   notify,
@@ -149,6 +195,12 @@ export function MediaPathSettings({
   };
   return (
     <div className="settings-group-content media-path-settings">
+      <Toggle
+        label="直播录制完成后自动无损转为 MP4"
+        sub="零转码画质损耗，兼容系统播放器与微信分享；若编码不兼容将自动完整保留原 FLV 文件。"
+        checked={value.live_remux_mp4 ?? true}
+        onChange={(checked) => onChange({ live_remux_mp4: checked })}
+      />
       <div className="media-detect-row">
         <div>
           <strong>自动使用系统已有组件</strong>
@@ -237,10 +289,11 @@ export function MediaToolsCard({
   status: ToolStatus;
   onStatus: (value: ToolStatus) => void;
   compact?: boolean;
-  required?: ToolComponent;
+  required?: MediaComponent;
   ytUpdate?: YtDlpUpdateInfo | null;
 }) {
-  const components: ToolComponent[] = required ? [required] : ["yt-dlp", "ffmpeg"];
+  const components: MediaComponent[] = required ? [required] : ["yt-dlp", "ffmpeg"];
+  if (!required && status.deno_download_bytes) components.push("deno");
   return (
     <div className={compact ? "media-tools-stack compact" : "media-tools-stack"}>
       {components.map((component) => (
@@ -264,7 +317,7 @@ function MediaToolComponentCard({
   compact,
   ytUpdate,
 }: {
-  component: ToolComponent;
+  component: MediaComponent;
   status: ToolStatus;
   onStatus: (value: ToolStatus) => void;
   compact: boolean;
@@ -272,7 +325,8 @@ function MediaToolComponentCard({
 }) {
   const [successMsg, setSuccessMsg] = useState("");
   const isYtDlp = component === "yt-dlp";
-  const available = isYtDlp ? status.yt_dlp_available : status.ffmpeg_available;
+  const { title, description, available, version, source, downloadBytes, installEstimate, installedBytes } =
+    componentDetails(component, status, ytUpdate);
   const operationForThis = status.active_component === component;
   const active =
     operationForThis && ["downloading", "verifying", "extracting"].includes(status.state);
@@ -280,15 +334,6 @@ function MediaToolComponentCard({
     Boolean(status.active_component) &&
     ["downloading", "verifying", "extracting"].includes(status.state);
   const phase = operationForThis ? status.state : available ? "ready" : "missing";
-  const downloadBytes = isYtDlp
-    ? ytUpdate?.size_bytes || status.yt_dlp_download_bytes
-    : status.ffmpeg_download_bytes;
-  const installEstimate = isYtDlp ? downloadBytes : 199 * 1024 * 1024;
-  const installedBytes = isYtDlp
-    ? status.yt_dlp_installed_bytes
-    : status.ffmpeg_installed_bytes;
-  const version = isYtDlp ? status.yt_dlp_version : status.ffmpeg_version;
-  const source = isYtDlp ? status.yt_dlp_source : status.ffmpeg_source;
   const sourceLabel =
     source === "custom"
       ? isYtDlp
@@ -299,16 +344,9 @@ function MediaToolComponentCard({
       : source === "bundled"
       ? "应用安装"
       : "未安装";
-  const title = isYtDlp ? "yt-dlp 基础媒体组件" : "FFmpeg 高清合并组件";
-  const description = isYtDlp
-    ? "媒体分析、单文件视频和音频下载"
-    : "最高画质音视频合并、转码与格式处理";
   const progress = status.total_bytes
     ? Math.min(100, (status.downloaded_bytes / status.total_bytes) * 100)
     : 0;
-  const isLatest = isYtDlp
-    ? Boolean(ytUpdate && !ytUpdate.has_update)
-    : available && version.includes("8.1.2");
 
   const prevActiveRef = useRef(false);
   useEffect(() => {
@@ -423,7 +461,9 @@ function MediaToolComponentCard({
                   disabled={someInstallActive}
                   onClick={() => void install()}
                 >
-                  {isLatest ? "已是最新版 (重新下载)" : "更新组件"}
+                  {component === "deno"
+                    ? "重新安装"
+                    : version.includes("8.1.2") ? "已是最新版 (重新下载)" : "更新组件"}
                 </button>
               )}
             </>

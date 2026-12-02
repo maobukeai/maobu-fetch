@@ -1,6 +1,8 @@
 //! Opt-in public file audit: ordinary HTTP worker, no GUI, no execution of downloaded content.
 use super::super::*;
 use super::harness::Harness;
+#[path = "cloud_file_case/live_pan123.rs"]
+mod live_pan123;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,11 +19,20 @@ pub async fn run(app: &AppHandle) {
         Ok("1"),
         "external file audit requires explicit opt-in"
     );
-    let manifest =
-        std::env::var("MAOBU_TEST_CLOUD_FILE_MANIFEST").expect("private TEMP manifest required");
-    let bytes = fs::read(manifest).await.unwrap();
-    assert!(bytes.len() < 64 * 1024);
-    let input: Input = serde_json::from_slice(&bytes).unwrap();
+    let harness = Harness::new(app, Some(240)).await;
+    let mut settings = harness.manager.settings().await;
+    settings.default_retry_policy.connection_timeout_secs = 30;
+    settings.proxy_mode = "none".into();
+    let input = match std::env::var("MAOBU_TEST_CLOUD_FILE_SOURCE").as_deref() {
+        Ok("pan123-sponsored") => live_pan123::resolve(&settings).await,
+        _ => {
+            let manifest = std::env::var("MAOBU_TEST_CLOUD_FILE_MANIFEST")
+                .expect("private TEMP manifest required");
+            let bytes = fs::read(manifest).await.unwrap();
+            assert!(bytes.len() < 64 * 1024);
+            serde_json::from_slice(&bytes).unwrap()
+        }
+    };
     let direct = Url::parse(&input.url).unwrap();
     assert!(
         matches!(direct.scheme(), "http" | "https")
@@ -40,10 +51,6 @@ pub async fn run(app: &AppHandle) {
             && source.username().is_empty()
             && source.password().is_none()
     );
-    let harness = Harness::new(app, Some(240)).await;
-    let mut settings = harness.manager.settings().await;
-    settings.default_retry_policy.connection_timeout_secs = 30;
-    settings.proxy_mode = "none".into();
     harness.manager.save_settings(settings).await.unwrap();
     let mut task = super::super::tests::test_task(
         &harness.output,

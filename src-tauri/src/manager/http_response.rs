@@ -26,13 +26,13 @@ pub(super) fn if_range_validator(task: &DownloadTask) -> Option<&str> {
 
 /// 在打开/截断本地文件之前验证实际数据响应，而非仅相信 HEAD 探针。
 pub(super) fn response_plan(task: &DownloadTask, response: &Response, requested_start: u64) -> Result<ResponsePlan, String> {
+    super::cloud_content::validate_response(task, response)?;
     if response.headers().get(reqwest::header::CONTENT_ENCODING).is_some_and(|value| value != "identity") {
         return Err("服务器对下载数据使用了非 identity 内容编码，不能安全校验字节范围，请更换下载源".into());
     }
     if !response.status().is_success() {
         return Err(format!("服务器返回 HTTP {}，已保留已有临时文件", response.status()));
     }
-    super::cloud_content::validate_response(task, response)?;
     if requested_start > 0 && remote_resource_changed(
         task.etag.as_deref(), header_string(response, ETAG).as_deref(),
         task.last_modified.as_deref(), header_string(response, LAST_MODIFIED).as_deref(),

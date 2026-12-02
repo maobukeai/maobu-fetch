@@ -41,7 +41,11 @@ pub(super) async fn connect(
             .map(|stream| Box::new(stream) as Connection);
     }
     let mut stream: Connection = if proxy.scheme() == "https" {
+        #[cfg(target_os = "android")]
+        let tls = crate::android_tls(proxy_host, stream).await?;
+        #[cfg(not(target_os = "android"))]
         let connector = native_tls::TlsConnector::new().map_err(|_| "初始化媒体代理 TLS 失败")?;
+        #[cfg(not(target_os = "android"))]
         let tls = tokio_native_tls::TlsConnector::from(connector)
             .connect(proxy_host, stream)
             .await

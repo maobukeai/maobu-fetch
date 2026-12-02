@@ -1,5 +1,6 @@
 use super::*;
 use std::time::Duration;
+mod packed_aac;
 
 /// Validate/remux an already downloaded local container. No network access or tool installation.
 pub async fn prepare_native_media_file(
@@ -19,6 +20,10 @@ pub async fn prepare_native_media_file(
         return Err("媒体暂存路径或长度无效，未发布文件".into());
     }
     let Some(tools) = resolve_ffmpeg(app, settings) else {
+        if let Some(audio) = packed_aac::prepare(source, cancel).await? {
+            set_extension(task, "aac")?;
+            return Ok(audio);
+        }
         let extension = live_output::validated_container(source, cancel).await?;
         set_extension(task, extension)?;
         return Ok(source.to_owned());
@@ -81,7 +86,7 @@ pub async fn prepare_native_media_file(
     Ok(candidate)
 }
 
-fn set_extension(task: &mut DownloadTask, extension: &str) -> Result<(), String> {
+pub(crate) fn set_extension(task: &mut DownloadTask, extension: &str) -> Result<(), String> {
     let mut name = PathBuf::from(&task.file_name);
     if name.file_name().and_then(|name| name.to_str()) != Some(task.file_name.as_str()) {
         return Err("媒体目标文件名无效".into());

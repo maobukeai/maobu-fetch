@@ -39,6 +39,7 @@ pub(super) fn is_raw_share_url(raw: &str) -> bool {
         && pieces[1..].iter().all(|part| identifier(part));
     if matches!(host.as_str(), "pan.baidu.com" | "yun.baidu.com") {
         return share_path
+            || crate::baidupan::is_enterprise_share_page(&url)
             || (url.path() == "/share/init"
                 && url
                     .query_pairs()
@@ -58,7 +59,7 @@ pub(super) fn is_raw_share_url(raw: &str) -> bool {
     let canonical = host.strip_prefix("www.").unwrap_or(&host);
     if matches!(
         canonical,
-        "123pan.com" | "123pan.cn" | "123684.com" | "123952.com"
+        "123pan.com" | "123pan.cn" | "123684.com" | "123865.com" | "123952.com"
     ) {
         return share_path;
     }
@@ -98,6 +99,12 @@ impl DownloadManager {
             return Err("任务已暂停".into());
         }
         if is_raw_share_task(task) {
+            if Url::parse(&task.url).is_ok_and(|url| crate::baidupan::is_enterprise_share_page(&url)) {
+                return Err(format!(
+                    "MEDIA_PROBE_ERROR:{}",
+                    crate::baidupan::ENTERPRISE_SHARE_MESSAGE
+                ));
+            }
             return Err("MEDIA_PROBE_ERROR:这是网盘分享页面，请先在新建任务中解析分享并勾选需要的文件，再开始下载；未自动创建其他任务".into());
         }
         Ok(())
@@ -112,6 +119,7 @@ mod tests {
         for url in [
             "https://pan.baidu.com/s/1synthetic",
             "https://yun.baidu.com/share/init?surl=synthetic",
+            "https://pan.baidu.com/apaas/share?surl=Partner_Files-1&pwd=test",
             "https://pan.quark.cn/s/synthetic",
             "https://drive.quark.cn/s/synthetic/child",
             "https://mypikpak.com/s/synthetic",
@@ -119,6 +127,7 @@ mod tests {
             "https://www.123pan.com/s/synthetic",
             "https://123pan.cn/s/synthetic",
             "https://123684.com/s/synthetic",
+            "https://www.123865.com/s/synthetic",
             "https://123952.com/s/synthetic",
             "https://test.share.123pan.cn/123pan/synthetic",
             "https://wwabc.lanzouq.com/synthetic",
@@ -130,6 +139,10 @@ mod tests {
         for url in [
             "https://cdn.example/file?next=https://pan.baidu.com/s/synthetic",
             "https://pan.baidu.com.evil.invalid/s/synthetic",
+            "https://pan.baidu.com.evil.invalid/apaas/share?surl=synthetic",
+            "https://pan.baidu.com/apaas/share?surl=synthetic&surl=unrelated",
+            "https://pan.baidu.com/apaas/share?surl=synthetic%2Funrelated",
+            "https://pan.baidu.com/apaas/1.0/share/download?surl=synthetic",
             "https://evil.invalid/pan.quark.cn/s/synthetic",
             "https://d.pcs.baidu.com/rest/2.0/pcs/file?method=download",
             "https://cdn.baidupcs.com/file.bin",
@@ -137,6 +150,7 @@ mod tests {
             "https://api-drive.mypikpak.com/drive/v1/files/actual",
             "https://download.123pan.com/file.bin",
             "https://123pan.com/api/share/download/info",
+            "https://123865.com/api/share/download/info",
             "https://wwabc.lanzouq.com/file/signed-download",
             "https://cdn.example/lanzou-file.bin",
             "https://fake-lanzou.evil.invalid/synthetic",

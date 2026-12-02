@@ -19,19 +19,21 @@
 - 上游暂停没有同步刷新 bitfield，`DiskBackedBitV::flush(false)` 也仅排队；正常退出不能据此宣称恢复快照已落盘。
 - fastresume 的抽样校验用 `check_piece().is_err()` 判断，漏掉哈希不匹配的 `Ok(false)`。
 - 在初始校验过程中恢复，原生任务可以丢掉新 peer stream 并停在 Paused；本地真实 seeder 回归发现此问题。
+- 上游在内存状态与会话持久化中使用 `HashSet` 存储 tracker，暂停/恢复或私有种子截断首 tracker 时会打乱种子元数据原有的 tracker 优先级顺序。改为去重保序的 `Vec` 以保持跨会话稳定的 tracker 顺序。
 
 ## 修改范围
 
-只修改以下八个生产文件，其他上游生产源码保持字节一致：
+只修改以下九个生产文件，其他上游生产源码保持字节一致：
 
 1. `src/limits.rs`：把大块按真实 quota 分次预留，额度与 limiter 一起原子替换；重设相同值不补发 burst；补 `Default`。
-2. `src/torrent_state/mod.rs`：torrent options 使用同一个 `Arc<Limits>`，公开 `ManagedTorrent::ratelimits()`，状态切换不丢配置；初始校验期间保留最新恢复意图和 peer stream；幂等暂停；提供暂停态同步刷新和只读重检入口；提供真实选片用的动态 streaming_priority 开关。
+2. `src/torrent_state/mod.rs`：torrent options 使用同一个 `Arc<Limits>`，公开 `ManagedTorrent::ratelimits()`，状态切换不丢配置；初始校验期间保留最新恢复意图和 peer stream；幂等暂停；提供暂停态同步刷新和只读重检入口；提供真实选片用的动态 streaming_priority 开关；`ManagedTorrentShared.trackers` 改为 `Vec<url::Url>` 以保留元数据 tracker 顺序。
 3. `src/torrent_state/live/mod.rs`：复用上述 limiter；启用 streaming_priority 时将全部已选文件的首尾分片加入原生优先队列，保留播放器 stream 的更高优先级，未选文件不会进入队列。
-4. `src/session.rs`：构建共享 limiter；新增默认 false 的 `restore_paused` / `restore_recheck`（仅应用启用）；暂停真正刷新 bitfield，持久化更新/删除失败沿 Result 返回，失败保留可重试的原任务；提供不构造会话、不联网、不打开下载内容的离线持久记录清理；文件和远端 magnet 元数据统一检查零除数、总长溢出、分片索引容量和哈希数量，避免上游 Lengths 构造触发 panic。
+4. `src/session.rs`：构建共享 limiter；新增默认 false 的 `restore_paused` / `restore_recheck`（仅应用启用）；暂停真正刷新 bitfield，持久化更新/删除失败沿 Result 返回，失败保留可重试的原任务；提供不构造会话、不联网、不打开下载内容的离线持久记录清理；文件和远端 magnet 元数据统一检查零除数、总长溢出、分片索引容量和哈希数量，避免上游 Lengths 构造触发 panic；构建与传递 tracker 列表时按 `unique()` 去重保序，私有种子稳定截断为首个 tracker。
 5. `src/bitv.rs`：同步 flush 执行真实写入和 `sync_all`；后台异步快照与同步快照共享 revision，旧队列不能覆盖新快照；磁盘错误保留并使后续同步刷新失败。
 6. `src/session_persistence/json.rs`：JSON、种子元数据、首次 bitfield 写入临时文件并 `sync_all` 后替换；元数据写入错误不吞；JSON提交失败恢复内存条目，删除可重试。
 7. `src/torrent_state/initializing.rs`：单行修正抽样哈希判断，只有 `Ok(true)` 才算通过。
 8. `src/create_torrent_file.rs`：单行修正整分片边界的创建逻辑，长度恰好整除 piece_length 时不额外追加空分片 SHA-1。严格元数据校验准确暴露了该问题，不放松哈希数量校验来迁就无效种子。
+9. `src/session_persistence/mod.rs`：`SerializedTorrent.trackers` 从 `HashSet<String>` 改为 `Vec<String>`，持久化及从 magnet 恢复时保留原有 tracker 顺序。
 
 这是同版本、无新增第三方依赖的源码补丁，不是升级到未经验证的库版本。根 Cargo.lock 仅去掉该 package 的 registry source/checksum，以 `[patch.crates-io]` 指向本目录；其他锁定版本保持原值。
 

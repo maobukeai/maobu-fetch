@@ -10,6 +10,7 @@ pub mod status;
 
 mod add;
 mod control;
+mod dht_bootstrap;
 mod removal;
 mod preparation;
 pub use removal::BtRemovalGuard;
@@ -18,6 +19,10 @@ mod inspect;
 mod limits;
 mod metainfo;
 mod paths;
+#[cfg(target_os = "android")]
+mod preview;
+#[cfg(target_os = "android")]
+pub(crate) use preview::VerifiedBtPreview;
 mod seed_policy;
 mod seeding;
 mod selection;
@@ -40,42 +45,52 @@ pub const BT_TERMINAL_PREFIX: &str = "BT_TERMINAL: ";
 /// 轮询间隔：真实状态 → 前端增量更新，1 秒与 HTTP 进度节奏一致
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// 默认公共 Trackers（精选全球与国内高可用 HTTP/HTTPS/UDP Public Trackers）
+/// 默认公共 DHT 引导节点（配合 `dht_bootstrap` 的 Peer-Assisted 冷启动回退）。
+pub const DEFAULT_DHT_BOOTSTRAP: &[&str] = &[
+    "dht.transmissionbt.com:6881",
+    "dht.libtorrent.org:25401",
+    "router.bittorrent.com:6881",
+    "router.utorrent.com:6881",
+    "dht.aelitis.com:6881",
+];
+
+/// 默认公共 Trackers（实测高可用直连 HTTP/HTTPS + 国内/全球 UDP Public Trackers；已剔除失活与专有范围 Tracker）
 pub const DEFAULT_PUBLIC_TRACKERS: &[&str] = &[
-    // HTTP / HTTPS Trackers（完美兼容代理与 Fake-IP 环境）
+    // 高可用直连 HTTP / HTTPS Trackers（兼容代理与纯 IPv4/Fake-IP 环境）
     "http://tracker.opentrackr.org:1337/announce",
-    "http://tracker.openbittorrent.com:80/announce",
-    "http://open.acgnxtracker.com:80/announce",
-    "http://tracker.renapp.cn:6969/announce",
-    "http://tracker.ipv6tracker.ru:80/announce",
-    "http://tracker.files.fm:6969/announce",
-    "https://tracker.tamersunion.org:443/announce",
-    "https://tracker.lilithraws.org:443/announce",
-    "https://tr.ready4.icu:29986/announce",
-    "https://tracker.gbitt.info:443/announce",
-    "https://trackers.mlsub.net:443/announce",
-    "https://tracker.loligirl.cn:443/announce",
-    "https://tracker.imgoingto.icu:443/announce",
+    "http://tracker.renfei.net:8080/announce",
+    "http://t.overflow.biz:6969/announce",
+    "http://tracker.dler.org:6969/announce",
+    "http://tracker.dler.com:6969/announce",
+    "http://tracker2.dler.org:80/announce",
+    "http://004430.xyz:80/announce",
+    "https://004430.xyz:443/announce",
+    "http://tracker.dhitechnical.com:6969/announce",
+    "http://tracker.qu.ax:6969/announce",
+    "http://tracker.mywaifu.best:6969/announce",
+    "http://tracker.23794.top:6969/announce",
+    "http://1337.abcvg.info:80/announce",
     "https://1337.abcvg.info:443/announce",
-    "https://tracker.kuroy.me:443/announce",
-    "https://tracker.renapp.cn:443/announce",
-    "https://tracker.leeching.top:443/announce",
-    "https://tracker.nanoha.org:443/announce",
     "https://tracker.pmman.tech:443/announce",
-    // Linux 发行版与系统镜像官方 Trackers
-    "https://torrent.ubuntu.com/announce",
-    "http://torrent.ubuntu.com:6969/announce",
-    "udp://torrent.ubuntu.com:6969/announce",
-    "udp://ipv6.torrent.ubuntu.com:6969/announce",
-    // UDP Trackers
+    "https://tracker.nekomi.cn:443/announce",
+    "https://tracker.foreverpirates.co:443/announce",
+    "https://tr.nyacat.pw:443/announce",
+    "https://tracker.zhuqiy.com:443/announce",
+    "https://ht.therarbg.to:443/announce",
+    "http://retracker01-msk-virt.corbina.net:80/announce",
+    "http://opentracker.lain.moscow:6969/announce",
+    // 高可用国内/亚洲直连与全球主流 UDP Trackers
+    "udp://tracker2.dler.org:80/announce",
+    "udp://admin.52ywp.com:6969/announce",
+    "udp://tracker.23794.top:6969/announce",
+    "udp://tracker.cn.nyaa.net:6969/announce",
+    "udp://v2.iperson.xyz:6969/announce",
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.demonii.com:1337/announce",
-    "udp://tracker.openbittorrent.com:6969/announce",
-    "udp://tracker.torrent.eu.org:451/announce",
-    "udp://explodie.org:6969/announce",
     "udp://open.stealth.si:80/announce",
-    "udp://tracker.dler.org:6969/announce",
-    "udp://p4p.arenabg.com:1337/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://explodie.org:6969/announce",
 ];
 
 #[cfg(test)]

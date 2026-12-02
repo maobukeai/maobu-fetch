@@ -41,6 +41,9 @@ impl Store {
         }
         Self::upsert_with(&transaction, &current)?;
         transaction.commit().map_err(|e| format!("提交下载进度失败：{e}"))?;
+        if !completed && crate::media::guest::transfer(snapshot) && snapshot.url == current.url {
+            current.headers.clone_from(&snapshot.headers);
+        }
         Ok(Some(current))
     }
 }

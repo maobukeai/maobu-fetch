@@ -142,6 +142,7 @@ export interface PowerActionState {
 }
 
 export interface MediaSelection {
+  url?: string;
   is_live?: boolean;
   extractor?: string;
   format_id?: string;
@@ -256,11 +257,23 @@ export interface BtRuntimeStatus {
   uploaded_bytes?: number;
   /** aria2 报告本机正在做种上传。旧事件缺省 false。 */
   seeding?: boolean;
+  /** 实时 DHT 路由表节点数。旧事件缺省 0。 */
+  dht_nodes?: number;
+  /** librqbit 活跃连接节点数。旧事件缺省 0。 */
+  live_peers?: number;
+  /** librqbit 候选排队节点数。旧事件缺省 0。 */
+  queued_peers?: number;
+  /** librqbit 正在握手连接节点数。旧事件缺省 0。 */
+  connecting_peers?: number;
+  /** 已接收尚未完成分片哈希校验的原始缓冲字节（绝不计入 downloaded_bytes）。 */
+  fetched_bytes?: number;
+  /** 当前种子已配置的 Tracker 数量。旧事件缺省 0。 */
+  tracker_count?: number;
 }
 
 /** 云盘直链刷新元数据（后端 `CloudRefreshMeta` 镜像，PikPak 等）。 */
 export interface CloudRefreshMeta {
-  /** 云盘平台标识（"pikpak"）。 */
+  /** 云盘平台标识，如 "pikpak" 或 "quark"。 */
   platform: string;
   /** 分享 ID。 */
   share_id: string;
@@ -270,6 +283,13 @@ export interface CloudRefreshMeta {
   pass_code_token?: string | null;
   /** 设备指纹：与首次解析保持一致，避免触发风控。 */
   device_id?: string | null;
+  /** 由本机解析器返回的夸克换链数据。 */
+  quark?: {
+    expected_size?: number | null;
+    passcode_encrypted?: string | null;
+    saved_file_id?: string | null;
+    used_account?: boolean;
+  };
 }
 
 /** 种子内单个文件条目（`bt_task_files` 返回）。 */
@@ -483,6 +503,12 @@ export interface AppSettings {
   bt_tracker_subscribe_url?: string;
   /** 是否自动更新 Tracker 订阅。 */
   bt_tracker_auto_update?: boolean;
+  /** 是否启用 BT DHT 分布式节点发现。默认 true。 */
+  bt_dht_enabled?: boolean;
+  /** BT 监听端口（0 为随机；合法范围 1024–65535 且不含 17433）。默认 0。 */
+  bt_listen_port?: number;
+  /** 直播录制 FLV 完成后自动无损转为 MP4（失败保留原 FLV）。默认 true。 */
+  live_remux_mp4?: boolean;
   /** 分时段限速规则（2026-08-17）。`null`/缺省 = 未配置。 */
   scheduled_limit?: ScheduledSpeedLimit | null;
   /** 双击已完成任务时的打开方式偏好："builtin" 内置轻量播放器/看图器；"system" 系统默认程序。默认 "builtin"。 */
@@ -520,7 +546,7 @@ export type ColorScheme = "system" | "light" | "dark";
 
 export interface PairingInfo { code: string; expires_at: number; paired_extension?: string; }
 export type ToolPhase = "missing" | "downloading" | "verifying" | "extracting" | "ready" | "failed";
-export type ToolComponent = "yt-dlp" | "ffmpeg" | "aria2";
+export type ToolComponent = "yt-dlp" | "ffmpeg" | "aria2" | "deno";
 export interface ToolStatus {
   state: ToolPhase;
   version: string;
@@ -541,6 +567,12 @@ export interface ToolStatus {
   ffmpeg_source: "missing" | "custom" | "bundled" | "system";
   yt_dlp_resolved_path?: string;
   ffmpeg_resolved_path?: string;
+  deno_available?: boolean;
+  deno_version?: string;
+  deno_download_bytes?: number;
+  deno_install_bytes?: number;
+  deno_installed_bytes?: number;
+  deno_resolved_path?: string;
   /** aria2 组件可用性（BT 前置条件）。独立于 state 字段（state 描述媒体组件）。 */
   aria2_available?: boolean;
   aria2_version?: string;
@@ -594,6 +626,7 @@ export interface MediaFormat { bitrate_kbps?: number | null;
    * 满足 AGENTS.md §2"新增序列化字段必须提供安全默认值"。
    */
   image_url?: string | null;
+  url?: string | null;
 }
 /**
  * 媒体内容类型（Task 38 / Task 41）。
@@ -606,7 +639,7 @@ export interface MediaFormat { bitrate_kbps?: number | null;
  * - `"mixed"`：混合内容
  */
 export type MediaType = "video" | "audio" | "gallery" | "mixed" | "collection";
-export interface MediaEpisode { index: number; title: string; url: string; duration?: number; }
+export interface MediaEpisode { index: number; title: string; url: string; duration?: number; current?: boolean; }
 export interface MediaProbeResult { is_live?: boolean; ffmpeg_available?: boolean; title: string; thumbnail?: string; extractor?: string; duration?: number; formats: MediaFormat[]; subtitles: string[]; drm: boolean; media_type: MediaType; episodes?: MediaEpisode[]; }
 export interface TaskEvent { task: DownloadTask; event: string; }
 export type FilterKey = "all" | TaskStatus | "images" | "video" | "audio" | "documents" | "archives" | "apps" | "bt";
@@ -1082,6 +1115,7 @@ export type MediaPlatform =
   | "xiaohongshu"
   | "kuaishou"
   | "xigua"
+  | "telegram"
   | "unknown";
 
 /**
@@ -1128,6 +1162,7 @@ export function mediaPlatformDisplayName(platform: MediaPlatform): string {
     case "xiaohongshu": return "小红书";
     case "kuaishou": return "快手";
     case "xigua": return "西瓜视频";
+    case "telegram": return "Telegram（电报）";
     case "unknown": return "";
   }
 }

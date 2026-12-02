@@ -1,11 +1,13 @@
 use super::QuarkFileItem;
 use crate::cloud_pagination::{self as paging, Context, Entry, Page, PageKey, Source};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 pub(super) struct QuarkSource<'a> {
     pub context: Context,
     pub pwd_id: &'a str,
     pub stoken: &'a str,
     pub cookie: Option<&'a str>,
+    pub allow_visible: bool,
 }
 impl Source for QuarkSource<'_> {
     fn context(&self) -> &Context {
@@ -52,14 +54,20 @@ impl Source for QuarkSource<'_> {
                 .or_else(|| value.get("metadata")?.get("_total")),
         )?;
         let more = paging::optional_flag(&self.context, data.get("has_more"))?;
-        let next = paging::numbered_next(
-            &self.context,
-            &key,
-            paging::unique_count(list, "fid"),
-            total,
-            more,
-            None,
-        )?;
+        let count = paging::unique_count(list, "fid");
+        let omitted =
+            reported_omissions(value.get("metadata"), key.number, total, list.len(), count);
+        if omitted > 0 && !self.allow_visible {
+            return Err(self.context.incomplete("目录分页未返回全部条目"));
+        }
+        let next = paging::numbered_next(&self.context, &key, count + omitted, total, more, None)
+            .map_err(|error| match total {
+            Some(total) => format!(
+                "{error}（第 {} 页收到 {count} 条，网盘声明目录共 {total} 条）",
+                key.number
+            ),
+            None => error,
+        })?;
         let entries = list
             .iter()
             .map(|raw| Entry {
@@ -83,9 +91,39 @@ impl Source for QuarkSource<'_> {
             entries,
             next,
             total,
+            omitted,
         })
     }
 }
+
+fn reported_omissions(
+    metadata: Option<&Value>,
+    page: u32,
+    total: Option<u64>,
+    rows: usize,
+    unique: usize,
+) -> usize {
+    let Some((metadata, total)) = metadata.zip(total) else {
+        return 0;
+    };
+    let number = |key| metadata.get(key).and_then(paging::number);
+    if page == 0
+        || rows == 0
+        || rows != unique
+        || number("_page") != Some(u64::from(page))
+        || number("_size") != Some(100)
+        || number("_total") != Some(total)
+    {
+        return 0;
+    }
+    let expected_slots = total.saturating_sub(u64::from(page - 1) * 100).min(100) as usize;
+    if number("_count") == Some(expected_slots as u64) {
+        expected_slots.saturating_sub(rows)
+    } else {
+        0
+    }
+}
+
 pub(super) async fn fetch(
     client: reqwest::Client,
     base: &str,
@@ -96,7 +134,8 @@ pub(super) async fn fetch(
     cancel: CancellationToken,
     user_agent: Option<&str>,
     network: crate::cloud_request::CloudRequestContext,
-) -> Result<Vec<QuarkFileItem>, String> {
+    allow_visible: bool,
+) -> Result<(Vec<QuarkFileItem>, usize), String> {
     let mut source = QuarkSource {
         context: Context::new(client, base, cancel, "夸克网盘")
             .with_user_agent(user_agent)
@@ -104,9 +143,11 @@ pub(super) async fn fetch(
         pwd_id,
         stoken,
         cookie,
+        allow_visible,
     };
-    Ok(paging::collect(&mut source, root)
-        .await?
+    let listing = paging::collect_listing(&mut source, root, allow_visible).await?;
+    let items = listing
+        .entries
         .into_iter()
         .map(|entry| {
             let text = |key| {
@@ -139,7 +180,8 @@ pub(super) async fn fetch(
                 format_type: text("format_type"),
             }
         })
-        .collect())
+        .collect();
+    Ok((items, listing.omitted))
 }
 
 #[cfg(test)]
@@ -155,9 +197,53 @@ mod tests {
                 pwd_id: "synthetic-share",
                 stoken: "synthetic-sign",
                 cookie: Some("synthetic-cookie"),
+                allow_visible: false,
             };
             let result = paging::collect(&mut source, Style::Quark.root()).await;
+            if matches!(case, Scenario::Truncated) {
+                assert!(result.as_ref().err().is_some_and(|error| {
+                    error.contains("第 1 页收到 0 条，网盘声明目录共 101 条")
+                }));
+            }
             fixture.verify(result);
         }
+    }
+
+    #[tokio::test]
+    async fn explicit_quark_selection_reports_exactly_the_verified_omission() {
+        let fixture = Fixture::start(Style::Quark, Scenario::QuarkOmittedSlots).await;
+        let mut source = QuarkSource {
+            context: fixture.context(),
+            pwd_id: "synthetic-share",
+            stoken: "synthetic-sign",
+            cookie: None,
+            allow_visible: false,
+        };
+        let strict = paging::collect(&mut source, "0").await;
+        assert!(matches!(strict, Err(error) if error.contains("目录分页未返回全部条目")));
+        source.allow_visible = true;
+        let visible = paging::collect_listing(&mut source, "0", true)
+            .await
+            .unwrap();
+        assert_eq!(visible.omitted, 7);
+        assert_eq!(visible.entries.len(), 116);
+        assert_eq!(visible.entries.last().unwrap().id, "123");
+        assert!(visible.entries.iter().all(|entry| !matches!(
+            entry.id.as_str(),
+            "13" | "14" | "15" | "16" | "17" | "18" | "19"
+        )));
+    }
+
+    #[test]
+    fn reported_omissions_require_an_exact_nonempty_page_and_consistent_slots() {
+        let metadata = serde_json::json!({"_page":1,"_size":100,"_count":100,"_total":123});
+        assert_eq!(reported_omissions(Some(&metadata), 1, Some(123), 93, 93), 7);
+        assert_eq!(reported_omissions(Some(&metadata), 1, Some(123), 0, 0), 0);
+        assert_eq!(
+            reported_omissions(Some(&metadata), 1, Some(123), 100, 93),
+            0
+        );
+        assert_eq!(reported_omissions(Some(&metadata), 2, Some(123), 93, 93), 0);
+        assert_eq!(reported_omissions(Some(&metadata), 1, Some(124), 93, 93), 0);
     }
 }

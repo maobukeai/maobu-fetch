@@ -17,12 +17,15 @@ pub(super) async fn run(
     let format = probe
         .formats
         .iter()
+        .filter(|f| sample.format_id.as_ref().is_none_or(|id| id == &f.id))
         .filter(|f| {
-            sample.format_id.as_ref().is_none_or(|id| id == &f.id)
-                && ((f.has_video && f.has_audio && !f.audio_unknown)
-                    || (sample.allow_unknown_audio
-                        && f.audio_unknown
-                        && (f.has_video || sample.format_id.as_ref() == Some(&f.id))))
+            if sample.audio_only {
+                return f.has_audio && !f.has_video && !f.audio_unknown;
+            }
+            (f.has_video && f.has_audio && !f.audio_unknown)
+                || (sample.allow_unknown_audio
+                    && f.audio_unknown
+                    && (f.has_video || sample.format_id.as_ref() == Some(&f.id)))
         })
         .min_by_key(|f| {
             (
@@ -35,8 +38,23 @@ pub(super) async fn run(
     if format.file_size.is_some_and(|n| n > 256 * 1024 * 1024) {
         return Err("最低有声候选超过256MiB，本次未下载".into());
     }
+    let (extractor, url) = if sample.use_verified_direct_url {
+        let extractor = probe
+            .extractor
+            .as_ref()
+            .filter(|item| Some(*item) == sample.expected_extractor.as_ref());
+        let source = format.url.as_ref().filter(|_| !format.requires_ffmpeg);
+        match (extractor, source) {
+            (Some(extractor), Some(url)) => (Some(extractor.clone()), Some(url.clone())),
+            _ => return Err("样本未返回指定解析器的可直传原文件".into()),
+        }
+    } else {
+        (None, None)
+    };
     task.media = Some(crate::models::MediaSelection {
         format_id: Some(format.id.clone()),
+        extractor,
+        url,
         requires_ffmpeg: format.requires_ffmpeg,
         ..Default::default()
     });
@@ -46,8 +64,12 @@ pub(super) async fn run(
     let _ = monitor.await;
     let completed = downloaded.map_err(|e| format!("传输阶段：{e}"))?;
     let path = Path::new(&completed.destination).join(&completed.file_name);
-    let streams =
-        sample_validation::inspect(Path::new(&settings.ffprobe_path), &path, cancel).await?;
+    let ffprobe = Path::new(&settings.ffprobe_path);
+    let streams = if sample.audio_only {
+        sample_validation::inspect_audio(ffprobe, &path, cancel).await?
+    } else {
+        sample_validation::inspect(ffprobe, &path, cancel).await?
+    };
     let actual = streams
         .pointer("/format/duration")
         .and_then(Value::as_str)

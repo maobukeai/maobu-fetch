@@ -428,40 +428,14 @@ async fn probe_media(
     let request: ProbeRequest = serde_json::from_slice(&body)
         .map_err(|_| (StatusCode::BAD_REQUEST, "媒体参数无效".into()))?;
     let settings = state.manager.settings().await;
-    // 凭证补齐：扩展未显式携带 Cookie/Referer/User-Agent 时，按域名从凭证库匹配。
-    // B 站等平台的风控要求请求携带 buvid 等 Cookie，裸 yt-dlp 请求会被 412 拦截；
-    // 凭证由扩展在用户浏览对应站点时自动同步入库，解密失败时安全降级为无凭证。
-    let stored_credential = match crate::media_cookies::extract_domain(&request.url) {
-        Some(domain) => state
-            .manager
-            .store
-            .media_credential_get_matching(&domain)
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-    let (cookie, referer, user_agent) = merge_probe_credentials(
-        request.cookie,
-        request.referer,
-        request.user_agent,
-        stored_credential.as_ref(),
-    );
-    media::probe(
-        &state.app,
-        &settings,
-        &request.url,
-        cookie.as_deref(),
-        referer.as_deref(),
-        user_agent.as_deref(),
-    )
-    .await
+    media::guest::probe_with_store(&state.app, &settings, &request.url,
+        (request.cookie,request.referer,request.user_agent),false,&state.manager.store).await
     .map(Json)
     .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// 合并探测凭证：请求显式携带的值优先，空缺项用凭证库匹配结果补齐。
-fn merge_probe_credentials(
+pub(crate) fn merge_probe_credentials(
     request_cookie: Option<String>,
     request_referer: Option<String>,
     request_user_agent: Option<String>,
@@ -948,8 +922,11 @@ mod tests {
         headers.insert("referer".to_string(), "https://example.com".to_string());
         headers.insert("REFERRER".to_string(), "https://example.com".to_string());
         headers.insert("User-Agent".to_string(), "TestBrowser/1.0".to_string());
+        headers.insert("AUTHORIZATION".into(), "synthetic".into());
+        headers.insert("x-api-key".into(), "synthetic".into());
         headers.insert("X-Custom".to_string(), "keep-me".to_string());
         clear_auth_headers(&mut headers);
+        assert_eq!(headers.len(), 1);
         // 认证头被移除
         assert!(!headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")));
         assert!(!headers.keys().any(|k| k.eq_ignore_ascii_case("referer")));

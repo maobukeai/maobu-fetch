@@ -7,14 +7,77 @@
 //! 4. 配合专属 User-Agent（pan.baidu.com）直连猫步下载器 HTTP Range 多连接并发内核。
 
 use regex::Regex;
+use std::sync::LazyLock;
 #[path = "baidupan/listing.rs"]
 mod listing;
 #[path = "baidupan/resolve.rs"]
 mod resolve;
 
+static RE_BAIDU_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://(?:pan|yun)\.baidu\.com/(?:s/|share/init\?surl=)[a-zA-Z0-9_-]+")
+        .expect("RE_BAIDU_URL regex compile")
+});
+static RE_BAIDU_SURL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://(?:pan|yun)\.baidu\.com/(?:s/1?([a-zA-Z0-9_-]+)|share/init\?surl=1?([a-zA-Z0-9_-]+))")
+        .expect("RE_BAIDU_SURL regex compile")
+});
+static RE_BAIDU_PASS_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:(?:pwd|code|提取码|密码)[：:\s=]*([a-zA-Z0-9]{4}))")
+        .expect("RE_BAIDU_PASS_CODE regex compile")
+});
+static RE_SHARE_UK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']share_uk["']\s*:\s*["']?(\d+)["']?"#).expect("RE_SHARE_UK regex compile")
+});
+static RE_UK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']uk["']\s*:\s*["']?([1-9]\d*)["']?"#).expect("RE_UK regex compile")
+});
+static RE_SHAREID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']shareid["']\s*:\s*["']?(\d+)["']?|["']share_id["']\s*:\s*["']?(\d+)["']?"#)
+        .expect("RE_SHAREID regex compile")
+});
+static RE_SIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']sign["']\s*:\s*["']([a-zA-Z0-9+/=]+)["']"#).expect("RE_SIGN regex compile")
+});
+static RE_TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']timestamp["']\s*:\s*["']?(\d+)["']?|["']servertime["']\s*,\s*(\d+)"#)
+        .expect("RE_TIMESTAMP regex compile")
+});
+static RE_SECKEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"["']seckey["']\s*:\s*["']([a-zA-Z0-9+/=]+)["']"#)
+        .expect("RE_SECKEY regex compile")
+});
+static RE_SERVER_FILENAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""server_filename"\s*:\s*"((?:[^"\\]|\\.)+)""#)
+        .expect("RE_SERVER_FILENAME regex compile")
+});
+
 pub const BAIDU_API_HOST: &str = "https://pan.baidu.com";
 pub const BAIDU_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 pub const BAIDU_DLINK_USER_AGENT: &str = "netdisk;P2SP;2.2.90.43;WindowsBaiduYunGuanJia;netdisk;11.4.5;android-android;11.0;JSbridge4.4.0;LogStatistic";
+
+pub(crate) const ENTERPRISE_SHARE_MESSAGE: &str =
+    "请打开百度网盘企业版官方分享页，在网页中选择有下载权限的文件。";
+
+pub(crate) fn is_enterprise_share_page(url: &url::Url) -> bool {
+    if url.scheme() != "https"
+        || url.host_str() != Some("pan.baidu.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/apaas/share"
+    {
+        return false;
+    }
+    let mut identifiers = url.query_pairs().filter(|(name, _)| name == "surl");
+    let valid = identifiers.next().is_some_and(|(_, value)| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    });
+    valid && identifiers.next().is_none()
+}
 
 pub(crate) fn dlink_user_agent(url: &str) -> &'static str {
     if url.contains("-266719-") || url.contains("-498065-") || url.contains("-309847-") {
@@ -98,10 +161,7 @@ pub fn is_baidu_url(url: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    let re =
-        Regex::new(r"(?i)https?://(?:pan|yun)\.baidu\.com/(?:s/|share/init\?surl=)[a-zA-Z0-9_-]+")
-            .unwrap();
-    re.is_match(trimmed)
+    RE_BAIDU_URL.is_match(trimmed)
 }
 
 /// 从 URL 或文本中提取 surl 与提取码
@@ -114,14 +174,11 @@ pub fn parse_baidu_url(raw: &str) -> Option<ParsedBaiduUrl> {
     // 匹配 surl
     // 形式 1: https://pan.baidu.com/s/1xxxx 或 https://pan.baidu.com/s/xxxx
     // 形式 2: https://pan.baidu.com/share/init?surl=xxxx
-    let surl_re = Regex::new(r"(?i)https?://(?:pan|yun)\.baidu\.com/(?:s/1?([a-zA-Z0-9_-]+)|share/init\?surl=1?([a-zA-Z0-9_-]+))").unwrap();
-    let caps = surl_re.captures(trimmed)?;
+    let caps = RE_BAIDU_SURL.captures(trimmed)?;
     let surl = caps.get(1).or_else(|| caps.get(2))?.as_str().to_string();
 
     // 匹配提取码
-    let pass_code_re =
-        Regex::new(r"(?i)(?:(?:pwd|code|提取码|密码)[：:\s=]*([a-zA-Z0-9]{4}))").unwrap();
-    let pass_code = pass_code_re
+    let pass_code = RE_BAIDU_PASS_CODE
         .captures(trimmed)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string());
@@ -279,6 +336,9 @@ async fn inspect_baidu_share_impl(
     cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<BaiduShareInfo, String> {
+    if url::Url::parse(url).is_ok_and(|url| is_enterprise_share_page(&url)) {
+        return Err(ENTERPRISE_SHARE_MESSAGE.into());
+    }
     let parsed = parse_baidu_url(url).ok_or_else(|| "无效的百度网盘分享链接".to_string())?;
     let clean_surl = parsed.surl.strip_prefix('1').unwrap_or(&parsed.surl);
     let effective_pass_code = pass_code.or(parsed.pass_code.as_deref());
@@ -356,56 +416,44 @@ async fn inspect_baidu_share_impl(
     let mut title = format!("百度网盘分享_{}", clean_surl);
 
     // 优先提取 share_uk（分享者的真实 UK，避免匹配到当前未登录访客的 uk: 0）
-    let share_uk_re = Regex::new(r#"["']share_uk["']\s*:\s*["']?(\d+)["']?"#).unwrap();
-    if let Some(caps) = share_uk_re.captures(&html) {
+    if let Some(caps) = RE_SHARE_UK.captures(&html) {
         if let Some(m) = caps.get(1) {
             uk = Some(m.as_str().to_string());
         }
     }
     if uk.is_none() {
-        let uk_re = Regex::new(r#"["']uk["']\s*:\s*["']?([1-9]\d*)["']?"#).unwrap();
-        if let Some(caps) = uk_re.captures(&html) {
+        if let Some(caps) = RE_UK.captures(&html) {
             if let Some(m) = caps.get(1) {
                 uk = Some(m.as_str().to_string());
             }
         }
     }
 
-    let shareid_re = Regex::new(
-        r#"["']shareid["']\s*:\s*["']?(\d+)["']?|["']share_id["']\s*:\s*["']?(\d+)["']?"#,
-    )
-    .unwrap();
-    if let Some(caps) = shareid_re.captures(&html) {
+    if let Some(caps) = RE_SHAREID.captures(&html) {
         if let Some(m) = caps.get(1).or_else(|| caps.get(2)) {
             share_id = Some(m.as_str().to_string());
         }
     }
 
-    let sign_re = Regex::new(r#"["']sign["']\s*:\s*["']([a-zA-Z0-9+/=]+)["']"#).unwrap();
-    if let Some(caps) = sign_re.captures(&html) {
+    if let Some(caps) = RE_SIGN.captures(&html) {
         if let Some(m) = caps.get(1) {
             sign = Some(m.as_str().to_string());
         }
     }
 
-    let ts_re =
-        Regex::new(r#"["']timestamp["']\s*:\s*["']?(\d+)["']?|["']servertime["']\s*,\s*(\d+)"#)
-            .unwrap();
-    if let Some(caps) = ts_re.captures(&html) {
+    if let Some(caps) = RE_TIMESTAMP.captures(&html) {
         if let Some(m) = caps.get(1).or_else(|| caps.get(2)) {
             timestamp = m.as_str().parse::<i64>().ok();
         }
     }
 
-    let seckey_re = Regex::new(r#"["']seckey["']\s*:\s*["']([a-zA-Z0-9+/=]+)["']"#).unwrap();
-    if let Some(caps) = seckey_re.captures(&html) {
+    if let Some(caps) = RE_SECKEY.captures(&html) {
         if let Some(m) = caps.get(1) {
             seckey = Some(m.as_str().to_string());
         }
     }
 
-    let title_re = Regex::new(r#""server_filename"\s*:\s*"((?:[^"\\]|\\.)+)""#).unwrap();
-    if let Some(caps) = title_re.captures(&html) {
+    if let Some(caps) = RE_SERVER_FILENAME.captures(&html) {
         if let Some(m) = caps.get(1) {
             let decoded = decode_json_string_literal(m.as_str());
             if !decoded.trim().is_empty() {
@@ -683,6 +731,15 @@ mod tests {
                 .and_then(|v| v.as_str()),
             Some("https://d.pcs.baidu.com/file/sample")
         );
+    }
+
+    #[test]
+    fn flat_download_credentials_stay_on_official_https_endpoints() {
+        let build = |url| resolve::build_dlink_result(url, BAIDU_USER_AGENT, "BDUSS=synthetic", None);
+        assert!(build("https://d.pcs.baidu.com/file").headers.contains_key("Cookie"));
+        for url in ["https://cdn.example/file", "http://d.pcs.baidu.com/file", "https://pan.baidu.com:8123/file"] {
+            assert!(!build(url).headers.contains_key("Cookie"));
+        }
     }
 
     #[tokio::test]

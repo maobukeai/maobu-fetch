@@ -1,3 +1,37 @@
+import type { DownloadTask } from "../../types";
+
+export function canRefreshTaskUrl(task: Pick<DownloadTask, "task_kind" | "status">): boolean {
+  return task.task_kind !== "bt" &&
+    !["downloading", "verifying", "waiting-network", "completed"].includes(task.status);
+}
+
+export function validRefreshUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return ["http:", "https:"].includes(url.protocol) && !!url.hostname &&
+      !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export const REFRESH_HEADER_NAMES = ["Referer", "User-Agent", "Cookie", "Authorization"] as const;
+export type RefreshHeaderName = (typeof REFRESH_HEADER_NAMES)[number];
+
+export function buildRefreshHeaderUpdates(values: Partial<Record<RefreshHeaderName, string>>):
+  { updates?: Record<string, string>; invalidHeader?: never } |
+  { invalidHeader: RefreshHeaderName; updates?: never } {
+  const updates: Record<string, string> = {};
+  for (const name of REFRESH_HEADER_NAMES) {
+    const value = values[name];
+    if (!value) continue;
+    if (/[\x00-\x1F\x7F]/.test(value)) return { invalidHeader: name };
+    const trimmed = value.trim();
+    if (trimmed) updates[name] = trimmed;
+  }
+  return Object.keys(updates).length ? { updates } : {};
+}
+
 export interface SpeedLimitPreset {
   kb: number;
   label?: string;

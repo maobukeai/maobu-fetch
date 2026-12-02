@@ -2,6 +2,97 @@
 use regex::Regex;
 use std::collections::HashMap;
 
+pub(super) fn share_page(source: &str, address: &str, file_id: bool) -> Result<String, String> {
+    let source = url::Url::parse(source).map_err(|_| "蓝奏云分享地址无效")?;
+    let root = source.join("/").map_err(|_| "蓝奏云分享地址无效")?;
+    let base = if file_id { &root } else { &source };
+    let url = base.join(address).map_err(|_| "蓝奏云文件地址无效")?;
+    if address.is_empty()
+        || address.chars().any(char::is_control)
+        || url.origin() != source.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("蓝奏云文件或内嵌页面地址与原分享不符，请在官方分享页选择文件".into());
+    }
+    Ok(url.to_string())
+}
+
+pub(super) async fn file_response(
+    network: &crate::cloud_request::CloudRequestContext,
+    address: &str,
+    referer: &str,
+) -> Result<String, String> {
+    let mut current = url::Url::parse(address).map_err(|_| "蓝奏云返回的文件地址无效")?;
+    for _ in 0..6 {
+        if current.scheme() != "https"
+            || current.port().is_some()
+            || !current.username().is_empty()
+            || current.password().is_some()
+            || !matches!(current.host(), Some(url::Host::Domain(h)) if h.contains('.') && !h.ends_with(".localhost") && !h.ends_with(".local"))
+        {
+            return Err("蓝奏云返回的文件地址无效，请在官方分享页重新选择文件".into());
+        }
+        let response = network
+            .no_redirect_get(current.as_str())
+            .header("Referer", referer)
+            .header("Range", "bytes=0-0")
+            .send()
+            .await?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or("蓝奏云文件跳转缺少地址")?;
+            current = current
+                .join(location)
+                .map_err(|_| "蓝奏云文件跳转地址无效")?;
+            continue;
+        }
+        if !matches!(
+            response.status(),
+            reqwest::StatusCode::OK | reqwest::StatusCode::PARTIAL_CONTENT
+        ) {
+            return Err(format!(
+                "蓝奏云文件服务器返回 HTTP {}，请在官方分享页检查下载状态",
+                response.status().as_u16()
+            ));
+        }
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let attachment = response
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+            });
+        if !attachment
+            && matches!(
+                mime.as_str(),
+                "text/html" | "application/xhtml+xml" | "application/json"
+            )
+        {
+            return Err(
+                "蓝奏云返回了下载网页。请在官方分享页点下载，再将浏览器的文件下载交给猫步。".into(),
+            );
+        }
+        return Ok(current.to_string());
+    }
+    Err("蓝奏云文件跳转过多，请重新打开官方分享页".into())
+}
+
 pub(super) fn ajax_url(
     html: &str,
     variables: &HashMap<String, String>,
@@ -32,10 +123,14 @@ pub(super) fn ajax_url(
     };
     let base = url::Url::parse(base).map_err(|_| "蓝奏云页面地址无效")?;
     let target = base.join(&value).map_err(|_| "蓝奏云直链接口地址无效")?;
-    let official_api = matches!(
-        target.host_str(),
-        Some("apifile.lanzouw.com" | "apifile.woozooo.com")
-    ) && target.scheme() == "https";
+    let official_api = target.scheme() == "https"
+        && match target.host_str() {
+            Some("apifile.lanzouw.com" | "apifile.woozooo.com") => true,
+            Some("apifile2.woozooo.com") => {
+                target.port().is_none() && target.path() == "/ajaxfile.php"
+            }
+            _ => false,
+        };
     if !matches!(target.scheme(), "https" | "http")
         || !target.username().is_empty()
         || target.password().is_some()

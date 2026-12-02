@@ -42,6 +42,11 @@ impl BandwidthScheduler {
         let _ = self.commands.send(Command::Wake);
     }
 
+    #[cfg(all(test, windows))]
+    pub(super) fn current_limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
     pub fn set_priority(&self, task_id: &str, priority: i32) {
         let _ = self.commands.send(Command::SetPriority {
             task_id: task_id.to_string(),
@@ -306,7 +311,7 @@ pub fn minute_within_window(minute: u32, start: u32, end: u32) -> bool {
 
 /// 计算当前生效的全局限速（KB/s）。
 ///
-/// - 规则缺失、未启用或本地时间不可用（`None`，非 Windows 开发环境）：
+/// - 规则缺失、未启用或本地时间不可用：
 ///   返回 `base_kbps`（行为与旧版本一致）；
 /// - 当前本地时间在窗口内：返回 `limit_kbps`（0 表示窗口内不限速，
 ///   覆盖掉全局限速——这是"夜间全速"的合法语义）；
@@ -334,9 +339,7 @@ pub fn effective_global_limit_kbps(
 
 /// 当前本地时间一天内的分钟数（0..=1439）。
 ///
-/// 通过 Win32 `GetLocalTime` 直接读取（产品仅面向 Windows，AGENTS.md §1），
-/// 不引入 chrono 等新依赖（§8）。非 Windows 开发环境返回 `None`，
-/// 分时段限速退化为全局设置。
+/// Windows 与 Android 通过各自的系统时钟读取。其他开发环境返回 `None`。
 pub fn local_minute_of_day() -> Option<u32> {
     #[cfg(windows)]
     {
@@ -356,7 +359,15 @@ pub fn local_minute_of_day() -> Option<u32> {
         unsafe { GetLocalTime(&mut time) };
         Some(time.wHour as u32 * 60 + time.wMinute as u32)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        crate::mobile_bridge::android_string("localMinuteOfDay", "")
+            .ok()?
+            .parse::<u32>()
+            .ok()
+            .filter(|minute| *minute < 1440)
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         None
     }

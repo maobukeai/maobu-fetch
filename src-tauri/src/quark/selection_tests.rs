@@ -1,6 +1,7 @@
 use super::*;
 use axum::{body::Body, extract::State, http::Uri, response::Response, Router};
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +47,29 @@ async fn selected_subdirectory_pagination_never_expands_to_the_share_root() {
         assert!(seen.iter().all(|folder| folder == "selected"));
         server.abort();
     }
+}
+
+#[tokio::test]
+#[ignore = "需要显式提供可公开访问的 Quark 分享，仅探测目录及首个文件的官方匿名取链状态"]
+async fn live_visible_selection_uses_only_the_returned_quark_entries() {
+    let url = std::env::var("MAOBU_TEST_QUARK_VISIBLE_SHARE").expect("provide the public test share URL");
+    let network = crate::cloud_request::CloudRequestContext::defaults(
+        QUARK_PC_USER_AGENT, 20, CancellationToken::new(),
+    ).unwrap();
+    let listing = inspect_quark_share_for_selection(&url, None, None, &network, true).await
+        .expect("public share listing requires no credentials for this probe");
+    let item = listing.files.iter().filter(|item| item.kind == "drive#file" && item.size > 0)
+        .min_by_key(|item| item.size).expect("public share has a visible file");
+    let download = resolve_quark_file_with_context(&listing.pwd_id, &item.id, item.share_fid_token.as_deref(),
+        listing.stoken.as_deref(), None, &network).await;
+    let direct = match download {
+        Ok(_) => "official anonymous download URL returned",
+        Err(message) if message.contains("HTTP 401") => "official anonymous download returned HTTP 401",
+        Err(message) if message.contains("登录后下载") => "official download requires a signed-in account",
+        Err(_) => "official anonymous download URL unavailable",
+    };
+    println!("QUARK_VISIBLE files={} folders={} omitted={} smallest_bytes={} status={direct}",
+        listing.file_count, listing.folder_count, listing.omitted_items, item.size);
 }
 
 async fn reply(State((kind, seen)): State<(i32, Arc<Mutex<Vec<String>>>)>, uri: Uri) -> Response {

@@ -2,6 +2,26 @@ use super::crypto::*;
 use super::parser::*;
 
 #[test]
+fn android_track_get_validators_must_match_all_observed_fields() {
+    use super::request::Validators;
+    let make = |tag: Option<&str>, date: Option<&str>| Validators {
+        etag: tag.map(str::to_owned),
+        last_modified: date.map(str::to_owned),
+    };
+    for tag in ["\"strong\"", "W/\"weak\""] {
+        let saved = make(Some(tag), Some("day 1"));
+        assert!(saved.track_matches(&make(Some(tag), Some("day 1"))));
+        assert!(!saved.track_matches(&make(Some(tag), Some("day 2"))));
+        assert!(!saved.track_matches(&make(Some(tag), None)));
+        assert!(!saved.track_matches(&make(Some("\"other\""), Some("day 1"))));
+        assert!(!saved.track_matches(&make(None, Some("day 1"))));
+    }
+    assert!(!make(Some("W/\"weak\""), None).track_matches(&make(Some("W/\"weak\""), None)));
+    assert!(make(Some("\"strong\""), None).track_matches(&make(Some("\"strong\""), None)));
+    assert!(make(None, Some("day 1")).track_matches(&make(None, Some("day 1"))));
+}
+
+#[test]
 fn test_parse_master_playlist_and_select_best() {
     let master_content = r#"
 #EXTM3U

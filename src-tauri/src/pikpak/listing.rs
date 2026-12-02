@@ -6,8 +6,6 @@ pub(super) struct PikPakSource<'a> {
     pub share_id: &'a str,
     pub password: Option<&'a str>,
     pub pass_token: String,
-    pub captcha: &'a str,
-    pub sign: &'a str,
     pub device: &'a str,
 }
 impl Source for PikPakSource<'_> {
@@ -35,25 +33,15 @@ impl Source for PikPakSource<'_> {
         } else if let Some(password) = self.password {
             query.push(("pass_code", password.into()));
         }
-        let mut request = self
+        let request = self
             .context
             .get(format!("{}{}", self.context.base, endpoint))
             .query(&query)
             .header("X-Client-Id", PIKPAK_CLIENT_ID)
             .header("X-Client-Version", PIKPAK_CLIENT_VERSION)
             .header("X-Device-Id", self.device)
-            .header("X-Device-Sign", self.sign)
             .header("Referer", "https://mypikpak.com/");
-        if !self.captcha.is_empty() {
-            request = request.header("X-Captcha-Token", self.captcha);
-        }
-        let value = self.context.json(request).await.map_err(|error| {
-            if error.contains("HTTP 403") {
-                "NEED_PASS_CODE".into()
-            } else {
-                error
-            }
-        })?;
+        let value = self.context.json(request).await?;
         if value
             .get("error")
             .is_some_and(|value| !value.is_null() && !value.is_string())
@@ -131,6 +119,7 @@ impl Source for PikPakSource<'_> {
             });
         }
         Ok(Page {
+            omitted: 0,
             entries,
             next,
             total,
@@ -144,8 +133,6 @@ pub(super) async fn fetch(
     root: &str,
     password: Option<&str>,
     pass_token: &mut String,
-    captcha: &str,
-    sign: &str,
     device: &str,
     cancel: CancellationToken,
     user_agent: Option<&str>,
@@ -158,8 +145,6 @@ pub(super) async fn fetch(
         share_id,
         password,
         pass_token: pass_token.clone(),
-        captcha,
-        sign,
         device,
     };
     let entries = paging::collect(&mut source, root).await?;
@@ -207,8 +192,6 @@ mod tests {
                 share_id: "synthetic-share",
                 password: Some("synthetic-password"),
                 pass_token: String::new(),
-                captcha: "synthetic-sign",
-                sign: "synthetic-sign",
                 device: "synthetic-device",
             };
             let result = paging::collect(&mut source, Style::PikPak.root()).await;

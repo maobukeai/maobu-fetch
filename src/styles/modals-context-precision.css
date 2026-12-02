@@ -584,6 +584,55 @@
   border-color: var(--border-strong);
 }
 
+.modal-layer:has(> .dialog-material > .lm-refresh-dialog) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.dialog-material:has(> .lm-refresh-dialog) {
+  display: flex;
+  max-height: 100%;
+}
+
+.dialog.lm-refresh-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+}
+
+.lm-refresh-dialog > .lm-body {
+  min-height: 0;
+  overflow: auto;
+}
+
+.lm-refresh-dialog > :is(.settings-title, .dialog-actions) {
+  flex: none;
+}
+
+.lm-refresh-headers > button {
+  align-self: flex-start;
+}
+
+.lm-refresh-headers > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lm-refresh-headers > button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.lm-refresh-header-hint {
+  margin: 2px 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.lm-refresh-header-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
 .lm-check {
   display: inline-flex;
   align-items: center;

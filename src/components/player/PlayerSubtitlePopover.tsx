@@ -75,7 +75,7 @@ export function PlayerSubtitlePopover({
           <div className="maobu-player-subtitle-list">
             {matchedSubtitles.map((sub) => {
               const isActive =
-                activeSubtitlePath === sub.path || subtitleName === sub.name;
+                activeSubtitlePath === sub.path;
               return (
                 <button
                   key={sub.path}

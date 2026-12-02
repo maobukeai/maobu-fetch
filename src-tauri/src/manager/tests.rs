@@ -158,9 +158,14 @@ fn failure_notification_falls_back_to_unknown_error() {
     let mut task = test_task(directory.path(), "noerror.zip", CollisionPolicy::Rename);
     task.status = TaskStatus::Failed;
     task.error = None;
-    let settings = AppSettings::default();
+    let mut settings = AppSettings::default();
     let notification = failure_notification(&settings, &task).unwrap();
     assert_eq!(notification.1, "未知错误");
+    settings.language = "en".into();
+    assert_eq!(
+        failure_notification(&settings, &task),
+        Some(("Download failed: noerror.zip".into(), "Unknown error".into()))
+    );
 }
 
 #[test]
@@ -1041,6 +1046,7 @@ fn cloud_refresh_meta_round_trips_and_defaults_to_none() {
         file_id: "file456".into(),
         pass_code_token: Some("token789".into()),
         device_id: Some("mb_abc".into()),
+        quark: None,
     };
     let json = serde_json::to_string(&meta).unwrap();
     let restored: crate::models::CloudRefreshMeta = serde_json::from_str(&json).unwrap();
@@ -1055,6 +1061,7 @@ fn cloud_refresh_meta_round_trips_and_defaults_to_none() {
         serde_json::from_str(r#"{"platform":"pikpak","share_id":"s","file_id":"f"}"#).unwrap();
     assert!(minimal.pass_code_token.is_none());
     assert!(minimal.device_id.is_none());
+    assert!(minimal.quark.is_none());
 }
 
 #[test]
@@ -3218,6 +3225,24 @@ async fn atomic_replace_publishes_overwrites_and_restores_original_on_failure() 
     assert_eq!(std::fs::read(&target).unwrap(), b"precious");
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn resolved_android_media_and_desktop_pages_have_distinct_probe_routes() {
+    use crate::media_platforms::{detect_platform, MediaPlatform};
+
+    let mut task = test_task(Path::new("downloads"), "作品.mp4", CollisionPolicy::Rename);
+    task.url = "https://v26-web.douyinvod.com/video/tos/clip".into();
+    let platform = detect_platform(&task.url);
+    assert_eq!(platform, MediaPlatform::Douyin);
+    task.source = "mobile".into();
+    assert_eq!(should_skip_browser_media_probe(&task, platform), cfg!(target_os = "android"));
+
+    task.url = "https://www.douyin.com/video/7408129200156101907".into();
+    for source in ["desktop", "browser", "extension"] {
+        task.source = source.into();
+        assert!(!should_skip_browser_media_probe(&task, detect_platform(&task.url)));
+    }
 }
 
 #[test]

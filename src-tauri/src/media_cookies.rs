@@ -201,9 +201,16 @@ fn normalize_cookie_domain(domain: &str) -> String {
         crate::media_platforms::MediaPlatform::BaiduPan => ".baidu.com".to_string(),
         crate::media_platforms::MediaPlatform::Lanzou => ".lanzoux.com".to_string(),
         crate::media_platforms::MediaPlatform::Pan123 => ".123pan.com".to_string(),
-        crate::media_platforms::MediaPlatform::Xiaohongshu => ".xiaohongshu.com".to_string(),
+        crate::media_platforms::MediaPlatform::Xiaohongshu => {
+            if matches!(lower.as_str(), "rednote.com" | "www.rednote.com") {
+                ".rednote.com".to_string()
+            } else {
+                ".xiaohongshu.com".to_string()
+            }
+        }
         crate::media_platforms::MediaPlatform::Kuaishou => ".kuaishou.com".to_string(),
         crate::media_platforms::MediaPlatform::Xigua => ".ixigua.com".to_string(),
+        crate::media_platforms::MediaPlatform::Telegram => lower,
         crate::media_platforms::MediaPlatform::Unknown => {
             let platforms = [
                 ("douyin.com", ".douyin.com"),

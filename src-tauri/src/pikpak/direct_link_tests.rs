@@ -12,7 +12,7 @@ use std::sync::{
 };
 
 #[test]
-fn blank_media_uses_trimmed_original_without_changing_valid_media_precedence() {
+fn original_file_is_selected_when_playable_renditions_are_present() {
     let original = "https://download.example.invalid/original.txt";
     for empty in ["", " \t "] {
         let json = serde_json::json!({"file_info":{"medias":[{"link":{"url":empty}}],"web_content_link":format!("  {original}  ")}});
@@ -26,9 +26,9 @@ fn blank_media_uses_trimmed_original_without_changing_valid_media_precedence() {
         original
     );
     let json = serde_json::json!({"file_info":{"medias":[{"link":{"url":"https://download.example.invalid/media.mp4"}}],"web_content_link":original}});
-    assert!(select(&json).unwrap().ends_with("media.mp4"));
-    let json = serde_json::json!({"file_info":{"medias":[{"link":{"url":" "}},{"link":{"url":"https://download.example.invalid/second.mp4"}}],"web_content_link":original}});
-    assert!(select(&json).unwrap().ends_with("second.mp4"));
+    assert_eq!(select(&json).unwrap(), original);
+    let json = serde_json::json!({"file_info":{"medias":[{"link":{"url":" "}},{"link":{"url":"https://download.example.invalid/second.mp4"}}],"links":{"application/octet-stream":{"url":original}}}});
+    assert_eq!(select(&json).unwrap(), original);
     let json = serde_json::json!({"file_info":null,"file":{"web_content_link":original}});
     assert_eq!(select(&json).unwrap(), original);
 }
@@ -38,8 +38,12 @@ fn missing_blank_and_unsafe_addresses_are_actionable_errors_without_echoing_secr
     for json in [
         serde_json::json!({}),
         serde_json::json!({"file_info":{"medias":[{"link":{"url":" "}}],"web_content_link":""},"web_content_link":"\t"}),
+        serde_json::json!({"file_info":{"medias":[{"link":{"url":"https://download.example.invalid/preview.m3u8"}}],"web_content_link":""}}),
     ] {
-        assert!(select(&json).unwrap_err().contains("重新解析"));
+        let error = select(&json).unwrap_err();
+        assert!(error.contains("打开官方分享页确认权限"));
+        assert!(error.contains("如分享允许下载"));
+        assert!(error.contains("登录并保存到自己的 PikPak，再从网盘下载"));
     }
     for address in [
         "javascript:alert(1)",
@@ -52,8 +56,6 @@ fn missing_blank_and_unsafe_addresses_are_actionable_errors_without_echoing_secr
         assert!(error.contains("重新解析"));
         assert!(!error.contains("synthetic-secret"));
     }
-    let json = serde_json::json!({"file_info":{"medias":[{"link":{"url":"javascript:alert(1)"}},{"link":{"url":"https://download.example.invalid/later.mp4"}}]}});
-    assert!(select(&json).unwrap_err().contains("不安全"));
 }
 
 struct Fixture {
@@ -116,7 +118,12 @@ async fn serve(State(state): State<Api>, uri: Uri) -> Response<Body> {
             1 => format!("{}/fresh", state.base),
             _ => "  ".into(),
         };
-        return Response::new(Body::from(serde_json::json!({"file_info":{"medias":[{"link":{"url":""}}],"web_content_link":link}}).to_string()));
+        let preview = format!("{}/preview.m3u8", state.base);
+        let data = serde_json::json!({"file_info": {
+            "medias": [{"link": {"url": preview}}],
+            "web_content_link": link
+        }});
+        return Response::new(Body::from(data.to_string()));
     }
     if uri.path() == "/expired" {
         return Response::builder()
@@ -128,7 +135,7 @@ async fn serve(State(state): State<Api>, uri: Uri) -> Response<Body> {
 }
 
 #[tokio::test]
-async fn production_resolver_falls_back_and_requeries_expired_link_over_real_http() {
+async fn production_resolver_refreshes_original_file_and_rejects_playback_only() {
     let fixture = Fixture::start().await;
     let network = fixture.network();
     let resolve = || {
@@ -159,6 +166,8 @@ async fn production_resolver_falls_back_and_requeries_expired_link_over_real_htt
         Sha256::digest(b"actual local original file\n")
     );
     fixture.mode.store(2, Ordering::Release);
-    assert!(resolve().await.unwrap_err().contains("有效下载直链"));
+    let error = resolve().await.unwrap_err();
+    assert!(error.contains("有效下载直链"));
+    assert!(error.contains("保存到自己的 PikPak，再从网盘下载"));
     assert_eq!(fixture.requests.load(Ordering::Relaxed), 3);
 }

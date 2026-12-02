@@ -25,6 +25,9 @@ pub type LimitHook =
 pub const PAUSED: &str = "任务已暂停";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BUFFERED_BYTES: usize = 256 * 1024 * 1024;
+// A retried logical track segment keeps one worker, one memory reservation and its old journal entry.
+#[cfg(target_os = "android")]
+const TRACK_RETRY_WINDOW: u64 = 256 * 1024;
 
 fn memory_budget() -> Arc<Semaphore> {
     static BUDGET: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -49,6 +52,8 @@ pub struct TransferProgress {
     pub network_bytes: AtomicU64,
     pub saved_bytes: AtomicU64,
     pub active_connections: AtomicU64,
+    #[cfg(target_os = "android")]
+    pub rendition_connections: OnceLock<Semaphore>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +88,11 @@ impl Validators {
         );
         authoritative && (self.last_modified.is_none() || self.last_modified == fresh.last_modified)
     }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn track_matches(&self, fresh: &Self) -> bool {
+        self.usable() && self.etag == fresh.etag && self.last_modified == fresh.last_modified
+    }
 }
 
 #[derive(Clone)]
@@ -94,6 +104,8 @@ pub struct HlsClient {
     pub progress: Arc<TransferProgress>,
     pub limit: LimitHook,
     pub retries: u32,
+    #[cfg(target_os = "android")]
+    pub track_validator: Option<(Validators, u64)>,
 }
 
 pub struct FetchedBytes {
@@ -103,9 +115,9 @@ pub struct FetchedBytes {
     _memory: OwnedSemaphorePermit,
 }
 
-struct ActiveRequest(Arc<TransferProgress>);
+pub(crate) struct ActiveRequest(Arc<TransferProgress>);
 impl ActiveRequest {
-    fn new(progress: Arc<TransferProgress>) -> Self {
+    pub(crate) fn new(progress: Arc<TransferProgress>) -> Self {
         progress.active_connections.fetch_add(1, Ordering::Relaxed);
         Self(progress)
     }
@@ -117,6 +129,17 @@ impl Drop for ActiveRequest {
 }
 
 impl HlsClient {
+    #[cfg(target_os = "android")]
+    async fn rendition_permit(&self) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, String> {
+        let Some(slots) = self.progress.rendition_connections.get() else {
+            return Ok(None);
+        };
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err(PAUSED.into()),
+            permit = slots.acquire() => permit.map(Some).map_err(|_| "HLS 连接已关闭".into()),
+        }
+    }
     fn request(&self, method: Method, url: &str) -> reqwest::RequestBuilder {
         let same_origin = url::Url::parse(&self.source_url)
             .ok()
@@ -176,7 +199,7 @@ impl HlsClient {
 
     // The adapter must supply a Policy::none client: every redirect is rebuilt so
     // custom credentials receive the same origin checks as playlist media URLs.
-    async fn send(
+    pub(crate) async fn send(
         &self,
         method: Method,
         url: &str,
@@ -225,6 +248,19 @@ impl HlsClient {
         if !saved.usable() {
             return Ok(false);
         }
+        // Direct Android tracks have one resource and a fresh byte-zero GET probe.
+        // Compare GET validators with GET validators. Some CDNs localize HEAD dates.
+        #[cfg(target_os = "android")]
+        if url == self.source_url {
+            if let Some((fresh, _)) = &self.track_validator {
+                if saved.track_matches(fresh) {
+                    return Ok(true);
+                }
+                return Err("REMOTE_CHANGED:来源音视频轨道的 ETag 或 Last-Modified 已变化".into());
+            }
+        }
+        #[cfg(target_os = "android")]
+        let _slot = self.rendition_permit().await?;
         let _active = ActiveRequest::new(self.progress.clone());
         let response = match self.send(Method::HEAD, url, None).await {
             Ok(response) => response,
@@ -250,11 +286,12 @@ impl HlsClient {
     ) -> Result<FetchedBytes, String> {
         let mut attempt = 0;
         loop {
-            match self.fetch_once(url, range, max_bytes).await {
+            match self.fetch_once(url, range, max_bytes, attempt).await {
                 Ok(value) => return Ok(value),
                 Err(error)
                     if self.cancel.is_cancelled()
                         || error.starts_with("M3U8 校验失败")
+                        || error.starts_with("REMOTE_CHANGED:")
                         || attempt >= self.retries =>
                 {
                     return Err(error)
@@ -276,12 +313,27 @@ impl HlsClient {
         url: &str,
         range: Option<(u64, Option<u64>)>,
         max_bytes: u64,
+        _attempt: u32,
     ) -> Result<FetchedBytes, String> {
+        #[cfg(target_os = "android")]
+        let _slot = self.rendition_permit().await?;
         let _active = ActiveRequest::new(self.progress.clone());
-        let response = self.send(Method::GET, url, range).await?;
-        let expected = validate_response(&response, range, max_bytes)?;
-        let reserved = u32::try_from(expected.unwrap_or(max_bytes))
-            .map_err(|_| "M3U8 校验失败：内存预算超限")?;
+        let first = range;
+        #[cfg(target_os = "android")]
+        let first = if _attempt > 0 && self.track_validator.is_some() {
+            range.map(|(length, start)| (length.min(TRACK_RETRY_WINDOW), start))
+        } else {
+            first
+        };
+        let response = self.send(Method::GET, url, first).await?;
+        let expected = self.response_length(&response, first, max_bytes)?;
+        let budget = range
+            .map(|(size, _)| size)
+            .unwrap_or(expected.unwrap_or(max_bytes));
+        if budget > max_bytes {
+            return Err("M3U8 校验失败：请求范围超出上限".into());
+        }
+        let reserved = u32::try_from(budget).map_err(|_| "M3U8 校验失败：内存预算超限")?;
         if reserved as usize > MAX_BUFFERED_BYTES {
             return Err("M3U8 校验失败：单次缓冲超过共享内存预算".into());
         }
@@ -292,11 +344,67 @@ impl HlsClient {
         };
         let validators = Validators::from_response(&response);
         let final_url = response.url().to_string();
-        let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(reserved as usize)
             .map_err(|_| "M3U8 媒体缓冲内存不足，请减少同时下载任务后重试")?;
+        self.read_body(response, &mut bytes, expected, budget)
+            .await?;
+        #[cfg(target_os = "android")]
+        if first != range {
+            let (length, offset) = range.ok_or("音视频子范围无效")?;
+            let start = offset.unwrap_or(0);
+            while (bytes.len() as u64) < length {
+                let saved = bytes.len() as u64;
+                let offset = start.checked_add(saved).ok_or("音视频范围越界")?;
+                let part = Some(((length - saved).min(TRACK_RETRY_WINDOW), Some(offset)));
+                let next = self.send(Method::GET, url, part).await?;
+                let expected = self.response_length(&next, part, length - saved)?;
+                self.read_body(next, &mut bytes, expected, length - saved)
+                    .await?;
+            }
+        }
+        Ok(FetchedBytes {
+            bytes,
+            validators,
+            final_url,
+            _memory: memory,
+        })
+    }
+
+    fn response_length(
+        &self,
+        response: &Response,
+        range: Option<(u64, Option<u64>)>,
+        max_bytes: u64,
+    ) -> Result<Option<u64>, String> {
+        let length = validate_response(response, range, max_bytes)?;
+        #[cfg(target_os = "android")]
+        if let Some((validator, total)) = &self.track_validator {
+            let size = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|h| h.split_once('/'))
+                .and_then(|(_, n)| n.parse::<u64>().ok());
+            if size != Some(*total)
+                || !validator.track_matches(&Validators::from_response(response))
+            {
+                return Err("REMOTE_CHANGED:来源音视频轨道已变化，请重新解析作品".into());
+            }
+        }
+        Ok(length)
+    }
+
+    async fn read_body(
+        &self,
+        response: Response,
+        bytes: &mut Vec<u8>,
+        expected: Option<u64>,
+        max_bytes: u64,
+    ) -> Result<(), String> {
+        let begin = bytes.len();
+        let mut stream = response.bytes_stream();
         loop {
             let next = tokio::select! {
                 biased;
@@ -309,7 +417,7 @@ impl HlsClient {
             };
             let chunk =
                 chunk.map_err(|error| format!("读取 M3U8 数据失败：{}", error.without_url()))?;
-            let new_length = (bytes.len() as u64)
+            let new_length = ((bytes.len() - begin) as u64)
                 .checked_add(chunk.len() as u64)
                 .ok_or("M3U8 校验失败：数据长度溢出")?;
             if new_length > max_bytes || expected.is_some_and(|length| new_length > length) {
@@ -324,19 +432,15 @@ impl HlsClient {
                 .fetch_add(chunk.len() as u64, Ordering::Relaxed);
             bytes.extend_from_slice(&chunk);
         }
-        if expected.is_some_and(|length| bytes.len() as u64 != length) || bytes.is_empty() {
+        let received = (bytes.len() - begin) as u64;
+        if expected.is_some_and(|length| received != length) || received == 0 {
             return Err("M3U8 校验失败：响应长度不完整或为空，已保留恢复数据".into());
         }
-        Ok(FetchedBytes {
-            bytes,
-            validators,
-            final_url,
-            _memory: memory,
-        })
+        Ok(())
     }
 }
 
-fn validate_response(
+pub(crate) fn validate_response(
     response: &Response,
     range: Option<(u64, Option<u64>)>,
     max_bytes: u64,

@@ -1,7 +1,7 @@
 {
   "name": "maobu-fetch-extension",
   "private": true,
-  "version": "0.10.16",
+  "version": "0.10.30",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",

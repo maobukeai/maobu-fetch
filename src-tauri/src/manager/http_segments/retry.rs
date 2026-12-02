@@ -75,6 +75,7 @@ impl RetryState {
             Err(error) if error == ADAPTIVE_YIELD => Ok(()),
             Err(error)
                 if session.worker_cancel.is_cancelled()
+                    || error.starts_with(CLOUD_LINK_DEAD_PREFIX)
                     || error.starts_with(REMOTE_CHANGED_PREFIX)
                     || error.starts_with("MEDIA_PROBE_ERROR:")
                     || error.starts_with(INVALID_RANGE_PREFIX) =>

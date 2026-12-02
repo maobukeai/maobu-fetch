@@ -1,4 +1,4 @@
-import { readTargetCookies } from "./cookie-context.js";
+import { readTargetCookies, resolveCookieStore } from "./cookie-context.js";
 // SubTask 45.2～45.5：使用当前页面登录态下载。
 //
 // 把"获取当前页 Cookie → 拼接成 Cookie 头 → 通过本地桥一次性传递给桌面端"
@@ -84,6 +84,36 @@ export function buildNetscapeCookiesText(cookies, pageUrl) {
     lines.push(fields.join("\t"));
   }
   return lines.length > 1 ? lines.join("\n") + "\n" : "";
+}
+
+const QUARK_API_URLS = [
+  "https://drive.quark.cn/1/clouddrive/share/sharepage/token",
+  "https://drive.quark.cn/1/clouddrive/share/sharepage/detail",
+  "https://drive.quark.cn/1/clouddrive/share/sharepage/save",
+  "https://drive.quark.cn/1/clouddrive/task",
+  "https://drive-pc.quark.cn/1/clouddrive/file/download",
+];
+
+/// The explicit Quark sync preserves the scopes Chrome grants to its HTTPS APIs.
+export async function readQuarkCredentialJar(cookiesApi, tab) {
+  let page;
+  try { page = new URL(tab?.url); } catch { return ""; }
+  if (tab.incognito !== false || page.protocol !== "https:" || page.port || page.username || page.password
+      || !["pan.quark.cn", "drive.quark.cn"].includes(page.hostname)) return "";
+  const storeId = await resolveCookieStore(cookiesApi, { tab });
+  if (storeId === null) return "";
+  const scopedCookies = await Promise.all(QUARK_API_URLS.map((url) => readTargetCookies(cookiesApi, url, { storeId })));
+  const cookiesByScope = new Map();
+  for (const cookies of scopedCookies) {
+    for (const cookie of cookies) {
+      if (typeof cookie.domain !== "string" || typeof cookie.hostOnly !== "boolean" || cookie.partitionKey) continue;
+      const domain = cookie.domain.replace(/^\./, "").toLowerCase();
+      if (domain !== "quark.cn" && !domain.endsWith(".quark.cn")) continue;
+      const key = JSON.stringify([domain, cookie.path || "/", cookie.name]);
+      cookiesByScope.set(key, cookie);
+    }
+  }
+  return buildNetscapeCookiesText([...cookiesByScope.values()], page.href);
 }
 
 /// 导出当前页面 Cookie 为 cookies.txt 文件。

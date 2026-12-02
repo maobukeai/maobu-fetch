@@ -1,0 +1,72 @@
+.composer-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.composer-history-list {
+  display: grid;
+  list-style: none;
+  max-height: 11rem;
+  margin: 0;
+  overflow: auto;
+  padding: 0;
+}
+
+.composer-history-list li {
+  min-width: 0;
+}
+
+.composer-history-list button {
+  min-height: 44px;
+  padding: 8px;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.composer-selection-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.composer-selection-tools input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.composer-selection-tools button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.composerConflictList {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 13rem;
+  overflow: auto;
+}
+.composerConflictTask {
+  min-height: 44px;
+  width: 100%;
+  text-align: start;
+  justify-content: space-between;
+}
+.composerConflictTask span { display: grid; gap: 2px; min-width: 0; }
+.composerConflictTask strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composerConflictTask svg { flex-shrink: 0; }
+.composerConfirmation p { margin: 0 0 8px; font-size: 13px; }
+.composerConfirmation .tools button { min-height: 44px; }
+@media (max-width: 400px) {
+  .domainDirPickBar { flex-wrap: wrap; }
+  .domainDirPickBar .dirPickInfo { flex-basis: 100%; }
+}

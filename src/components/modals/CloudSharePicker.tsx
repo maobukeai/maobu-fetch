@@ -43,6 +43,7 @@ export interface CloudSharePickerProps {
   onVerifyPassCode?: (passCode: string) => void;
   verifyingPassCode?: boolean;
   passCodeError?: string;
+  individualSelection?: boolean;
   tipText?: React.ReactNode;
 }
 
@@ -106,6 +107,7 @@ export function CloudSharePicker({
   onVerifyPassCode,
   verifyingPassCode,
   passCodeError,
+  individualSelection,
   tipText,
 }: CloudSharePickerProps) {
   const [search, setSearch] = useState("");
@@ -142,7 +144,7 @@ export function CloudSharePicker({
   );
 
   const allSelected =
-    onlyFiles.length > 0 && selectedIds.size === onlyFiles.length;
+    filteredFiles.length > 0 && filteredFiles.every(file => selectedIds.has(file.id));
 
   const toggle = (id: string) => {
     const next = new Set(selectedIds);
@@ -151,18 +153,11 @@ export function CloudSharePicker({
     onChange(next);
   };
 
-  const selectAll = () => {
-    onChange(new Set(onlyFiles.map((f) => f.id)));
-  };
-
-  const deselectAll = () => {
-    onChange(new Set());
-  };
-
-  const invert = () => {
-    const next = new Set<string>();
-    for (const f of onlyFiles) {
-      if (!selectedIds.has(f.id)) next.add(f.id);
+  const selectVisible = (invert: boolean) => {
+    const next = new Set(selectedIds);
+    for (const file of filteredFiles) {
+      if (invert ? next.has(file.id) : allSelected) next.delete(file.id);
+      else next.add(file.id);
     }
     onChange(next);
   };
@@ -288,7 +283,7 @@ export function CloudSharePicker({
           <span style={{ color: "var(--text-secondary, #888)", fontSize: "11.5px" }}>
             已选 {selectedIds.size} / {onlyFiles.length} 项 · 共 {formatBytes(selectedBytes)}
           </span>
-          <div style={{ display: "flex", gap: "6px" }}>
+          {!individualSelection && <div style={{ display: "flex", gap: "6px" }}>
             <button
               type="button"
               className="link-button"
@@ -301,7 +296,9 @@ export function CloudSharePicker({
                 padding: "2px 4px",
                 fontWeight: 500,
               }}
-              onClick={allSelected ? deselectAll : selectAll}
+              disabled={filteredFiles.length === 0}
+              title="选择或取消选择当前显示的文件"
+              onClick={() => selectVisible(false)}
             >
               {allSelected ? "全不选" : "全选"}
             </button>
@@ -317,11 +314,13 @@ export function CloudSharePicker({
                 padding: "2px 4px",
                 fontWeight: 500,
               }}
-              onClick={invert}
+              disabled={filteredFiles.length === 0}
+              title="反选当前显示的文件"
+              onClick={() => selectVisible(true)}
             >
               反选
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 

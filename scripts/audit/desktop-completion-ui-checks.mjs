@@ -74,6 +74,7 @@ export async function checkDesktopRecovery(context) {
   record('桌面提醒快照及队首更新恢复', '更新的 noticeId 被动作精确使用，旧快照不使提示状态回退');
   await loadDesktop(context, 'duration=0&presentFail=1');
   assert.ok(await page.evaluate(() => window.audit.presentAttempts >= 2));
+  await page.waitForSelector('[role="alert"]', { hidden: true });
   await clickDesktopAction(page, '查看详情');
   await page.waitForSelector(card, { hidden: true });
   record('原生提示窗暂未就绪时自动重试恢复', '首次 present 拒绝，重试成功后卡片仍能执行动作');

@@ -92,12 +92,7 @@ pub(super) async fn run(
         if !status.is_some_and(|status| status.success()) {
             let platform = crate::media_platforms::detect_platform(&task.url);
             let safe = crate::manager::redact_sensitive(&errors);
-            let diagnosis = crate::manager::diagnose::classify_platform_error(platform, &safe);
-            return Err(
-                crate::manager::diagnose::platform_error_to_chinese_with_evidence(
-                    diagnosis, platform, &safe,
-                ),
-            );
+            return Err(super::guest::tool_error(platform,&safe));
         }
         Ok(manifest)
     };

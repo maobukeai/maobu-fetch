@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useFileWindow } from "../useFileWindow";
 import {
   ChevronLeft,
   ChevronRight,
@@ -98,7 +98,18 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isInitialLoadRef = useRef<boolean>(true);
-  const isLoadedRef = useRef<boolean>(false);
+  const fileRevision = useRef(0);
+  const [actualSize, setActualSize] = useState(false);
+  const [baseScale, setBaseScale] = useState(1);
+  useEffect(() => {
+    const image = imgRef.current;
+    if (!image || !naturalSize?.width) return;
+    const measure = () => setBaseScale(image.clientWidth / naturalSize.width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, [naturalSize]);
 
   const triggerToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -107,8 +118,15 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
   }, []);
 
   const resetFit = useCallback(() => {
+    setActualSize(false);
     setViewport({ scale: 1, position: { x: 0, y: 0 } });
   }, []);
+
+  const showActualSize = useCallback(() => {
+    setActualSize(true);
+    setViewport({ scale: 1, position: { x: 0, y: 0 } });
+    triggerToast("100% 原始尺寸");
+  }, [triggerToast]);
 
   const stepScale = useCallback((factor: number) => {
     setViewport((prev) => ({
@@ -125,9 +143,12 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     });
   }, [triggerToast]);
 
-  const loadImage = useCallback(async (filePath: string, title?: string) => {
+  const loadImage = useCallback((filePath: string, title?: string, galleryIndex?: number) => {
     if (!filePath) return;
+    const revision = ++fileRevision.current;
     setCurrentPath(filePath);
+    setActualSize(false);
+    setImageInfo(null);
     setLoadFallback(false);
     const name = filePath.split(/[\\/]/).pop() || filePath;
     setImageTitle(title || name);
@@ -136,70 +157,42 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     setViewport({ scale: 1, position: { x: 0, y: 0 } });
     setNaturalSize(null);
 
+    if (galleryIndex !== undefined) setCurrentIndex(galleryIndex);
+    else { setCurrentIndex(0); setGallery([]); }
     if (!isDesktop()) return;
 
-    void api.imageViewerNotifyFileChanged(filePath, title || name);
-
-    try {
-      const info = await api.imageViewerGetInfo(filePath);
-      setImageInfo(info);
-    } catch {
-      setImageInfo(null);
-    }
-
-    try {
-      const items = await api.imageViewerGetFolderImages(filePath);
-      setGallery(items);
-      const idx = items.findIndex((it) => it.path === filePath);
-      setCurrentIndex(idx >= 0 ? idx : 0);
-    } catch (e) {
-      console.error("扫描同目录图片失败:", e);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (isLoadedRef.current) return;
-    if (currentPath) {
-      isLoadedRef.current = true;
-      void loadImage(currentPath, imageTitle);
-    } else if (isDesktop()) {
-      void api.imageViewerGetCurrentFile().then((res) => {
-        if (res && res[0]) {
-          isLoadedRef.current = true;
-          void loadImage(res[0], res[1] || undefined);
-        }
-      });
-    }
-  }, [currentPath, imageTitle, loadImage]);
-
-  useEffect(() => {
-    if (!isDesktop()) return;
-    let unlistenFn: (() => void) | undefined;
-    void listen<{ file: string; title?: string }>("image-viewer-load-file", (event) => {
-      if (event.payload?.file) {
-        void loadImage(event.payload.file, event.payload.title);
-      }
-    }).then((fn) => {
-      unlistenFn = fn;
-    });
-
-    return () => {
-      if (unlistenFn) unlistenFn();
+    const report = (message: string) => {
+      if (revision === fileRevision.current) triggerToast(message);
     };
-  }, [loadImage]);
+    void api.imageViewerNotifyFileChanged(filePath, title || name)
+      .catch(() => report("无法同步当前图片的窗口信息"));
+    void api.imageViewerGetInfo(filePath).then(info => {
+      if (revision === fileRevision.current) setImageInfo(info);
+    }).catch(() => report("无法读取图片属性，请检查文件是否仍然存在"));
+    if (galleryIndex === undefined) {
+      void api.imageViewerGetFolderImages(filePath).then(items => {
+        if (revision !== fileRevision.current) return;
+        setGallery(items);
+        setCurrentIndex(Math.max(0, items.findIndex(item => item.path === filePath)));
+      }).catch(() => report("无法读取同目录图片，请检查文件夹权限"));
+    }
+  }, [triggerToast]);
+
+  useFileWindow("image-viewer-load-file", api.imageViewerGetCurrentFile, loadImage, triggerToast,
+    fileRevision, initialFile, initialTitle);
 
   const handlePrev = useCallback(() => {
     if (gallery.length <= 1) return;
     const nextIdx = (currentIndex - 1 + gallery.length) % gallery.length;
     const target = gallery[nextIdx];
-    if (target) void loadImage(target.path, target.name);
+    if (target) void loadImage(target.path, target.name, nextIdx);
   }, [gallery, currentIndex, loadImage]);
 
   const handleNext = useCallback(() => {
     if (gallery.length <= 1) return;
     const nextIdx = (currentIndex + 1) % gallery.length;
     const target = gallery[nextIdx];
-    if (target) void loadImage(target.path, target.name);
+    if (target) void loadImage(target.path, target.name, nextIdx);
   }, [gallery, currentIndex, loadImage]);
 
   useEffect(() => {
@@ -462,8 +455,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           break;
         case "1":
           e.preventDefault();
-          resetFit();
-          triggerToast("100% 原始尺寸");
+          showActualSize();
           break;
         case "0":
         case "f":
@@ -521,6 +513,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     handleNext,
     stepScale,
     resetFit,
+    showActualSize,
     showMoreMenu,
     showInfoModal,
     showThumbnailStrip,
@@ -656,10 +649,11 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
         >
           {imgUrl && (
             <img
+              key={currentPath}
               ref={imgRef}
               src={imgUrl}
               alt={imageTitle}
-              className={`maobu-viewer-image ${filterMode !== "none" ? `filter-${filterMode}` : ""}`}
+              className={`maobu-viewer-image ${actualSize ? "actual-size" : ""} ${filterMode !== "none" ? `filter-${filterMode}` : ""}`}
               onLoad={(e) => {
                 const img = e.currentTarget;
                 const naturalW = img.naturalWidth;
@@ -749,7 +743,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           title="点击重置为适应窗口 (0/F)"
           className="maobu-viewer-scale-text"
         >
-          {Math.round(viewport.scale * 100)}%
+          {Math.round(viewport.scale * baseScale * 100)}%
         </button>
         <button
           type="button"
@@ -761,12 +755,9 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
         </button>
         <button
           type="button"
-          onClick={() => {
-            resetFit();
-            triggerToast("100% 原始尺寸");
-          }}
+          onClick={showActualSize}
           title="1:1 实际像素 (1)"
-          className={`maobu-viewer-icon-btn maobu-viewer-ratio-btn ${viewport.scale === 1 ? "active" : ""}`}
+          className={`maobu-viewer-icon-btn maobu-viewer-ratio-btn ${actualSize && viewport.scale === 1 ? "active" : ""}`}
         >
           1:1
         </button>
@@ -824,7 +815,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           gallery={gallery}
           currentIndex={currentIndex}
           resolveUrl={(p) => resolveImageUrl(p, false)}
-          onSelect={(item) => void loadImage(item.path, item.name)}
+          onSelect={(item) => loadImage(item.path, item.name, gallery.indexOf(item))}
           onPointerEnter={clearHideTimer}
           onPointerLeave={resetHideControlsTimer}
         />
@@ -836,7 +827,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           imageInfo={imageInfo}
           imageTitle={imageTitle}
           naturalSize={naturalSize}
-          scale={viewport.scale}
+          scale={viewport.scale * baseScale}
           onClose={() => setShowInfoModal(false)}
           onCopyImage={() => void copyImage()}
           onCopyPath={() => void copyPath()}

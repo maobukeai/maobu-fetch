@@ -14,7 +14,7 @@ if(@(Get-AuditPathHits @($source) @($prefix)).Count -eq 0){throw 'Forward-slash 
 $failed=$false
 try{Copy-AuditArtifact $source (Join-Path $temporary 'must-not-copy.bin') ([datetime]::UtcNow.AddHours(1)) | Out-Null}catch{$failed=$true}
 if(-not $failed -or (Test-Path -LiteralPath (Join-Path $temporary 'must-not-copy.bin'))){throw 'Old-build freshness guard did not fail before copying'}
-if(-not (Test-AuditMediaName 'nested/ffmpeg.exe') -or -not (Test-AuditMediaName 'FFPROBE.EXE') -or (Test-AuditMediaName 'maobu-fetch.exe')){throw 'Media executable file-name guard failed'}
+if(-not (Test-AuditMediaName 'nested/ffmpeg.exe') -or -not (Test-AuditMediaName 'FFPROBE.EXE') -or -not (Test-AuditMediaName 'nested/DENO.EXE') -or (Test-AuditMediaName 'maobu-fetch.exe')){throw 'Media executable file-name guard failed'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 $archive=Join-Path $temporary 'synthetic-unsafe.zip'

@@ -1,0 +1,341 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Download, FileAudio, Film, FolderOpen, Image as ImageIcon, Info,
+  LayoutGrid, List, Play, Search, X,
+} from "lucide-react";
+import { call, type DownloadTask, type PreviewInfo } from "../bridge";
+import { bytes } from "../model";
+import { useMediaText } from "../media-text";
+import { SegmentedSlider } from "../components/SegmentedSlider";
+import {
+  collectMediaItems, countByMediaKind, filterMediaItems, formatShortDuration,
+  type MediaFilter, type MediaLayout, type MediaLibraryItem,
+} from "./library-model";
+import "./media-library.css";
+import { mediaFileFolder, taskFileArgs, taskMediaKey, type TaskMediaFile } from "../task-media-file";
+
+interface ThumbInfo {
+  token?: string;
+  url?: string;
+  width?: number;
+  height?: number;
+  duration_ms?: number;
+}
+
+interface ThumbMeta {
+  url: string;
+  resolution: string;
+  duration: string;
+}
+
+export interface MediaLibraryViewProps {
+  tasks: DownloadTask[];
+  onOpenPlayer: (task: TaskMediaFile, queue: TaskMediaFile[]) => void;
+  onOpenViewer: (task: TaskMediaFile, images: TaskMediaFile[]) => void;
+  onExport?: (task: TaskMediaFile) => void;
+  onInspectTask?: (task: TaskMediaFile) => void;
+  onGoTasks?: () => void;
+  onOpenLocalVideos?: () => void;
+  pickingLocalVideos?: boolean;
+  onOpenLocalImages?: () => void;
+  pickingLocalImages?: boolean;
+}
+
+const MEDIA_FILTERS = ["all", "video", "image", "audio"] as const;
+const MAX_THUMBS = 24;
+const itemKey = ({ task }: MediaLibraryItem) => taskMediaKey(task.id, task.fileRelative);
+
+export function MediaLibraryView({
+  tasks, onOpenPlayer, onOpenViewer, onExport, onInspectTask, onGoTasks,
+  onOpenLocalVideos, pickingLocalVideos, onOpenLocalImages, pickingLocalImages,
+}: MediaLibraryViewProps) {
+  const viewText = useMediaText();
+  const [filter, setFilter] = useState<MediaFilter>("all");
+  const [query, setQuery] = useState("");
+  const [layout, setLayout] = useState<MediaLayout>("grid");
+  const [thumbs, setThumbs] = useState<Record<string, ThumbMeta>>({});
+  const tokensRef = useRef<Map<string, string>>(new Map());
+  const pendingRef = useRef<Set<string>>(new Set());
+
+  const allItems = useMemo(() => collectMediaItems(tasks), [tasks]);
+  const counts = useMemo(() => countByMediaKind(allItems), [allItems]);
+  const visible = useMemo(() => filterMediaItems(allItems, filter, query), [allItems, filter, query]);
+
+  const playableQueue = useMemo(
+    () => allItems.filter(item => item.kind === "video" || item.kind === "audio").map(item => item.task),
+    [allItems]
+  );
+  const imageGallery = useMemo(
+    () => allItems.filter(item => item.kind === "image").map(item => item.task),
+    [allItems]
+  );
+
+  // Lazily fetch real thumbnails & metadata via media_thumb (with preview_prepare fallback for images).
+  useEffect(() => {
+    let cancelled = false;
+    const targets = visible
+      .slice(0, MAX_THUMBS)
+      .filter(item => !tokensRef.current.has(itemKey(item)) && !pendingRef.current.has(itemKey(item)));
+
+    if (!targets.length) return;
+    let cursor = 0;
+    const worker = async () => {
+      while (!cancelled && cursor < targets.length) {
+        const item = targets[cursor++];
+        if (!item) continue;
+        const key = itemKey(item);
+        if (tokensRef.current.has(key) || pendingRef.current.has(key)) continue;
+        pendingRef.current.add(key);
+        try {
+          let meta: ThumbMeta | null = null;
+          let token = "";
+          try {
+            const thumb = await call<ThumbInfo>("media_thumb", { ...taskFileArgs(item.task), maxSize: 480 });
+            if (thumb && (thumb.url || (thumb.duration_ms && thumb.duration_ms > 0) || (thumb.height && thumb.height > 0))) {
+              token = thumb.token || "";
+              const resolution = thumb.height && thumb.height > 0 ? `${thumb.height}p` : "";
+              const duration = thumb.duration_ms && thumb.duration_ms > 0
+                ? formatShortDuration(thumb.duration_ms / 1000)
+                : "";
+              meta = { url: thumb.url || "", resolution, duration };
+            }
+          } catch {
+            /* Fall back to preview_prepare for images when media_thumb is unavailable. */
+          }
+          if (!meta && item.kind === "image") {
+            const info = await call<PreviewInfo>("preview_prepare", taskFileArgs(item.task));
+            if (info?.url && info.kind === "image") {
+              token = info.token || "";
+              meta = { url: info.url, resolution: "", duration: "" };
+            }
+          }
+          if (cancelled) {
+            if (token) void call("preview_release", { token }).catch(() => {});
+            return;
+          }
+          if (meta) {
+            tokensRef.current.set(key, token);
+            setThumbs(prev => ({ ...prev, [key]: meta! }));
+          }
+        } catch {
+          /* Clean icon fallback when media preview is unavailable. */
+        } finally {
+          pendingRef.current.delete(key);
+        }
+      }
+    };
+    void Promise.all([worker(), worker()]);
+    return () => { cancelled = true; };
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      const tokens = Array.from(tokensRef.current.values());
+      tokensRef.current.clear();
+      for (const token of tokens) {
+        if (token) void call("preview_release", { token }).catch(() => {});
+      }
+    };
+  }, []);
+
+  function openItem(item: MediaLibraryItem) {
+    if (item.kind === "image") {
+      onOpenViewer(item.task, imageGallery);
+    } else {
+      onOpenPlayer(item.task, playableQueue);
+    }
+  }
+
+  function renderIcon(kind: MediaLibraryItem["kind"]) {
+    if (kind === "video") return <Film size={24} />;
+    if (kind === "audio") return <FileAudio size={24} />;
+    return <ImageIcon size={24} />;
+  }
+
+  return <section className="mlRoot" aria-label={viewText("library.title")}>
+    <div className="mlBar">
+      <div className="mlSearch">
+        <Search size={16} />
+        <input
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder={viewText("library.searchHint")}
+          aria-label={viewText("library.search")}
+        />
+        {query && (
+          <button type="button" className="icon searchClear" aria-label={viewText("library.clearSearch")} onClick={() => setQuery("")}>
+            <X size={15} />
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="icon"
+        aria-label={layout === "grid" ? viewText("library.listView") : viewText("library.gridView")}
+        aria-pressed={layout === "list"}
+        onClick={() => setLayout(current => (current === "grid" ? "list" : "grid"))}
+      >
+        {layout === "grid" ? <List size={18} /> : <LayoutGrid size={18} />}
+      </button>
+    </div>
+
+    {(onOpenLocalVideos || onOpenLocalImages) && <div className="mlLocalActions">
+      {onOpenLocalVideos && <button type="button" className="compactBtn" aria-label={viewText("library.pickVideo")}
+        disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalVideos}><FolderOpen size={16} />{viewText("library.localVideo")}</button>}
+      {onOpenLocalImages && <button type="button" className="compactBtn" aria-label={viewText("library.pickImage")}
+        disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalImages}><ImageIcon size={16} />{viewText("library.localImage")}</button>}
+    </div>}
+
+    <div className="mlFilters">
+      <SegmentedSlider
+        options={MEDIA_FILTERS.map(value => ({ value, label: viewText(`library.${value}`), badge: counts[value] }))}
+        value={filter}
+        onChange={setFilter}
+        variant="pill"
+        size="sm"
+        ariaLabel={viewText("library.filter")}
+      />
+    </div>
+
+    <div className="mlBody">
+      {!allItems.length ? (
+        <div className="mlEmpty">
+          <div className="emptyIcon"><Film size={32} /></div>
+          <h2>{viewText("library.empty")}</h2>
+          <p>{viewText("library.emptyHint")}</p>
+          {onGoTasks && (
+            <button type="button" className="textBtn" onClick={onGoTasks}>{viewText("library.goTasks")}</button>
+          )}
+        </div>
+      ) : !visible.length ? (
+        <div className="mlEmpty">
+          <h2>{viewText("library.noMatches")}</h2>
+          <p>{viewText("library.noMatchesHint")}</p>
+          <button
+            type="button"
+            className="textBtn"
+            onClick={() => { setFilter("all"); setQuery(""); }}
+          >
+            {viewText("library.reset")}
+          </button>
+        </div>
+      ) : layout === "grid" ? (
+        <div className="mlGrid" aria-label={viewText("library.grid")}>
+          {visible.map(item => {
+            const key = itemKey(item);
+            const thumb = thumbs[key];
+            const size = item.task.total_bytes || item.task.downloaded_bytes;
+            const folder = mediaFileFolder(item.task.fileRelative);
+            const badge = thumb?.resolution || item.qualityLabel || viewText(`library.${item.kind}`);
+            const duration = thumb?.duration || item.durationLabel;
+            return (
+              <article className="mlCard" key={key}>
+                <button
+                  type="button"
+                  className="mlThumbBtn"
+                  aria-label={viewText("library.openNamed", { kind: viewText(`library.${item.kind}`), name: item.task.fileRelative || item.task.file_name })}
+                  onClick={() => openItem(item)}
+                >
+                  {thumb?.url ? (
+                    <img className="mlThumbImg" src={thumb.url} alt={item.task.file_name} loading="lazy" />
+                  ) : (
+                    renderIcon(item.kind)
+                  )}
+                  <span className="mlKindBadge">{badge}</span>
+                  {duration && <span className="mlThumbBadge">{duration}</span>}
+                </button>
+                <div className="mlCardInfo">
+                  <span className="mlCardTitle" title={item.task.fileRelative || item.task.file_name}>{item.task.file_name}</span>
+                  {folder && <small className="mlCardFolder" title={folder}>{folder}</small>}
+                  <div className="mlCardMeta">
+                    {size > 0 && <span>{bytes(size)}</span>}
+                    <div className="mlCardActions">
+                      {onExport && (
+                        <button
+                          type="button"
+                          className="mlMiniIcon"
+                          aria-label={viewText("library.saveNamed", { name: item.task.fileRelative || item.task.file_name })}
+                          onClick={() => onExport(item.task)}
+                        >
+                          <Download />
+                        </button>
+                      )}
+                      {onInspectTask && (
+                        <button
+                          type="button"
+                          className="mlMiniIcon"
+                          aria-label={viewText("library.taskNamed", { name: item.task.fileRelative || item.task.file_name })}
+                          onClick={() => onInspectTask(item.task)}
+                        >
+                          <Info />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="mlList" aria-label={viewText("library.list")}>
+          {visible.map(item => {
+            const key = itemKey(item);
+            const thumb = thumbs[key];
+            const size = item.task.total_bytes || item.task.downloaded_bytes;
+            const folder = mediaFileFolder(item.task.fileRelative);
+            const badge = thumb?.resolution || item.qualityLabel;
+            const duration = thumb?.duration || item.durationLabel;
+            return (
+              <div className="mlListRow" key={key}>
+                <button
+                  type="button"
+                  className="mlListMain"
+                  onClick={() => openItem(item)}
+                >
+                  <span className="mlListThumb">
+                    {thumb?.url ? (
+                      <img className="mlThumbImg" src={thumb.url} alt="" loading="lazy" />
+                    ) : item.kind === "video" ? (
+                      <Play size={18} />
+                    ) : (
+                      renderIcon(item.kind)
+                    )}
+                  </span>
+                  <span className="mlListText">
+                    <strong title={item.task.fileRelative || item.task.file_name}>{item.task.file_name}</strong>
+                    <small>
+                      {[folder, viewText(`library.${item.kind}`), badge, duration, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}
+                    </small>
+                  </span>
+                </button>
+                <div className="mlCardActions">
+                  {onExport && (
+                    <button
+                      type="button"
+                      className="mlMiniIcon"
+                      aria-label={viewText("library.saveNamed", { name: item.task.fileRelative || item.task.file_name })}
+                      onClick={() => onExport(item.task)}
+                    >
+                      <Download />
+                    </button>
+                  )}
+                  {onInspectTask && (
+                    <button
+                      type="button"
+                      className="mlMiniIcon"
+                      aria-label={viewText("library.taskNamed", { name: item.task.fileRelative || item.task.file_name })}
+                      onClick={() => onInspectTask(item.task)}
+                    >
+                      <Info />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  </section>;
+}

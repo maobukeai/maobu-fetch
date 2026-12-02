@@ -5,10 +5,9 @@
 //! 2. 纯客户端直连 PikPak 官方 API，免登录获取公开或加密分享的文件树；
 //! 3. 解析出的文件下载直链直连猫步下载器 HTTP Range 多连接内核。
 
-use md5::{Digest, Md5};
 use regex::Regex;
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::LazyLock;
 #[path = "pikpak/direct_link.rs"]
 mod direct_link;
 #[path = "pikpak/listing.rs"]
@@ -29,13 +28,21 @@ pub struct ParsedPikPakUrl {
     pub pass_code: Option<String>,
 }
 
+static RE_PIKPAK_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?mypikpak\.(?:com|net)/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#，。；、！？)）】》”’]*)?",
+    )
+    .expect("RE_PIKPAK_URL regex compile")
+});
+
+static RE_PIKPAK_PWD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:提取码|密码|pwd|code)[:：\s]+([a-zA-Z0-9]{4,8})")
+        .expect("RE_PIKPAK_PWD regex compile")
+});
+
 pub fn parse_pikpak_url(raw: &str) -> Option<ParsedPikPakUrl> {
     let text = raw.trim();
-    let re = Regex::new(
-        r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?mypikpak\.(?:com|net)/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#]*)?",
-    ).ok()?;
-
-    let caps = re.captures(text)?;
+    let caps = RE_PIKPAK_URL.captures(text)?;
     let share_id = caps.get(1)?.as_str().to_string();
     let parent_id = caps.get(2).map(|m| m.as_str().to_string());
 
@@ -44,19 +51,19 @@ pub fn parse_pikpak_url(raw: &str) -> Option<ParsedPikPakUrl> {
     if let Ok(url) = url::Url::parse(caps.get(0)?.as_str()) {
         for (k, v) in url.query_pairs() {
             if k == "pwd" || k == "pass_code" || k == "code" {
-                pass_code = Some(v.trim().to_string());
-                break;
+                let cleaned = v.trim();
+                if !cleaned.is_empty() {
+                    pass_code = Some(cleaned.to_string());
+                    break;
+                }
             }
         }
     }
 
     if pass_code.is_none() {
-        let pwd_re = Regex::new(r"(?i)(?:提取码|密码|pwd|code)[:：\s]+([a-zA-Z0-9]{4,8})").ok();
-        if let Some(re) = pwd_re {
-            if let Some(m) = re.captures(text) {
-                if let Some(c) = m.get(1) {
-                    pass_code = Some(c.as_str().trim().to_string());
-                }
+        if let Some(m) = RE_PIKPAK_PWD.captures(text) {
+            if let Some(c) = m.get(1) {
+                pass_code = Some(c.as_str().trim().to_string());
             }
         }
     }
@@ -130,102 +137,12 @@ pub fn is_pikpak_direct_link(url: &str) -> bool {
     parse_pikpak_direct_link_meta(url).is_some()
 }
 
-/// 获取/生成 Captcha Token 与 Device Sign
-pub async fn get_captcha_and_sign(device_id: &str) -> Result<(String, String), String> {
-    let network = crate::cloud_request::CloudRequestContext::defaults(
-        PIKPAK_USER_AGENT,
-        20,
-        tokio_util::sync::CancellationToken::new(),
-    )?;
-    get_captcha_and_sign_with_context(device_id, &network).await
-}
-pub async fn get_captcha_and_sign_with_context(
-    device_id: &str,
-    network: &crate::cloud_request::CloudRequestContext,
-) -> Result<(String, String), String> {
-    let network = network
-        .with_user_agent(PIKPAK_USER_AGENT)
-        .with_cookie_source(PIKPAK_API_HOST);
-    network
-        .run("PikPak", get_captcha_and_sign_impl(device_id, &network))
-        .await
-}
-async fn get_captcha_and_sign_impl(
-    device_id: &str,
-    network: &crate::cloud_request::CloudRequestContext,
-) -> Result<(String, String), String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_secs();
-
-    let timestamp_str = now.to_string();
-    let salt = "l-sark";
-    let raw_sign = format!(
-        "{}{}{}{}{}{}",
-        PIKPAK_CLIENT_ID,
-        PIKPAK_CLIENT_VERSION,
-        PIKPAK_PACKAGE_NAME,
-        device_id,
-        timestamp_str,
-        salt
-    );
-
-    let mut hasher = Md5::new();
-    hasher.update(raw_sign.as_bytes());
-    let sign_hex = hex::encode(hasher.finalize());
-    let captcha_sign = format!("1.{}", sign_hex);
-
-    let client = network;
-    let payload = serde_json::json!({
-        "client_id": PIKPAK_CLIENT_ID,
-        "device_id": device_id,
-        "client_version": PIKPAK_CLIENT_VERSION,
-        "package_name": PIKPAK_PACKAGE_NAME,
-        "timestamp": now,
-        "captcha_sign": captcha_sign,
-        "action": "GET:/drive/v1/share/detail",
-        "meta": {
-            "phone_model": "Chrome/120.0.0.0"
-        }
-    });
-
-    let resp_res = client
-        .post(format!("{}/v1/shield/captcha/init", PIKPAK_USER_HOST))
-        .header("Content-Type", "application/json")
-        .body(payload.to_string())
-        .send()
-        .await;
-
-    let token = match resp_res {
-        Ok(resp) if resp.status().is_success() => {
-            if let Ok(text) = network.text(resp).await {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
-                    json.get("captcha_token")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string()
-                } else {
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-        _ => String::new(),
-    };
-
-    Ok((token, captcha_sign))
-}
-
 /// 队列迭代抓取分享目录树（深度优先 DFS，优先提取真实文件）
 async fn fetch_directory_tree(
     share_id: &str,
     initial_parent_id: &str,
     pass_code: Option<&str>,
     pass_code_token: &mut String,
-    captcha_token: &str,
-    device_sign: &str,
     device_id: &str,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<Vec<PikPakFileItem>, String> {
@@ -236,8 +153,6 @@ async fn fetch_directory_tree(
         initial_parent_id,
         pass_code,
         pass_code_token,
-        captcha_token,
-        device_sign,
         device_id,
         network.cancel().clone(),
         network.user_agent(),
@@ -296,8 +211,6 @@ async fn inspect_pikpak_share_impl(
         "无效的 PikPak 分享链接，格式应为 https://mypikpak.com/s/xxxx".to_string()
     })?;
 
-    let (captcha_token, device_sign) =
-        get_captcha_and_sign_with_context(device_id, network).await?;
     let mut pass_code_token = String::new();
 
     let effective_pass_code = provided_pass_code.or(parsed.pass_code);
@@ -307,8 +220,6 @@ async fn inspect_pikpak_share_impl(
         initial_parent,
         effective_pass_code.as_deref(),
         &mut pass_code_token,
-        &captcha_token,
-        &device_sign,
         device_id,
         network,
     )
@@ -408,8 +319,6 @@ async fn resolve_pikpak_file_impl(
     device_id: &str,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<PikPakDirectUrlResult, String> {
-    let (captcha_token, device_sign) =
-        get_captcha_and_sign_with_context(device_id, network).await?;
     let client = network;
 
     let mut query = vec![("share_id", share_id), ("file_id", file_id)];
@@ -419,26 +328,27 @@ async fn resolve_pikpak_file_impl(
         }
     }
 
-    let mut req = client
+    let req = client
         .get(format!("{}/drive/v1/share/file_info", PIKPAK_API_HOST))
         .query(&query)
         .header("X-Client-Id", PIKPAK_CLIENT_ID)
         .header("X-Client-Version", PIKPAK_CLIENT_VERSION)
         .header("X-Device-Id", device_id)
-        .header("X-Device-Sign", &device_sign)
         .header("Referer", "https://mypikpak.com/");
-
-    if !captcha_token.is_empty() {
-        req = req.header("X-Captcha-Token", &captcha_token);
-    }
 
     let resp = req
         .send()
         .await
         .map_err(|e| format!("获取文件直链失败: {}", e))?;
 
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("PikPak 要求在官方分享页登录，请使用已授权账号打开该文件。".into());
+    }
     if !resp.status().is_success() {
-        return Err(format!("PikPak 直链接口返回错误: {}", resp.status()));
+        return Err(format!(
+            "PikPak 文件接口返回 HTTP {}，请在官方分享页检查访问权限",
+            resp.status().as_u16()
+        ));
     }
 
     let text = network
@@ -448,6 +358,17 @@ async fn resolve_pikpak_file_impl(
 
     let json: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("解析直链响应失败: {}", e))?;
+    if let Some(returned_id) = json
+        .get("file_info")
+        .or_else(|| json.get("file"))
+        .and_then(|file| file.get("id"))
+        .and_then(|id| id.as_str())
+        .filter(|id| !id.is_empty())
+    {
+        if returned_id != file_id {
+            return Err("PikPak 返回了其他文件的信息，请重新打开原分享并选择文件".into());
+        }
+    }
 
     let direct_url = direct_link::select(&json)?;
 
@@ -1229,5 +1150,18 @@ mod tests {
                 crate::manager::redact_sensitive(e)
             ),
         }
+    }
+
+    #[test]
+    fn test_parse_pikpak_url_share_text_and_empty_pwd() {
+        let p1 = parse_pikpak_url("分享：https://mypikpak.com/s/VNotReal123?pwd=，提取码：7890")
+            .expect("should parse share text with empty pwd query");
+        assert_eq!(p1.share_id, "VNotReal123");
+        assert_eq!(p1.pass_code.as_deref(), Some("7890"));
+
+        let p2 = parse_pikpak_url("https://mypikpak.net/s/VNotReal456?pwd=Ab12）")
+            .expect("should trim trailing CJK punctuation");
+        assert_eq!(p2.share_id, "VNotReal456");
+        assert_eq!(p2.pass_code.as_deref(), Some("Ab12"));
     }
 }

@@ -19,6 +19,7 @@ pub(crate) use metadata_client::metadata_client;
 mod native_file;
 mod native_probe_fallback;
 pub use native_file::prepare_native_media_file;
+pub(crate) use native_file::set_extension as set_native_extension;
 mod network_policy;
 pub use live_output::{finalize_live_task_output, task_output_is_live};
 mod original_file;
@@ -49,13 +50,10 @@ pub use workspace_cleanup::cleanup_task_workspace;
 #[cfg(test)]
 mod test_support;
 mod traffic_proxy;
-pub(crate) use format_selection::select_default_video_format;
+pub(crate) use format_selection::{public_original, select_default_video_format};
 
 use crate::{
-    manager::{
-        diagnose::{classify_platform_error, platform_error_to_chinese_with_evidence},
-        naming_template::{apply_naming_template, find_template_for_platform, NamingVars},
-    },
+    manager::naming_template::{apply_naming_template, find_template_for_platform, NamingVars},
     media_platforms::{
         convert_douyin_aweme_to_yt_dlp_json, convert_douyin_live_to_yt_dlp_json, detect_platform,
         extract_douyin_aweme_id, extract_douyin_live_room_id, extract_url_from_share_text,
@@ -76,13 +74,16 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 mod auth;
+pub(crate) mod guest;
 use auth::split_auth_headers;
 pub(crate) use auth::{attach_auth_args_in_dir, build_youtube_extractor_arg};
+#[cfg(windows)]
+mod youtube_runtime;
 
 mod probe_platforms;
 mod probe_result;
 mod probe_runtime;
-pub use probe_runtime::{probe, probe_collection, probe_for_task};
+pub use probe_runtime::probe_for_task;
 
 #[cfg(test)]
 fn media_arguments(format: &str, template: &str, has_ffmpeg: bool) -> Vec<String> {
@@ -135,7 +136,6 @@ fn determine_media_type(url: &str) -> MediaType {
     if is_douyin_gallery(url)
         || is_tiktok_gallery(url)
         || is_weibo_gallery(url)
-        || crate::media_platforms::is_xiaohongshu_gallery(url)
     {
         MediaType::Gallery
     } else if is_twitter_space(url) {
@@ -216,7 +216,7 @@ fn parse_single_format(item: &Value) -> Option<MediaFormat> {
         && acodec_is_explicit_none
         && matches!(
             ext_lower.as_deref(),
-            Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("gif") | Some("bmp")
+            Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("gif") | Some("bmp") | Some("avif") | Some("heic")
         );
     // has_video: 明确有编解码，或有画面尺寸（排除图片）
     let has_video = !is_image && !vcodec_is_explicit_none && (!vcodec_is_unknown || has_dimensions);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export const modalEscapeStack: Array<() => void> = [];
@@ -32,6 +32,7 @@ export function Modal({
   escapeClosable?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const escapeClosableRef = useRef(escapeClosable);
@@ -90,6 +91,9 @@ export function Modal({
     <div className="modal-layer" onMouseDown={onClose}>
       <div
         className="dialog-material"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         ref={dialogRef}
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
@@ -101,7 +105,7 @@ export function Modal({
           style={style}
         >
           <div className="settings-title">
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {headerAction}
           </div>
           {children}

@@ -1,9 +1,34 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { TelegramScanInput, TelegramScanResult } from "./telegram-downloads";
+import type { QuarkDirectUrlResult, QuarkNativeShareInfo, QuarkResolveParams, QuarkShareInfo } from "./services/quark";
 import type { AppInfo, AppSettings, BtFileEntry, BtNewTaskRequest, BtTorrentInspectResult, CacheClearResult, CacheInspectResult, CategoryRule, CategoryRuleTestResult, CompletionAction, DeepLinkReceivedPayload, DetectedMediaTools, DownloadPreset, DownloadTask, DuplicateCheckResult, ErrorDiagnosis, ExtensionCompatibilityResult, ExtensionUpdateResult, FileAssocInfo, FilenameCleanupRule, ImageFileInfo, ImageItem, LanzouDirectUrlResult, LanzouShareInfo, MediaCredential, MediaCredentialCheckResult, MediaPlatform, MediaProbeResult, MeteredNetworkDetectedPayload, NewTaskRequest, PairingInfo, Pan123DirectUrlResult, Pan123ShareInfo, PlatformCompatibility, PlatformNamingTemplate, PlaylistItem, PowerAction, PowerActionState, PrecheckRequest, PrecheckResult, ProxyAuth, ProxyTestResult, QuickView, RestorePreview, RestoreStats, RetryPolicy, SelfcheckReport, SubtitleItem, Tag, TaskEvent, TaskNotificationPayload, TaskTagsMap, TaskTemplate, TaskTemplateTestResult, ToolComponent, ToolStatus, UpdateCheckResult, UpdateDownloadResult, UpdateProgressPayload, UrlHistoryEntry, WaitReason, YtDlpUpdateInfo } from "./types";
 
 export const isDesktop = () => "__TAURI_INTERNALS__" in window;
 const call = <T>(command: string, args?: Record<string, unknown>): Promise<T> => isDesktop() ? invoke<T>(command, args) : Promise.reject(new Error("请运行猫步下载器桌面应用"));
+
+export interface TelegramWebCaptureStatus {
+  session_id: string;
+  phase: "waiting" | "downloading" | "ready" | "saving" | "saved" | "failed";
+  filename?: string;
+  size?: number;
+  message?: string;
+}
+
+export interface LanDropSession {
+  addr: string;
+  key: string;
+  uri: string;
+  device: string;
+  expires_at: number;
+  links: string[];
+}
+
+export interface LanDropReceivedPayload {
+  links: string[];
+  device: string;
+  received_at: number;
+}
 
 export const api = {
   list: () => isDesktop() ? call<DownloadTask[]>("tasks_list") : Promise.resolve([]),
@@ -27,7 +52,10 @@ export const api = {
   btRequestSeeding: (id: string, requested: boolean) => call<void>("bt_request_seeding", { id, requested }),
   addBatch: (urls: string[], template: Omit<NewTaskRequest, "url">) => call<DownloadTask[]>("tasks_add_batch", { request: { urls, destination: template.destination, headers: template.headers, scheduled_at: template.scheduled_at, priority: template.priority, per_task_speed_limit: template.per_task_speed_limit, collision_policy: template.collision_policy, completion_action: template.completion_action, connection_count: template.connection_count } }),
   exportTasks: (path: string) => call<number>("tasks_export", { path }),
+  exportPortableTasks: (path: string) => call<{ task_count: number; skipped_tasks: number }>("tasks_export_portable", { path }),
   importTasks: (path: string, destination: string) => call<DownloadTask[]>("tasks_import", { path, destination }),
+  importTaskFile: (path: string, destination: string) =>
+    call<{ task_count: number; skipped_tasks: number; failed_tasks: number }>("tasks_import_report", { path, destination }),
   action: (id: string, action: string) => call<void>("task_action", { id, action }),
   updateTaskOptions: (id: string, options: { priority?: number; perTaskSpeedLimit?: number; completionAction?: CompletionAction }) => call<DownloadTask>("task_update_options", { id, priority: options.priority, perTaskSpeedLimit: options.perTaskSpeedLimit, completionAction: options.completionAction }),
   /** 更新任务级重试策略覆盖（Task 14）。`null` 表示清除覆盖、回退到全局默认。 */
@@ -56,8 +84,12 @@ export const api = {
   /** Task 21.2：重命名任务文件名。仅 Queued 状态可用；后端会校验合法性和重名。 */
   rename: (id: string, newFilename: string) => call<DownloadTask>("task_rename", { id, newFilename }),
   /** 刷新/更新任务的下载链接（支持过期临时直链无缝刷新续传）。 */
-  refreshTaskUrl: (id: string, newUrl: string, headers?: Record<string, string>) =>
-    call<DownloadTask>("task_refresh_url", { id, newUrl, headers }),
+  refreshTaskUrl: (
+    id: string,
+    newUrl: string,
+    headers?: Record<string, string>,
+    headerUpdates?: Record<string, string>,
+  ) => call<DownloadTask>("task_refresh_url", { id, newUrl, headers, headerUpdates }),
   /** 从订阅源拉取并更新 BT Trackers。 */
   updateBtTrackers: (subscribeUrl?: string) =>
     call<number>("bt_update_trackers", { subscribeUrl }),
@@ -79,7 +111,7 @@ export const api = {
   logToBackend: (message: string) => call<void>("log_to_backend", { message }),
   diagnose: (id: string) => call<ErrorDiagnosis | null>("task_diagnose", { id }),
   getWaitReason: (id: string) => call<WaitReason>("task_wait_reason", { id }),
-  precheck: (request: PrecheckRequest) => call<PrecheckResult>("task_precheck", { request }),
+  precheck: (request: PrecheckRequest, lookupMedia = true) => call<PrecheckResult>("task_precheck", { request, lookupMedia }),
   /** 检测新任务是否与已有任务重复（Task 10）。`fileSize` 和 `sha256` 可选，用于 SameChecksum 检测。 */
   duplicateCheck: (url: string, targetPath: string, options?: { fileSize?: number; sha256?: string }) => call<DuplicateCheckResult>("duplicate_check", { url, targetPath, fileSize: options?.fileSize, sha256: options?.sha256 }),
   clearHistory: (includeCompleted: boolean) => call<void>("history_clear", { includeCompleted }),
@@ -91,6 +123,21 @@ export const api = {
   rotatePairing: () => call<PairingInfo>("pairing_rotate"),
   revokePairing: () => call<void>("pairing_revoke"),
   probeMedia: (url: string, options?: { cookie?: string; referer?: string; user_agent?: string; include_collection?: boolean }) => call<MediaProbeResult>("media_probe", { url, cookie: options?.cookie, referer: options?.referer, userAgent: options?.user_agent, includeCollection: options?.include_collection }),
+  probeFxEmbed: (postId: string) => call<MediaProbeResult>("media_probe_fxembed", { postId }),
+  telegramScan: (input: TelegramScanInput) => call<TelegramScanResult>("telegram_scan", { input }),
+  telegramWebOpen: (messageUrl: string) => call<string>("telegram_web_open", { messageUrl }),
+  telegramWebStatus: (sessionId: string) => call<TelegramWebCaptureStatus>("telegram_web_status", { sessionId }),
+  telegramWebAccept: (sessionId: string) => call<DownloadTask>("telegram_web_accept", { sessionId }),
+  telegramWebClose: (sessionId: string) => call<void>("telegram_web_close", { sessionId }),
+  subscribeTelegramWeb: (handler: (value: TelegramWebCaptureStatus) => void) =>
+    listen<TelegramWebCaptureStatus>("telegram-web-capture", event => handler(event.payload)),
+  lanDropInterfaces: () => call<string[]>("lan_drop_interfaces"),
+  lanDropStart: (bindIp: string, links: string[]) =>
+    call<LanDropSession>("lan_drop_start", { bindIp, links }),
+  lanDropUpdateLinks: (links: string[]) => call<string[]>("lan_drop_update_links", { links }),
+  lanDropStop: () => call<void>("lan_drop_stop"),
+  subscribeLanDropReceived: async (handler: (payload: LanDropReceivedPayload) => void): Promise<UnlistenFn | undefined> =>
+    isDesktop() ? listen<LanDropReceivedPayload>("lan-drop-received", event => handler(event.payload)) : undefined,
   /**
    * Task 37.1：识别 URL 所属媒体平台。
    *
@@ -115,7 +162,7 @@ export const api = {
    */
   mediaNormalizeUrl: (input: string) => call<string>("media_normalize_url", { input }),
   detectSystemMediaTools: () => call<DetectedMediaTools>("media_tools_detect_system"),
-  toolStatus: () => isDesktop() ? call<ToolStatus>("media_tool_status") : Promise.resolve({ state: "missing", version: "yt-dlp 2026.07.04 · FFmpeg 8.1.2", downloaded_bytes: 0, total_bytes: 0, installed_bytes: 0, yt_dlp_available: false, ffmpeg_available: false, yt_dlp_version: "2026.07.04", ffmpeg_version: "8.1.2 essentials", yt_dlp_download_bytes: 18_202_192, ffmpeg_download_bytes: 109_728_040, yt_dlp_installed_bytes: 0, ffmpeg_installed_bytes: 0, yt_dlp_source: "missing", ffmpeg_source: "missing" } as ToolStatus),
+  toolStatus: () => isDesktop() ? call<ToolStatus>("media_tool_status") : Promise.resolve({ state: "missing", version: "yt-dlp 2026.11.23 · FFmpeg 8.1.2", downloaded_bytes: 0, total_bytes: 0, installed_bytes: 0, yt_dlp_available: false, ffmpeg_available: false, yt_dlp_version: "2026.11.23", ffmpeg_version: "8.1.2 essentials", yt_dlp_download_bytes: 23_627_865, ffmpeg_download_bytes: 109_728_040, yt_dlp_installed_bytes: 0, ffmpeg_installed_bytes: 0, yt_dlp_source: "missing", ffmpeg_source: "missing" } as ToolStatus),
   installMediaTool: (component: ToolComponent) => call<void>("media_tool_install", { component }),
   installMediaTools: () => call<void>("media_tools_install"),
   cancelMediaTools: () => call<void>("media_tools_cancel"),
@@ -193,6 +240,8 @@ export const api = {
    * 新建任务对话框检测到平台后调用此命令展示徽章（已验证/实验性/不支持）。
    */
   platformCompatibilityGet: (platform: string) => call<PlatformCompatibility | null>("platform_compatibility_get", { platform }),
+  /** 按需单平台验证（仅用户点击触发，不后台扫描）。 */
+  platformCompatibilityVerify: (platform: string) => call<PlatformCompatibility>("platform_compatibility_verify", { platform }),
   /** 列出全部文件名清理规则（内置 + 自定义），Task 20。 */
   filenameCleanupRuleList: () => isDesktop() ? call<FilenameCleanupRule[]>("filename_cleanup_rule_list") : Promise.resolve([]),
   /** 新增文件名清理规则，Task 20。后端会校验正则可编译。 */
@@ -323,16 +372,17 @@ export const api = {
       deviceId: params.deviceId,
     }),
   /** 夸克网盘分享解析（Rust 后端发起，彻底规避 Webview CORS）。 */
-  quarkInspectShare: (params: { url: string; pass_code?: string; cookie?: string }) =>
-    call<any>("quark_inspect_share", {
+  quarkInspectShare: (params: { url: string; pass_code?: string; cookie?: string; allowVisible?: boolean }) =>
+    call<QuarkNativeShareInfo | QuarkShareInfo>("quark_inspect_share", {
       url: params.url,
       pass_code: params.pass_code || null,
       passCode: params.pass_code || null,
       cookie: params.cookie || null,
+      allowVisible: params.allowVisible ?? null,
     }),
   /** 夸克网盘单文件直链获取（Rust 后端发起）。 */
-  quarkResolveFile: (params: { pwd_id: string; fid: string; share_fid_token?: string; stoken?: string; cookie?: string }) =>
-    call<any>("quark_resolve_file", {
+  quarkResolveFile: (params: QuarkResolveParams) =>
+    call<QuarkDirectUrlResult>("quark_resolve_file", {
       pwd_id: params.pwd_id,
       pwdId: params.pwd_id,
       fid: params.fid,
@@ -340,6 +390,11 @@ export const api = {
       shareFidToken: params.share_fid_token || null,
       stoken: params.stoken || null,
       cookie: params.cookie || null,
+      allow_save: params.allow_save === true,
+      allowSave: params.allow_save === true,
+      trackRefresh: params.refresh != null,
+      passCode: params.refresh?.passCode,
+      expectedSize: params.refresh?.expectedSize,
     }),
   /** 百度网盘分享解析（Rust 后端发起，彻底规避 Webview CORS）。 */
   baidupanInspectShare: (params: { url: string; pass_code?: string; cookie?: string }) =>
@@ -422,6 +477,12 @@ export const api = {
   /** 唤起内置媒体播放器独立窗口播放指定文件。 */
   openMediaPlayer: (filePath: string, title?: string) =>
     call<void>("open_media_player", { filePath, title }),
+  httpDownloadPreviewAvailable: (id: string) =>
+    call<boolean>("http_download_preview_available", { id }),
+  openHttpDownloadPreview: (id: string) =>
+    call<void>("open_http_download_preview", { id }),
+  releaseHttpDownloadPreview: (source: string) =>
+    call<void>("release_http_download_preview", { source }),
   /** 获取 Windows 视频与图片文件关联列表与当前状态。 */
   getFileAssociations: () =>
     isDesktop() ? call<FileAssocInfo[]>("file_associations_get") : Promise.resolve([]),

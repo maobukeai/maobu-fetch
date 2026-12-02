@@ -31,6 +31,23 @@ pub(super) async fn inspect(
     path: &Path,
     cancel: &CancellationToken,
 ) -> Result<Value, String> {
+    inspect_tracks(ffprobe, path, cancel, false).await
+}
+
+pub(super) async fn inspect_audio(
+    ffprobe: &Path,
+    path: &Path,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    inspect_tracks(ffprobe, path, cancel, true).await
+}
+
+async fn inspect_tracks(
+    ffprobe: &Path,
+    path: &Path,
+    cancel: &CancellationToken,
+    audio_only: bool,
+) -> Result<Value, String> {
     let mut command = create_hidden_tokio_command(ffprobe);
     command
         .args([
@@ -60,10 +77,17 @@ pub(super) async fn inspect(
         .get("streams")
         .and_then(Value::as_array)
         .ok_or("实际输出没有轨道")?;
-    for kind in ["video", "audio"] {
-        if !streams.iter().any(|stream| stream["codec_type"] == kind) {
-            return Err(format!("实际输出缺少{kind}轨道"));
+    if !streams.iter().any(|stream| stream["codec_type"] == "audio") {
+        return Err("实际输出缺少音轨".into());
+    }
+    let has_video = streams.iter().any(|stream| stream["codec_type"] == "video");
+    if has_video == audio_only {
+        return Err(if audio_only {
+            "纯音频测试发现意外视频轨道"
+        } else {
+            "实际输出缺少视频轨道"
         }
+        .into());
     }
     Ok(value)
 }

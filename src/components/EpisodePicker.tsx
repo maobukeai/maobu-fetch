@@ -7,6 +7,7 @@ const QUALITY_OPTIONS = [
   { value: "best", label: "最佳可用画质" },
   { value: "720p", label: "高清 (720P)" },
   { value: "480p", label: "标清 (480P)" },
+  { value: "360p", label: "流畅 (360P)" },
 ];
 
 export interface EpisodePickerProps {
@@ -60,6 +61,15 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
 
   const isDraggingRef = React.useRef(false);
   const dragTargetStateRef = React.useRef<boolean>(true);
+  const listRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const list = listRef.current;
+    const current = list?.querySelector('[aria-current="true"]');
+    if (list && current) {
+      list.scrollTop += current.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    }
+  }, [episodes]);
 
   React.useEffect(() => {
     const handleMouseUp = () => {
@@ -173,6 +183,7 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
 
       <div
         className="episode-picker-list"
+        ref={listRef}
         style={{
           maxHeight: "180px",
           overflowY: "auto",
@@ -191,6 +202,7 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
               key={ep.index}
               role="checkbox"
               aria-checked={isSelected}
+              aria-current={ep.current || undefined}
               aria-label={`P${ep.index} ${ep.title}`}
               tabIndex={0}
               onKeyDown={(event) => {

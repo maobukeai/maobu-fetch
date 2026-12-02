@@ -16,10 +16,41 @@ mod pan123;
 mod pikpak;
 #[path = "../../src-tauri/src/quark.rs"]
 mod quark;
-// Only the application's presentation redactor is replaced; no network/parser behavior is mocked.
+// Standalone shell for the production network and parser modules.
 mod manager {
     pub fn redact_sensitive(error: &str) -> String {
         super::clean(error)
+    }
+}
+mod models {
+    use serde::{Deserialize, Serialize};
+
+    // The probe does not create stored tasks or use their refresh metadata.
+    #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+    pub struct CloudRefreshMeta {
+        pub platform: String,
+        pub share_id: String,
+        pub file_id: String,
+        pub pass_code_token: Option<String>,
+        pub device_id: Option<String>,
+        pub quark: Option<QuarkRefreshMeta>,
+    }
+
+    #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+    pub struct QuarkRefreshMeta {
+        pub passcode_encrypted: Option<String>,
+        pub saved_file_id: Option<String>,
+        pub expected_size: Option<u64>,
+        pub used_account: bool,
+    }
+}
+mod secure_storage {
+    pub fn encrypt_password(_: &str) -> Result<String, String> {
+        Err("只读公开分享探针不保存凭证".into())
+    }
+
+    pub fn decrypt_password(_: &str) -> Result<String, String> {
+        Err("只读公开分享探针不读取凭证".into())
     }
 }
 #[path = "cloud_lanzou_schema.rs"]

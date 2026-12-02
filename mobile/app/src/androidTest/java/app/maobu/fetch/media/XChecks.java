@@ -1,0 +1,127 @@
+package app.maobu.fetch.media;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import org.json.JSONObject;
+import java.io.InputStream;
+import app.maobu.fetch.XTaskCheck;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+/** Exercises the actual packaged X reader in Android System WebView. Network posts are opt-in. */
+public final class XChecks {
+    private static final String POST="https://x.com/example/status/123";
+
+    public static void run(Instrumentation test,Bundle args,Bundle output) throws Exception {
+        MediaChecks.verify();
+        FxEmbedChecks.verify();
+        check(TweetMedia.requiresAccount(new JSONObject().put("possibly_sensitive",true)),"匿名敏感内容未进入官方会话");
+        check(TweetMedia.requiresAccount(new JSONObject().put("__typename","TweetTombstone")),"空帖没有进入官方会话");
+        Intent launch=test.getTargetContext().getPackageManager().getLaunchIntentForPackage(test.getTargetContext().getPackageName());
+        Activity activity=test.startActivitySync(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            if(args.containsKey("fxPage")) {
+                FxEmbedChecks.network(test,activity,args.getString("fxPage"),args,output);
+                return;
+            }
+            if("yes".equals(args.getString("officialOnly"))) {
+                XPublicPageCheck.run(test,activity,args.getString("page",""),output);
+                return;
+            }
+            verifyDocument(test,activity);
+            String page=args.getString("page");
+            if(page==null) output.putString("result","Official warning, user confirmation, mixed album and target isolation verified");
+            else {
+                verifyNetwork(test,activity,page,args.getString("expect","either"),output);
+                if("yes".equals(args.getString("authControls")) && output.containsKey("access"))
+                    XAccessChecks.run(test,activity,page,output);
+            }
+        } finally { test.runOnMainSync(activity::finish); }
+    }
+
+    private static void verifyDocument(Instrumentation test,Activity activity) throws Exception {
+        String script;
+        try(InputStream in=activity.getAssets().open("x-post.js")) { script=MediaResolver.text(in,65536); }
+        String content="<meta name='viewport' content='width=device-width'><style>img,video{width:60px;height:40px}button{min-width:44px}</style>"+
+                "<article><a href='/example/status/123'><time>now</time></a><div data-testid='tweetText'>Fixture</div>"+
+                "<button id='warning' onclick='this.remove()'>Show</button>"+
+                "<div data-testid='tweetPhoto'><a href='/example/status/123/photo/1'><img src='https://pbs.twimg.com/media/one?format=png'></a></div>"+
+                "<video id='player' poster='https://pbs.twimg.com/ext_tw_video_thumb/22/img/thumb.jpg'></video>"+
+                "<div data-testid='tweetPhoto' style='filter:blur(10px)'><img src='https://pbs.twimg.com/media/hidden.jpg'></div>"+
+                "<div data-testid='quoteTweet'><div data-testid='tweetPhoto'><img src='https://pbs.twimg.com/media/quote.jpg'></div></div>"+
+                "</article><article><a href='/example/status/999'><time>today</time></a><div data-testid='tweetPhoto'>"+
+                "<img src='https://pbs.twimg.com/media/reply.jpg'></div></article>"+
+                "<script>document.querySelector('video').__reactProps$sample={videoConfig:{variants:["+
+                "{url:'https://video.twimg.com/ext_tw_video/22/pu/vid/1280x720/test.mp4',bitrate:1600000},"+
+                "{url:'https://video.twimg.com/ext_tw_video/22/pu/vid/640x360/test.mp4',bitrate:800000},"+
+                "{url:'https://video.twimg.com/ext_tw_video/33/pu/vid/1920x1080/other.mp4'}]}}</script>";
+        WebView[] browser=new WebView[1];
+        CompletableFuture<Boolean> loaded=new CompletableFuture<>();
+        ViewGroup parent=activity.findViewById(android.R.id.content);
+        test.runOnMainSync(()->{
+            WebView web=browser[0]=new WebView(activity);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.getSettings().setBlockNetworkLoads(true);
+            web.setWebViewClient(new WebViewClient(){
+                @Override public void onPageFinished(WebView view,String url){loaded.complete(true);}
+            });
+            parent.addView(web,new ViewGroup.LayoutParams(-1,-1));
+            web.loadDataWithBaseURL(POST,content,"text/html","utf-8",null);
+        });
+        try {
+            loaded.get(15,TimeUnit.SECONDS);
+            String probe=script+"('123')";
+            check("confirm".equals(eval(test,browser[0],probe).getString("state")),"未尊重网页的显示确认");
+            JSONObject result=eval(test,browser[0],"document.querySelector('#warning').click();"+probe);
+            PlatformMedia.Result parsed=TweetMedia.visiblePost(result,"123",POST);
+            check(parsed.formats.size()==3,"目标帖子图集、视频档位或隐藏过滤错误");
+            check(parsed.formats.get(0).height==720 && parsed.formats.get(1).height==360,"默认清晰度或档位排序错误");
+            check(parsed.formats.get(2).url.endsWith("name=orig") && parsed.formats.get(2).group.equals("image-1"),"未保留原图或图集分组");
+            check(parsed.formats.get(0).group.equals("video-2"),"不同视频的画质没有独立分组");
+            check("navigation".equals(eval(test,browser[0],script+"('999')").getString("state")),"采集了其他帖子");
+            check("age".equals(eval(test,browser[0],"document.body.innerHTML='<main>此媒体受年龄限制</main>';"+probe).getString("state")),
+                    "中文年龄提示未识别");
+            check("login".equals(eval(test,browser[0],"document.body.innerHTML='<main>请登录后才能查看帖子</main>';"+probe).getString("state")),
+                    "中文登录提示未识别");
+        } finally { test.runOnMainSync(()->{parent.removeView(browser[0]);browser[0].destroy();}); }
+    }
+
+    private static JSONObject eval(Instrumentation test,WebView web,String script) throws Exception {
+        CompletableFuture<String> value=new CompletableFuture<>();
+        test.runOnMainSync(()->web.evaluateJavascript(script,value::complete));
+        return new JSONObject(value.get(8,TimeUnit.SECONDS));
+    }
+
+    private static void verifyNetwork(Instrumentation test,Activity activity,String page,String expect,Bundle output) throws Exception {
+        CompletableFuture<PlatformMedia.Result> resolved=new CompletableFuture<>();
+        test.runOnMainSync(()->XDirect.resolve(activity,page,"",new PlatformMedia.Callback() {
+            public void success(PlatformMedia.Result result){resolved.complete(result);}
+            public void failure(String reason){resolved.completeExceptionally(new AssertionError(reason));}
+            public void cancelled(){resolved.completeExceptionally(new AssertionError("解析意外取消"));}
+            public void access(String url,String reason){
+                if(!url.equals(XDirect.canonical(MediaLinks.web(page)).toString()) || reason.isEmpty())
+                    resolved.completeExceptionally(new AssertionError("缺少官方确认入口"));
+                else {output.putString("access",reason);resolved.complete(null);}
+            }
+        }));
+        PlatformMedia.Result result=resolved.get(40,TimeUnit.SECONDS);
+        if(result==null) {
+            check(!"media".equals(expect),"公开样例未取得下载地址");
+            output.putString("result","Official account or network action requested");return;
+        }
+        check(!result.formats.isEmpty(),"空播放列表");
+        PlatformMedia.Format best=result.formats.get(0);
+        output.putString("result","formats="+result.formats.size()+" best="+best.height+"p");
+        if("media".equals(expect)) {
+            check(best.height>0 && "http".equals(best.kind),"公开视频最高档位缺失");
+            XTaskCheck.verify(activity,result,best,output);
+        }
+    }
+
+    private static void check(boolean value,String why){if(!value) throw new AssertionError(why);}
+}

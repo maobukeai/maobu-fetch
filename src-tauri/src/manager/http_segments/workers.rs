@@ -85,6 +85,13 @@ async fn execute_window(
         return Ok(());
     };
     let result = window::transfer(session, window, handle, runtime).await;
+    if let Some(reader) = &session.preview {
+        if result.is_ok() {
+            reader.commit(window);
+        } else {
+            reader.revoke();
+        }
+    }
     session
         .plan
         .coordinator

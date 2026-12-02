@@ -14,6 +14,11 @@ extension/*.zip
 releases/*.exe
 releases/*.zip
 releases_out/
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+mobile/local.properties
+mobile/native/target/
 
 # 临时元数据与工具缓存
 .mission/
@@ -23,3 +28,5 @@ releases_out/
 .zcode/
 .codegraph/
 *.db
+__pycache__/
+*.pyc

@@ -5,6 +5,15 @@ import { baiduDownloadHeaders, baiduTakeoverBlockReason, isBaiduDownload, verify
 
 const HTTP_URL = /^https?:/i;
 
+// 历史记录会持久化。带认证信息、查询串或片段的链接只交给当前下载。
+function historyUrl(value) {
+  try {
+    const url = new URL(value);
+    if (HTTP_URL.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash) return value;
+  } catch { /* 非网页地址没有可重试的历史链接。 */ }
+  return "";
+}
+
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const host = (url) => {
   try { return new URL(url).hostname.toLowerCase(); } catch { return ""; }
@@ -73,8 +82,7 @@ export function evaluateDownload(item, settings, runtimeId, swStartTime = 0, opt
   if (item.totalBytes > 0 && item.bytesReceived >= item.totalBytes) {
     return { eligible: false, reason: "restored-history" };
   }
-  if (!options.reevaluation
-    && (item.paused || (item.state && item.state !== "in_progress"))) {
+  if ((!options.reevaluation && item.paused) || (item.state && item.state !== "in_progress")) {
     return { eligible: false, reason: "restored-history" };
   }
 
@@ -124,19 +132,43 @@ export function evaluateDownload(item, settings, runtimeId, swStartTime = 0, opt
 
 /// 等待重定向链稳定（自适应，P1-8）。
 ///
-/// 原实现固定 80/180/320ms 三轮，多级跳转 CDN（finalUrl 仍在变化）时会在
-/// 链路中途取到临时中转 URL。现在：finalUrl 与上一轮相同且文件名就绪 → 提前
-/// 结束；仍在变化 → 继续轮询，总预算约 2 秒封顶。
-export async function refreshDownload(downloads, initial, wait = sleep) {
-  let current = initial;
+/// 原实现在 onDeterminingFilename 挂起期间 `downloads.search()` 返回空 `filename`，
+/// 导致轮询空跑满 ~1.9 秒。现在结合 `onDeterminingFilename` 捕获到的建议文件名与
+/// `finalUrl`：一旦就绪立即 0ms 放行，否则在重定向期间按事件唤醒或短轮询推进。
+export async function refreshDownload(downloads, initial, wait = sleep, options = {}) {
+  const mergeDetermining = (item) => {
+    const info = options.getDeterminingInfo?.(initial.id);
+    if (!info) return item;
+    return {
+      ...item,
+      filename: item.filename || info.filename || "",
+      finalUrl: item.finalUrl || info.finalUrl || "",
+      totalBytes: item.totalBytes > 0 ? item.totalBytes : (info.totalBytes > 0 ? info.totalBytes : item.totalBytes),
+    };
+  };
+  let current = mergeDetermining(initial);
   let previousFinalUrl = current.finalUrl || "";
-  for (const delay of [80, 180, 320, 420, 450, 450]) {
-    await wait(delay);
+  if (previousFinalUrl && current.filename) {
     const [fresh] = await downloads.search({ id: initial.id });
-    if (!fresh) break;
-    current = fresh;
+    if (!fresh) throw new Error("浏览器下载已移除");
+    current = mergeDetermining(fresh);
+    if ((current.finalUrl || "") === previousFinalUrl && current.filename) {
+      return current;
+    }
+    previousFinalUrl = current.finalUrl || "";
+  }
+  for (const delay of [40, 80, 150, 250, 350, 450]) {
+    if (options.waitForDetermining && !options.getDeterminingInfo?.(initial.id)) {
+      await Promise.race([wait(delay), options.waitForDetermining(initial.id, delay)]);
+    } else {
+      await wait(delay);
+    }
+    const [fresh] = await downloads.search({ id: initial.id });
+    if (!fresh) throw new Error("浏览器下载已移除");
+    current = mergeDetermining(fresh);
     const finalUrl = current.finalUrl || "";
-    const stable = finalUrl && finalUrl === previousFinalUrl;
+    const determined = Boolean(options.getDeterminingInfo?.(initial.id)?.filename);
+    const stable = Boolean(finalUrl && (finalUrl === previousFinalUrl || determined));
     previousFinalUrl = finalUrl;
     if (stable && current.filename) break;
   }
@@ -185,7 +217,7 @@ export async function markPendingTakeover(id, meta = {}) {
       const { pendingTakeover = {} } = await session.get("pendingTakeover");
       pendingTakeover[String(id)] = {
         ts: Date.now(),
-        url: String(meta.url || ""),
+        url: historyUrl(meta.url),
         phase: PENDING_TAKEOVER_PHASES.has(meta.phase) ? meta.phase : "sending",
       };
       await session.set({ pendingTakeover });
@@ -208,6 +240,14 @@ export async function clearPendingTakeover(id) {
   });
 }
 
+// 如果浏览器暂时无法恢复下载，保留接管记录供下次看门狗重试。
+export async function releaseBrowserDownload(downloads, id) {
+  try { await downloads.resume(id); }
+  catch { return false; }
+  await clearPendingTakeover(id);
+  return true;
+}
+
 /// 读取记录条目的时间戳与阶段（兼容旧版纯时间戳数字形态）。
 const pendingEntryInfo = (entry) => {
   if (entry && typeof entry === "object") {
@@ -220,8 +260,12 @@ const pendingEntryInfo = (entry) => {
 ///   - confirming / sending（含旧版数字条目）：下载仍处于暂停态则 resume 放行；
 ///   - task-sent：桌面任务已发送，按接管成功路径取消并移除浏览器下载（防重复
 ///     文件），绝不 resume——resume 会与桌面端任务产生同一文件的两份下载。
-/// 已清除条目采用"重读-合并-写回"，避免覆盖处理期间新流程写入的记录。
+/// 检查和写回与 mark/clear 使用同一队列，避免覆盖新的接管记录。
 export async function recoverStuckTakeovers(deps = {}) {
+  return withPendingTakeoverLock(() => recoverPendingDownloads(deps));
+}
+
+async function recoverPendingDownloads(deps) {
   const downloads = deps.downloads || chrome.downloads;
   const session = deps.session || chrome.storage?.session;
   if (!downloads?.search || !session?.get || !session?.set) {
@@ -241,25 +285,25 @@ export async function recoverStuckTakeovers(deps = {}) {
     const id = Number(idText);
     const { ts, phase } = pendingEntryInfo(entry);
     if (!Number.isInteger(id) || now - ts < TAKEOVER_STUCK_MS) continue;
-    processed.push(idText);
     try {
       const [item] = await downloads.search({ id });
       if (phase === "task-sent") {
         // 仍存在（未被正常流程 erase）才清理；桌面端任务继续完成下载。
         if (item) {
-          try { await downloads.cancel?.(id); } catch {}
-          try { await downloads.erase?.({ id }); } catch {}
+          if (!item.state || item.state === "in_progress") await downloads.cancel(id);
+          await downloads.erase({ id });
           cancelled.push(id);
         }
       } else if (item && item.paused) {
         await downloads.resume(id);
         recovered.push(id);
       }
-    } catch { /* 下载可能已被接管完成并 erase；直接清除标记。 */ }
+      processed.push(idText);
+    } catch { /* 下载 API 暂不可用时，下次继续恢复。 */ }
   }
   if (processed.length) {
     try {
-      const latest = { ...((await session.get("pendingTakeover"))?.pendingTakeover || {}) };
+      const latest = { ...pending };
       for (const idText of processed) delete latest[idText];
       await session.set({ pendingTakeover: latest });
       pending = latest;
@@ -289,8 +333,8 @@ export function takeoverRecordUrl(item, baidu = isBaiduDownload(item)) {
 
 export function recordIgnoredDownload(item, reason, baidu = isBaiduDownload(item)) {
   return recordIgnored({
-    url: baidu ? "" : item.url,
-    referrer: baidu ? "" : (HTTP_URL.test(item.referrer || "") ? item.referrer : ""),
+    url: baidu ? "" : historyUrl(item.url),
+    referrer: baidu ? "" : historyUrl(item.referrer),
     filename: basename(item.filename) || "未知文件",
     size: item.totalBytes,
     reason,
@@ -406,7 +450,7 @@ export async function interceptBrowserDownload(initial, options) {
   const preflight = evaluateDownload(initial, settings, runtimeId, swStartTime, { reevaluation: true });
   if (!preflight.eligible) {
     await recordIgnoredDownload(initial, preflight.reason, baidu);
-    try { await downloads.resume(initial.id); } catch {}
+    await releaseBrowserDownload(downloads, initial.id);
     return false;
   }
 
@@ -424,7 +468,10 @@ export async function interceptBrowserDownload(initial, options) {
 
   let taskSent = false;
   try {
-    const item = await refreshDownload(downloads, initial, wait);
+    const item = await refreshDownload(downloads, initial, wait, {
+      getDeterminingInfo: options.getDeterminingInfo,
+      waitForDetermining: options.waitForDetermining,
+    });
     if (!baidu && isBaiduDownload(item, options.tab)) {
       baidu = true;
       await markPendingTakeover(initial.id, { phase: "sending" });
@@ -434,8 +481,8 @@ export async function interceptBrowserDownload(initial, options) {
     const decision = evaluateDownload(item, settings, runtimeId, swStartTime, { reevaluation: true });
     if (!decision.eligible) {
       await recordIgnoredDownload(item, decision.reason, baidu);
-      await downloads.resume(initial.id);
-      await clearPendingTakeover(initial.id);
+      if (item.state && item.state !== "in_progress") await clearPendingTakeover(initial.id);
+      else await releaseBrowserDownload(downloads, initial.id);
       return false;
     }
     let taskHeaders = { ...(options.headers || {}), ...(decision.headers || {}) };
@@ -443,8 +490,7 @@ export async function interceptBrowserDownload(initial, options) {
     if (baidu) {
       const blocked = baiduTakeoverBlockReason(item, initial);
       if (blocked) {
-        try { await downloads.resume(initial.id); } catch {}
-        await clearPendingTakeover(initial.id);
+        await releaseBrowserDownload(downloads, initial.id);
         await recordIgnoredDownload(item, blocked, true);
         return false;
       }
@@ -480,9 +526,8 @@ export async function interceptBrowserDownload(initial, options) {
       // SubTask 13.5：桌面端离线/无响应时明确通知用户，并确保浏览器原生下载继续。
       // 不静默失败；用户下载不丢失。
       const offline = isDesktopOfflineError ? isDesktopOfflineError(error) : isDefaultOfflineError(error);
-      try { await downloads.resume(initial.id); } catch { /* 下载可能已由浏览器结束。 */ }
-      await clearPendingTakeover(initial.id);
-      const reason = offline ? "offline" : baidu ? "baidu-verification-failed" : `error:${error.message || String(error)}`;
+      await releaseBrowserDownload(downloads, initial.id);
+      const reason = offline ? "offline" : baidu ? "baidu-verification-failed" : "error:请检查桌面端连接和配对状态";
       await recordIgnoredDownload(initial, reason, baidu);
       if (offline) {
         await notifyThrottled("offline", "桌面端离线，已回退浏览器下载", "点击此处打开猫步下载器", notify, "offline-warning");
@@ -493,9 +538,7 @@ export async function interceptBrowserDownload(initial, options) {
       }
       return false;
     }
-    try { await downloads.cancel(initial.id); } catch { /* 保持暂停，避免产生重复文件。 */ }
-    // 有意保持暂停（防重复文件）：主动清除标记，看门狗不接管此下载。
-    await clearPendingTakeover(initial.id);
+    // 保留 task-sent 标记，让看门狗重试取消和清理。
     await notifyThrottled("cancel-error", "任务已发送，但浏览器下载取消失败", "请在浏览器下载列表中手动取消重复任务", notify, "takeover-cancel-error");
     return true;
   }

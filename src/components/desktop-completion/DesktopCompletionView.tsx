@@ -13,7 +13,7 @@ export function DesktopCompletionView() {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const { root, presented } = useCompletionPresentation(notice, present, attempt);
-  const durationSeconds = snapshot?.duration_seconds ?? 30;
+  const durationSeconds = snapshot?.duration_seconds ?? 180;
   const countdownPaused = !presented || hovered || focused || busy || Boolean(error);
   useCompletionCountdown(notice?.notice_id, durationSeconds, countdownPaused, () => {
     if (notice) void act(notice, "dismiss");
@@ -81,8 +81,8 @@ export function DesktopCompletionView() {
         </div>
         {(snapshot?.pending_count ?? 0) > 0 && <span className="desktop-completion-pending">{t("desktopCompletion.pending", { count: snapshot?.pending_count ?? 0 })}</span>}
         {error && <div className="desktop-completion-error" role="alert">
-          <span>{t(error === "connection" ? "desktopCompletion.connectionError" : "desktopCompletion.actionError")}</span>
-          {error === "connection" && <button type="button" disabled={busy} onClick={reconnect}>{t("desktopCompletion.retry")}</button>}
+          <span>{t(error === "action" ? "desktopCompletion.actionError" : "desktopCompletion.connectionError")}</span>
+          {error !== "action" && <button type="button" disabled={busy} onClick={reconnect}>{t("desktopCompletion.retry")}</button>}
         </div>}
       </div>
       <button type="button" className="desktop-completion-close" disabled={busy} onClick={() => void act(notice, "dismiss")} aria-label={t("common.close")}>

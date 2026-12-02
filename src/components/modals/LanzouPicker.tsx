@@ -47,7 +47,7 @@ export function LanzouPicker({
       onVerifyPassCode={onVerifyPassCode}
       verifyingPassCode={verifyingPassCode}
       passCodeError={passCodeError}
-      tipText="💡 蓝奏云支持 100% 免登录极速解析，猫步下载器已自动启用 32 线程满载多并发加速。"
+      tipText="如果分享需要访问验证，请在蓝奏云官方页面确认后重试。"
     />
   );
 }

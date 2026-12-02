@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; media-src http://stream.localhost https://stream.localhost">
+<title>Local HTTP preview decoder fixture</title>
+<video id="fixture" crossorigin="anonymous" preload="auto" muted playsinline></video>
+<script>
+  const video = document.getElementById("fixture");
+  const snapshot = window.__maobuDecoderSnapshot = { canplay: false, frame: false };
+  function captureFrame() {
+    snapshot.width = video.videoWidth;
+    snapshot.height = video.videoHeight;
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !snapshot.width || !snapshot.height) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d");
+      context.drawImage(video, 0, 0, 1, 1);
+      snapshot.frame = context.getImageData(0, 0, 1, 1).data[3] === 255;
+    } catch (error) {
+      snapshot.setup_error = error.name;
+    }
+  }
+  video.addEventListener("loadeddata", captureFrame, { once: true });
+  video.addEventListener("canplay", () => { snapshot.canplay = true; captureFrame(); }, { once: true });
+  video.addEventListener("error", () => { snapshot.media_error = video.error?.code ?? 0; }, { once: true });
+  try {
+    video.src = window.__TAURI_INTERNALS__.convertFileSrc(window.__maobuFixtureToken, "stream");
+  } catch (error) {
+    snapshot.setup_error = error.name;
+  }
+</script>

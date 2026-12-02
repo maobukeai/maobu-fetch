@@ -1,6 +1,6 @@
 import { collectionFormatSelector, formatTrackDescription, selectDefaultVideoFormat, selectInitialVideoFormat, selectOriginalFileFormat } from "./media-format-selection";
 import type { MediaFormat, MediaProbeResult } from "./types";
-import { isDouyinMediaPage } from "./media-page-url";
+import { isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isWeiboPublicMediaPage, isXiaohongshuMediaPage, telegramMessageLink, xiaohongshuMediaReferer } from "./media-page-url";
 
 const assert = {
   equal(actual: unknown, expected: unknown) {
@@ -31,6 +31,7 @@ assert.equal(formatTrackDescription(unknown).includes("无声"),false);
 assert.throws(() => selectDefaultVideoFormat([format("merge", 1080, true, true, true)], false), /FFmpeg/);
 assert.equal(collectionFormatSelector("720p", true), "bestvideo*[height<=720]+bestaudio/best[height<=720][vcodec!=none][acodec!=none]");
 assert.equal(collectionFormatSelector("480p", false), "best[height<=480][vcodec!=none][acodec!=none]");
+assert.equal(collectionFormatSelector("360p", true), "bestvideo*[height<=360]+bestaudio/best[height<=360][vcodec!=none][acodec!=none]");
 const highBitrateMerge = { ...format("merge-high-bitrate", 1080, true, true, true), bitrate_kbps: 3000 };
 const lowerBitrateDirect = { ...format("direct-lower-bitrate", 1080, true, true), bitrate_kbps: 1000 };
 assert.equal(selectDefaultVideoFormat([lowerBitrateDirect, highBitrateMerge], true).id, "merge-high-bitrate");
@@ -79,4 +80,57 @@ const ordinaryUrls = [
 ];
 for (const url of douyinPages) assert.equal(isDouyinMediaPage(url), true);
 for (const url of ordinaryUrls) assert.equal(isDouyinMediaPage(url), false);
-console.log(`Passed ${douyinPages.length + ordinaryUrls.length} Douyin media-page URL classification checks.`);
+assert.equal(isKuaishouMediaPage("https://v.kuaishou.com/EYhNCZ"), true);
+assert.equal(isKuaishouMediaPage("https://v.m.chenzhongtech.com/fw/photo/3xmagnan6udtivg"), true);
+assert.equal(isKuaishouMediaPage("https://kph1tf76.m.chenzhongtech.com/fw/photo/3xmagnan6udtivg"), true);
+assert.equal(isKuaishouMediaPage("https://kph1tf76.m.chenzhongtech.com/redirect/3xmagnan6udtivg"), false);
+assert.equal(isKuaishouMediaPage("https://kph1tf76.m.chenzhongtech.com.example.test/fw/photo/3xmagnan6udtivg"), false);
+assert.equal(isKuaishouMediaPage("https://www.kuaishou.com/short-video/3xmagnan6udtivg"), true);
+assert.equal(isKuaishouMediaPage("https://p2.a.yximgs.com/ufile/atlas/example.jpg"), false);
+assert.equal(isKuaishouMediaPage("https://v.kuaishou.com.example.test/EYhNCZ"), false);
+for (const url of [
+  "https://www.xiaohongshu.com/explore/abc123", "https://www.xiaohongshu.com/discovery/item/abc123?source=share",
+  "https://xiaohongshu.com/user/profile/creator/abc123", "http://xhslink.com/o/example",
+  "https://xhslink.cn/o/example", "https://xhslink.com/wdjJND",
+  "https://www.rednote.com/en/discovery/item/abc123?xsec_token=fixture",
+  "https://rednote.com/zh-HK/explore/example/",
+]) assert.equal(isXiaohongshuMediaPage(url), true);
+for (const url of [
+  "https://www.xiaohongshu.com/login?next=/explore/abc","https://www.xiaohongshu.com/user/profile/creator",
+  "https://xhscdn.com/video.mp4","https://xhslink.cn.evil.test/o/example",
+  "https://creator@xhslink.com/o/example","https://xhslink.com:444/o/example","https://xhslink.cn/media/test.png",
+  "https://www.rednote.com/en/login?redirect=/explore/abc123",
+  "https://rednote.com.example.test/zh/discovery/item/abc123",
+  "https://sns-web-i10.rednotecdn.com/abc.webp",
+]) assert.equal(isXiaohongshuMediaPage(url), false);
+assert.equal(xiaohongshuMediaReferer("https://sns-web-i10.rednotecdn.com/photo.webp"), "https://www.rednote.com/");
+assert.equal(xiaohongshuMediaReferer("https://pic.xhscdn.com/photo.webp"), "https://www.xiaohongshu.com/");
+assert.equal(isBilibiliMediaPage("https://b23.tv/AIbnit0"), true);
+assert.equal(isBilibiliMediaPage("https://www.bilibili.com/zh-Hans/video/BV177Hf6HE5Z/?p=2"), true);
+assert.equal(isBilibiliMediaPage("https://www.bilibili.com/bangumi/play/ep334570"), true);
+assert.equal(isBilibiliMediaPage("https://live.bilibili.com/123456"), true);
+assert.equal(isBilibiliMediaPage("https://b23.tv.example.test/AIbnit0"), false);
+assert.equal(isBilibiliMediaPage("https://cdn.bilivideo.com/file.mp4"), false);
+assert.equal(isWeiboPublicMediaPage("https://m.weibo.cn/detail/FBqgOmDxO"), true);
+assert.equal(isWeiboPublicMediaPage("https://weibo.com/5926682210/FBqgOmDxO"), true);
+assert.equal(isWeiboPublicMediaPage("https://weibo.com/tv/show/1034:123456"), false);
+assert.equal(isWeiboPublicMediaPage("https://user@weibo.com/5926682210/FBqgOmDxO"), false);
+for (const [input, kind, canonical] of [
+  ["https://t.me/s/example_group/123?tracking=ignored#link", "public", "https://t.me/example_group/123"],
+  ["https://telegram.me/example_group/12/123", "public", "https://t.me/example_group/12/123"],
+  ["https://telegram.dog/example_group/123?thread=12", "public", "https://t.me/example_group/123?thread=12"],
+  ["https://telegram.me/c/3221225472/12/123", "authorized", "https://t.me/c/3221225472/12/123"],
+  ["https://t.me/example_group/1?comment=123&token=fixture", "authorized", "https://t.me/example_group/1?comment=123"],
+] as const) {
+  const link = telegramMessageLink(input);
+  assert.equal(link?.kind, kind);
+  assert.equal(link && "url" in link ? link.url : "", canonical);
+}
+for (const input of ["https://t.me/+synthetic", "https://t.me/joinchat/123", "https://t.me/example_group",
+  "https://t.me/example_group/2147483648", "http://t.me/example_group/123", "https://t.me:404/example_group/123",
+  "https://person@t.me/example_group/123", "https://t.me/example_group/1?comment=non-numeric"]) {
+  assert.equal(telegramMessageLink(input)?.kind, "copy-message");
+}
+assert.equal(telegramMessageLink("https://t.me.example.test/example_group/123"), undefined);
+assert.equal(telegramMessageLink("https://cdn4.telesco.pe/file/clip.mp4"), undefined);
+console.log("Official media-page URLs and direct asset boundaries passed.");

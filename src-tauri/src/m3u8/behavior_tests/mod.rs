@@ -28,6 +28,8 @@ fn options(url: &str, cancel: CancellationToken) -> HlsOptions {
             progress: Arc::new(TransferProgress::default()),
             limit: Arc::new(|_, _| Box::pin(async {})),
             retries: 0,
+            #[cfg(target_os="android")]
+            track_validator: None,
         },
         user_cancel: cancel,
         finalize_live: Arc::new(std::sync::atomic::AtomicBool::new(false)),

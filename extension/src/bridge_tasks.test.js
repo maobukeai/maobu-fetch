@@ -173,7 +173,7 @@ test("overlay bypass: when content script returns bypass=true, confirmTakeoverWi
   const notifications = [];
   const result = await confirmTakeoverWithOverlay(
     { id: 1, url: "https://example.com/file.zip", finalUrl: "https://example.com/file.zip", filename: "file.zip", referrer: "https://example.com/page" },
-    { intercept: true, bypassUntil: 0 },
+    { intercept: true, bypassUntil: 0, autoDelayMs: 1500 },
     {
       queryTabs: async () => [{ id: 42, url: "https://example.com/page" }],
       sendMessage: async () => ({ bypass: true }),
@@ -185,11 +185,23 @@ test("overlay bypass: when content script returns bypass=true, confirmTakeoverWi
   assert.equal(notifications.length, 0);
 });
 
+test("ask mode requires a choice even when the source tab or overlay is unavailable", async () => {
+  const item = { id: 1, url: "https://example.com/file.zip", filename: "file.zip" };
+  const settings = { intercept: true, takeoverMode: "ask" };
+  assert.equal(await confirmTakeoverWithOverlay(item, settings, { queryTabs: async () => [] }), false);
+  for (const response of [undefined, {}, { bypass: true }, { bypass: false }]) {
+    const decision = await confirmTakeoverWithOverlay(item, settings, {
+      tab: { id: 42 }, sendMessage: async () => response,
+    });
+    assert.equal(decision, response?.bypass === false);
+  }
+});
+
 test("overlay bypass: remembered bypass still notifies via legacy remember field", async () => {
   const notifications = [];
   const result = await confirmTakeoverWithOverlay(
     { id: 11, url: "https://example.com/file.zip", finalUrl: "https://example.com/file.zip", filename: "file.zip", referrer: "https://example.com/page" },
-    { intercept: true, bypassUntil: 0 },
+    { intercept: true, bypassUntil: 0, autoDelayMs: 1500 },
     {
       queryTabs: async () => [{ id: 42, url: "https://example.com/page" }],
       sendMessage: async () => ({ bypass: true, remember: true, host: "example.com" }),
@@ -204,7 +216,7 @@ test("overlay bypass: remembered bypass still notifies via legacy remember field
 test("overlay bypass: when content script returns bypass=false, takeover proceeds", async () => {
   const result = await confirmTakeoverWithOverlay(
     { id: 2, url: "https://example.com/file.zip", finalUrl: "https://example.com/file.zip", filename: "file.zip", referrer: "https://example.com/page" },
-    { intercept: true, bypassUntil: 0 },
+    { intercept: true, bypassUntil: 0, autoDelayMs: 1500 },
     {
       queryTabs: async () => [{ id: 42, url: "https://example.com/page" }],
       sendMessage: async () => ({ bypass: false }),
@@ -304,7 +316,7 @@ test("overlay message carries size/host/delay for a richer takeover prompt", asy
   const messages = [];
   await confirmTakeoverWithOverlay(
     { id: 9, url: "https://cdn.example/file.zip", finalUrl: "https://cdn.example/file.zip", filename: "file.zip", totalBytes: 5_000_000, referrer: "https://downloads.example/page" },
-    { intercept: true, bypassUntil: 0 },
+    { intercept: true, bypassUntil: 0, autoDelayMs: 1500 },
     {
       queryTabs: async () => [{ id: 42, url: "https://downloads.example/page" }],
       sendMessage: async (tabId, msg) => { messages.push(msg); return { bypass: false }; },
@@ -314,23 +326,25 @@ test("overlay message carries size/host/delay for a richer takeover prompt", asy
   assert.equal(messages.length, 1);
   assert.equal(messages[0].host, "cdn.example");
   assert.equal(messages[0].sizeBytes, 5_000_000);
-  assert.equal(messages[0].delayMs, 1500, "未设置 autoDelayMs 时默认 1500ms");
+  assert.equal(messages[0].delayMs, 1500);
   assert.equal(messages[0].mode, "auto");
 });
 
-test("overlay is skipped entirely when auto delay is 0 (always take over)", async () => {
-  let sendMessageCalled = false;
-  const result = await confirmTakeoverWithOverlay(
-    { id: 10, url: "https://example.com/file.zip", finalUrl: "https://example.com/file.zip", filename: "file.zip", totalBytes: 3_000_000 },
-    { intercept: true, bypassUntil: 0, autoDelayMs: 0 },
-    {
-      queryTabs: async () => [{ id: 42, url: "https://example.com/page" }],
-      sendMessage: async () => { sendMessageCalled = true; return { bypass: false }; },
-      notify: () => {},
-    }
-  );
-  assert.equal(result, true);
-  assert.equal(sendMessageCalled, false, "0 秒延迟应等效总是接管，不弹浮层");
+test("overlay is skipped entirely by default (0ms immediate takeover) and when autoDelayMs is 0", async () => {
+  for (const autoDelayMs of [undefined, 0]) {
+    let sendMessageCalled = false;
+    const result = await confirmTakeoverWithOverlay(
+      { id: 10, url: "https://example.com/file.zip", finalUrl: "https://example.com/file.zip", filename: "file.zip", totalBytes: 3_000_000 },
+      { intercept: true, bypassUntil: 0, ...(autoDelayMs === undefined ? {} : { autoDelayMs }) },
+      {
+        queryTabs: async () => [{ id: 42, url: "https://example.com/page" }],
+        sendMessage: async () => { sendMessageCalled = true; return { bypass: false }; },
+        notify: () => {},
+      }
+    );
+    assert.equal(result, true);
+    assert.equal(sendMessageCalled, false, "默认与 0 秒延迟应立即接管，不弹浮层");
+  }
 });
 
 // === SubTask 13.1/13.2：最近任务列表与操作（协议层测试）===
