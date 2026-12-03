@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ClipboardPaste, CopyCheck, Filter, Inbox, LayoutGrid, List, MoreVertical, Plus, Search, X } from "lucide-react";
+import {
+  AlertCircle, CheckCircle2, ClipboardPaste, CopyCheck, Filter, History, Inbox, Info, Laptop, LayoutGrid, List,
+  MoreVertical, Plus, RotateCcw, Search, SearchX, X,
+} from "lucide-react";
 import icon from "../../src-tauri/icons/app-icon.svg";
 import {
   applyThemeMode, call, copyToClipboard, message, type BtFileEntry, type DownloadTask, type ExportResult, type Incoming,
@@ -32,7 +35,7 @@ import { TaskRow } from "./TaskRow";
 import { TaskDetail } from "./TaskDetail";
 import { singleTaskMediaFile, taskFileArgs, taskMediaFiles, taskMediaKey, type TaskMediaFile } from "./task-media-file";
 import { LanDropSheet } from "./LanDropSheet";
-import { Sheet } from "./Sheet";
+import { BatchActionsDialog, ClearCompletedDialog, DeleteConfirmDialog } from "./WorkspaceDialogs";
 import { MediaLibraryView } from "./library/MediaLibraryView";
 import type { MediaLayout } from "./library/library-model";
 import { useMediaText } from "./media-text";
@@ -390,6 +393,18 @@ function App() {
     const ids = new Set(deleting);
     return tasks.filter(task => ids.has(task.id) && task.status !== "cancelled").length === ids.size;
   }, [deleting, tasks]);
+  const deletingTasks = useMemo(() => {
+    if (!deleting.length) return [];
+    const ids = new Set(deleting);
+    return tasks.filter(task => ids.has(task.id));
+  }, [deleting, tasks]);
+  const confirmedCompletedTasks = useMemo(() => {
+    if (!confirmedCompleted.length) return [];
+    const ids = new Set(confirmedCompleted.map(record => record.id));
+    return tasks.filter(task => ids.has(task.id));
+  }, [confirmedCompleted, tasks]);
+  const hasActiveQuery = Boolean(query || activeFilterCount > 0 || typeTab !== "全部");
+  const emptyMode = hasActiveQuery ? "filter" : statusTab === "历史" ? "history" : tasks.length ? "category" : "default";
   const toggle = (id: string) => setSelected(old => old.includes(id) ? old.filter(key => key !== id) : [...old, id]);
   const selectVisible = () => {
     const ids = new Set(visible.map(task => task.id));
@@ -701,7 +716,7 @@ function App() {
 
     {mainTab === "tasks" && <div className="mainTabPanel" id={panelId("tasks")} role="tabpanel"
       aria-labelledby={selecting ? undefined : tabId("tasks")} aria-label={selecting ? t("page.tasks") : undefined}>
-      {search && <div className="search"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
+      {search && <div className="search wsSearch"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
         {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
         {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
       <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="pill" size="sm" ariaLabel={t("taskCategories")}
@@ -733,11 +748,32 @@ function App() {
             onLongSelect={() => { if (!working) { setSelecting(true); setSelected([t.id]); } }}
             onOpenMedia={openMediaFromRow}
             systemMediaOpen={systemMediaOpen} onMenu={() => setMenuTaskId(t.id)} />) :
-            <div className="empty"><span className="emptyIcon"><Inbox strokeWidth={1.3} /></span>
-              <h2>{t(query || activeFilterCount > 0 || typeTab !== "全部" ? "noMatches"
-                : statusTab === "历史" ? "noHistory" : tasks.length ? "nothingInCategory" : "noDownloads")}</h2>
-              <p>{t(query || activeFilterCount > 0 || typeTab !== "全部" ? "changeFilters" : tasks.length ? "checkOtherCategories" : "createHint")}</p>
-              {!tasks.length && <button className="paste" onClick={paste}><ClipboardPaste />{t("pasteLink")}</button>}
+            <div className="empty wsEmpty">
+              <span className={"wsEmptyIconWrap is" + (emptyMode === "filter" ? "Filter" : emptyMode === "history" ? "History" : emptyMode === "default" ? "Default" : "Category")} aria-hidden="true">
+                <span className="wsEmptyIconInner">
+                  {emptyMode === "filter" ? <SearchX strokeWidth={1.5} /> : emptyMode === "history" ? <History strokeWidth={1.5} /> : <Inbox strokeWidth={1.5} />}
+                </span>
+              </span>
+              <h2>{t(emptyMode === "filter" ? "noMatches" : emptyMode === "history" ? "noHistory" : emptyMode === "category" ? "nothingInCategory" : "noDownloads")}</h2>
+              <p>{t(emptyMode === "filter" ? "changeFilters" : emptyMode === "history" ? "emptyHistoryHint" : emptyMode === "category" ? "checkOtherCategories" : "createHint")}</p>
+              <div className="wsEmptyActions">
+                {emptyMode === "filter" && (
+                  <button type="button" className="wsEmptyBtnPrimary" onClick={() => { setQuery(""); setTypeTab("全部"); setFilter(EMPTY_FILTER); }}>
+                    <RotateCcw />{t("clearFilters")}
+                  </button>
+                )}
+                {(emptyMode === "category" || (emptyMode === "history" && tasks.length > 0)) && (
+                  <button type="button" className="wsEmptyBtnSecondary" onClick={() => setStatusTab("全部")}>
+                    {t("emptyViewAllTasks")}
+                  </button>
+                )}
+                {!tasks.length && emptyMode !== "filter" && (
+                  <>
+                    <button type="button" className="paste wsEmptyBtnPrimary" onClick={paste}><ClipboardPaste />{t("pasteLink")}</button>
+                    <button type="button" className="wsEmptyBtnSecondary" onClick={() => setLanDrop({})}><Laptop />{t("emptyLanReceive")}</button>
+                  </>
+                )}
+              </div>
             </div>}
       </section>
       {ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /><span>{t("newDownloadShort")}</span></button>}
@@ -784,7 +820,11 @@ function App() {
       : <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); setMainTab(t); }}
       activeCount={activeTasks.length} mediaCount={completedMedia.length} />}
 
-    {toast && <div className="toast" role="status" onClick={() => setToast("")}>{toast}</div>}
+    {toast && (() => {
+      const tone = toastTone(toast);
+      const ToastIcon = tone === "success" ? CheckCircle2 : tone === "warn" ? AlertCircle : Info;
+      return <div className={`toast wsToast is-${tone}`} role="status" onClick={() => setToast("")}><ToastIcon className="wsToastIcon" aria-hidden="true" /><span>{toast}</span></div>;
+    })()}
     {draft && <Composer key={draft.key} input={draft.input} close={() => closeComposer(draft.key)} waitingShares={waiting}
       suspended={!!(chosen || playerState || viewerState || lanDrop || queuePlacement) || mainTab !== "tasks"} onLocateTask={locateComposerTask}
       onConfirmation={() => setToast("")}
@@ -820,35 +860,38 @@ function App() {
     {historyRedownload.length > 0 && <HistoryRedownloadSheet tasks={confirmedRedownload}
       skippedCount={historyRedownload.length - confirmedRedownload.length} working={working}
       close={() => setHistoryRedownload([])} onConfirm={ids => { setHistoryRedownload([]); void batch(ids, "redownload"); }} />}
-    {batchMenu && <Sheet title={t("batch")} close={() => setBatchMenu(false)}>
-      <button className="sortItem" onClick={() => { setBatchMenu(false); setLanDrop({}); }}>{t("lanDrop")}</button>
-      <button className="sortItem" disabled={!tasks.length || working} onClick={() => void exportLinks()}>{t("exportAll", { count: tasks.length })}</button>
-      {selectedIds.length > 0 && <button type="button" className="sortItem" disabled={working}
-        onClick={() => void exportSelectedTasks(selectedIds)}>{t("exportSelected", { count: selectedIds.length })}</button>}
-      <button className="sortItem" disabled={!pauseableCount || working} onClick={() => void runGlobalBatch("pause_all")}>{t("pauseAll", { count: pauseableCount })}</button>
-      <button className="sortItem" disabled={!resumableCount || working} onClick={() => void runGlobalBatch("resume_all")}>{t("resumeAll", { count: resumableCount })}</button>
-      <button className="sortItem" disabled={!counts["已完成"] || working} onClick={reviewCompletedClear}>{t("clearCompletedMenu", { count: counts["已完成"] })}</button>
-    </Sheet>}
-    {completedClear.length > 0 && <Sheet title={t("clearCompleted")} close={() => setCompletedClear([])} dismissible={!working}>
-      {working ? <p role="status">{t("clearingCompleted")}</p> : confirmedCompleted.length > 0
-        ? <p>{t("clearCompletedHint", { count: confirmedCompleted.length })}</p>
-        : <p>{t("clearCompletedChanged")}</p>}
-      <div className="tools">
-        <button type="button" disabled={working} onClick={() => setCompletedClear([])}>{t("cancel")}</button>
-        <button type="button" className="danger" disabled={working || confirmedCompleted.length === 0}
-          onClick={() => void clearCompletedRecords()}>{t("confirmClear")}</button>
-      </div>
-    </Sheet>}
-    {deleting.length > 0 && <Sheet title={t(archiveOnly ? "archiveTasks" : "removeTasks", { count: deleting.length })}
-      close={() => { if (!working) setDeleting([]); }} dismissible={!working}>
-      <p>{t(archiveOnly ? "archiveHint" : "removeHint")}</p>
-      {canArchive && <button className={archiveOnly ? "primary full" : "full"} disabled={working} onClick={() => void batch(deleting, "archive")}>{t("archiveKeep")}</button>}
-      {!archiveOnly && <>
-        <button className="full" disabled={working} onClick={() => void batch(deleting, "remove")}>{t("removeRecords")}</button>
-        <button className="danger full" disabled={working} onClick={() => void batch(deleting, "remove", true)}>{t("deleteFiles")}</button>
-      </>}
-      {working && <p role="status">{t(archiveOnly ? "archiving" : "processing")}</p>}
-    </Sheet>}
+    {batchMenu && <BatchActionsDialog
+      totalCount={tasks.length}
+      selectedCount={selectedIds.length}
+      pauseableCount={pauseableCount}
+      resumableCount={resumableCount}
+      completedCount={counts["已完成"]}
+      working={working}
+      close={() => setBatchMenu(false)}
+      onLanDrop={() => setLanDrop({})}
+      onExportAll={() => void exportLinks()}
+      onExportSelected={() => void exportSelectedTasks(selectedIds)}
+      onPauseAll={() => void runGlobalBatch("pause_all")}
+      onResumeAll={() => void runGlobalBatch("resume_all")}
+      onClearCompleted={reviewCompletedClear}
+    />}
+    {completedClear.length > 0 && <ClearCompletedDialog
+      tasks={confirmedCompletedTasks}
+      working={working}
+      close={() => setCompletedClear([])}
+      onConfirm={() => void clearCompletedRecords()}
+    />}
+    {deleting.length > 0 && <DeleteConfirmDialog
+      tasks={deletingTasks}
+      count={deleting.length}
+      archiveOnly={archiveOnly}
+      canArchive={canArchive}
+      working={working}
+      close={() => { if (!working) setDeleting([]); }}
+      onArchive={() => void batch(deleting, "archive")}
+      onRemoveRecords={() => void batch(deleting, "remove")}
+      onDeleteFiles={() => void batch(deleting, "remove", true)}
+    />}
     {updateModal && <UpdateModal result={updateModal} progress={updateProgress} onClose={() => { setUpdateModal(null); setUpdateProgress(null); }} onNotify={notify} />}
     {playerState && <MobilePlayerView task={playerState.task} playlist={playerState.playlist} downloadPreview={playerState.downloadPreview} onClose={() => setPlayerState(null)}
       onSelectTask={next => setPlayerState(prev => prev ? { ...prev, task: next } : null)}
@@ -858,6 +901,12 @@ function App() {
       onSelectImage={next => setViewerState(prev => prev ? { ...prev, image: next } : null)} onOpenExternal={openExternalTask}
       onExport={t => void exportTask(t)} onInspectTask={t => { setViewerState(null); setMainTab("tasks"); setDetails(t.id); }} />}
   </main>;
+}
+
+function toastTone(text: string): "success" | "warn" | "info" {
+  if (/失败|无法|错误|已满|无效|上限|为空|没有|请检查|未识别|failed|couldn’t|error|full|empty|invalid|cannot/i.test(text)) return "warn";
+  if (/已|完成|保存|复制|清理|归档|暂停|恢复|更新|添加|带入|发送|置顶|updated|copied|saved|cleared|archived|paused|resumed|added|received|sent|queued|removed/i.test(text)) return "success";
+  return "info";
 }
 
 function mediaQueueFor(file: TaskMediaFile, explicit: TaskMediaFile[] | undefined, all: TaskMediaFile[]): TaskMediaFile[] {

@@ -181,7 +181,7 @@ export function FilterSheet({
     {tab === "basic" && <>
       <section className="filterSection filterBlock">
         <h3>{t("savedViews")}</h3>
-        {savedViews.length > 0 && <div className="savedViewList">
+        {savedViews.length > 0 ? <div className="savedViewList">
           {savedViews.map(v => {
             const parsed = normalizeSavedFilter(v.filter);
             const isCurrent = sameFilter(filter, parsed);
@@ -194,7 +194,7 @@ export function FilterSheet({
                 onClick={() => void onDeleteView(v.id, v.name)}><Trash2 /></button>
             </div>;
           })}
-        </div>}
+        </div> : <p className="wsSheetHint">{t("savedViewsHint")}</p>}
         <div className="tagCreateRow">
           <input value={viewName} onChange={e => setViewName(e.target.value)} placeholder={t("viewNamePlaceholder")} aria-label={t("viewName")} />
           <button type="button" disabled={saving || invalidFilter || !viewName.trim() || countActiveFilters(filter) === 0}

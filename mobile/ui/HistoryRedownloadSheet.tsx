@@ -1,3 +1,4 @@
+import { AlertTriangle, LoaderCircle, RotateCcw } from "lucide-react";
 import type { DownloadTask } from "./bridge";
 import { useHistoryRedownloadText } from "./history-redownload-text";
 import { taskName } from "./model";
@@ -20,16 +21,32 @@ interface Props {
 export function HistoryRedownloadSheet({ tasks, skippedCount = 0, working, close, onConfirm }: Props) {
   const text = useHistoryRedownloadText();
   const count = tasks.length;
-  return <Sheet className="historyRedownloadSheet" title={text("title")}
+  return <Sheet variant="dialog" className="historyRedownloadSheet wsConfirmDialog" title={text("title")}
     subtitle={text("count", { count })} close={close} dismissible={!working}
     footer={<div className="historyRedownloadActions">
       <button type="button" disabled={working} onClick={close}>{text("cancel")}</button>
       <button type="button" className="danger" disabled={working || count === 0}
-        onClick={() => onConfirm(tasks.map(task => task.id))}>{text("confirm")}</button>
+        onClick={() => onConfirm(tasks.map(task => task.id))}>
+        {working && <LoaderCircle className="spin" aria-hidden="true" />}
+        {text("confirm")}
+      </button>
     </div>}>
-    {working ? <p role="status">{text("working")}</p> : count === 0 ? <p role="status">{text("empty")}</p> : <>
-      {skippedCount > 0 && <p role="status">{text("skipped", { count: skippedCount })}</p>}
-      <p>{text("effect")}</p>
+    {working ? (
+      <div className="wsConfirmHero isInfo">
+        <span className="wsConfirmHeroIcon" aria-hidden="true"><LoaderCircle className="spin" /></span>
+        <p className="wsConfirmDesc" role="status">{text("working")}</p>
+      </div>
+    ) : count === 0 ? (
+      <div className="wsConfirmHero isMuted">
+        <span className="wsConfirmHeroIcon" aria-hidden="true"><AlertTriangle /></span>
+        <p className="wsConfirmDesc" role="status">{text("empty")}</p>
+      </div>
+    ) : <>
+      {skippedCount > 0 && <p className="wsHistorySkipped" role="status">{text("skipped", { count: skippedCount })}</p>}
+      <div className="wsConfirmHero isWarn">
+        <span className="wsConfirmHeroIcon" aria-hidden="true"><RotateCcw /></span>
+        <p className="wsConfirmDesc">{text("effect")}</p>
+      </div>
       <ul className="historyRedownloadTasks" aria-label={text("reviewedTasks")}>
         {tasks.map(task => <li key={task.id}>{taskName(task)}</li>)}
       </ul>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { message, type DownloadTask } from "./bridge";
 import { samePriorityWaitingQueue } from "./model";
 import { Sheet } from "./Sheet";
@@ -47,9 +48,10 @@ export function QueuePositionSheet({ tasks, id, priority, working, close, onMove
   return <Sheet variant="dialog" title={text("queueMoveTitle")} subtitle={original && taskTitle(original, taskText)}
     className="queuePositionSheet" close={close} dismissible={!working}
     footer={<button type="button" className="primary full" disabled={working || !anchor} onClick={() => void submit()}>
+      {working && <LoaderCircle className="spin" aria-hidden="true" />}
       {text("queueMoveConfirm")}
     </button>}>
-    <div className="queuePosFields">
+    <div className="queuePosFields" aria-busy={working}>
       <label className="field">{text("queueMoveAnchor")}
         <select value={anchor?.id ?? ""} disabled={working || !available} onChange={event => {
           setAnchorId(event.target.value);

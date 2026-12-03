@@ -257,5 +257,22 @@
   "lan.detectedLinks": "已识别 {count} 条有效链接",
   "lan.detectedTooMany": "已识别 {count} 条（上限 30 条）",
   "lan.noValidLinks": "未识别到有效链接",
-  "lan.pastedExtracted": "已从剪贴板识别并填入 {count} 条有效链接"
+  "lan.pastedExtracted": "已从剪贴板识别并填入 {count} 条有效链接",
+  "lan.pulledMore": "以及其余 {count} 条链接",
+  "batchSummary": "共 {total} 项任务 · {active} 进行中 · {completed} 已完成",
+  "batchQuickGroup": "跨设备与导出",
+  "batchQueueGroup": "队列与记录管理",
+  "batchLanHint": "同网段与电脑互传",
+  "batchExportAllHint": "复制所有任务链接",
+  "batchExportSelectedHint": "保存为可迁移清单",
+  "batchPauseHint": "暂停下载与排队中任务",
+  "batchResumeHint": "恢复已暂停或等待中任务",
+  "batchClearHint": "仅清除列表记录，保留本地文件",
+  "previewListLabel": "待操作任务列表",
+  "previewMore": "以及其余 {count} 项（共 {total} 项）",
+  "clearCompletedSubtitle": "待清理 {count} 条记录",
+  "emptyHistoryHint": "归档或已取消的任务会保留在这里，可随时重新下载。",
+  "emptyViewAllTasks": "查看全部任务",
+  "emptyLanReceive": "局域网收链",
+  "queuePriorityHint": "调整所选任务在等待队列中的调度顺位。"
 }

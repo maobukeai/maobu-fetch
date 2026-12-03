@@ -96,7 +96,7 @@ export function TaskSelectionBar({
           <Link2 />
           <span>{text("selection.exportLinks")}</span>
         </button>
-        <button type="button" disabled={!count || working} onClick={onRemove}>
+        <button type="button" className="selectActionDanger" disabled={!count || working} onClick={onRemove}>
           <Trash2 />
           <span>{text("selection.remove")}</span>
         </button>

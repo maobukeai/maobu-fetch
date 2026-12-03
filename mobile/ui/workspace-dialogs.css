@@ -1,0 +1,673 @@
+/* Workspace dialogs, search transition, toast, empty state, task row & sheet polish */
+
+/* ===== Batch Actions Dialog ===== */
+.wsBatchDialog .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wsBatchQuickGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.wsBatchTile {
+  border: 1px solid var(--line);
+  transition: transform 140ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), background-color 150ms ease, border-color 150ms ease;
+}
+.wsBatchTile:not(:disabled):active {
+  transform: scale(0.975);
+}
+.wsTileHint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.wsBatchTileWide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: space-between;
+  text-align: left;
+  min-height: 52px;
+  padding: 9px 11px;
+  gap: 9px;
+}
+.wsWideTileText {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.wsWideTileText strong {
+  font-size: 13px;
+  line-height: 1.25;
+}
+.wsBatchCard {
+  border: 1px solid var(--line);
+}
+.wsBatchRow {
+  transition: background-color 140ms ease;
+}
+.wsBatchRow .mbActionItemText small {
+  margin-top: 1px;
+  line-height: 1.3;
+}
+.wsBatchMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.wsCountPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.wsCountPill.isBlue { background: var(--blueSoft); color: var(--blue); border-color: transparent; }
+.wsCountPill.isAmber { background: var(--amberSoft); color: var(--amber); border-color: transparent; }
+.wsCountPill.isBad { background: var(--badSoft); color: var(--bad); border-color: transparent; }
+
+/* Semantic icon badge tints */
+.mbActionItemIcon.wsToneBlue { background: var(--blueSoft); color: var(--blue); }
+.mbActionItemIcon.wsToneIndigo { background: var(--indigoSoft); color: var(--indigo); }
+.mbActionItemIcon.wsToneOk { background: var(--okSoft); color: var(--ok); }
+.mbActionItemIcon.wsToneAmber { background: var(--amberSoft); color: var(--amber); }
+.mbActionItemIcon.wsToneBad,
+.mbActionItem.isDanger .mbActionItemIcon.wsToneBad { background: var(--badSoft); color: var(--bad); }
+
+/* ===== Confirm Dialogs (Delete / Archive / Clear Completed / History Redownload) ===== */
+.wsConfirmDialog .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+  grid-gap: 10px;
+}
+.wsConfirmHero {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.wsConfirmHeroIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--muted);
+}
+.wsConfirmHeroIcon svg { width: 17px; height: 17px; }
+.wsConfirmHero.isDanger .wsConfirmHeroIcon { background: var(--badSoft); color: var(--bad); }
+.wsConfirmHero.isWarn .wsConfirmHeroIcon { background: var(--amberSoft); color: var(--amber); }
+.wsConfirmHero.isInfo .wsConfirmHeroIcon { background: var(--blueSoft); color: var(--blue); }
+.wsConfirmHero.isMuted .wsConfirmHeroIcon { background: var(--surface); color: var(--muted); }
+.wsConfirmDesc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  min-width: 0;
+  flex: 1;
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.wsPreviewList {
+  list-style: none;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 0;
+}
+.wsPreviewItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+.wsPreviewItem:last-child { border-bottom: 0; }
+.wsPreviewIcon {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.wsPreviewName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsPreviewMore {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 5px 0;
+}
+
+.wsConfirmStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.wsConfirmStatus svg { width: 15px; height: 15px; }
+
+.wsConfirmActions {
+  display: grid;
+  gap: 7px;
+}
+.wsConfirmBtn {
+  min-height: 42px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  gap: 7px;
+}
+.wsConfirmBtn svg { width: 16px; height: 16px; }
+.wsConfirmSecondary {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.wsConfirmSecondary:not(:disabled):active {
+  background: var(--blueSoft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.wsConfirmCancel {
+  min-height: 40px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.wsDialogFooterSplit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wsDialogFooterSplit button {
+  min-height: 42px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+/* ===== TopBar narrow-screen robustness & Search smooth expand ===== */
+.topBar {
+  min-width: 0;
+  max-width: 100%;
+}
+.topBrand h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.speedPill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 360px) {
+  .topBar { padding: 4px 4px 2px 10px; gap: 4px; }
+  .topBrand { gap: 6px; }
+  .topBrand h1 { font-size: 15.5px; }
+  .topBar .iconGroup .icon { width: 38px; height: 38px; min-height: 38px; }
+}
+
+.search.wsSearch {
+  transform-origin: top center;
+  animation: wsSearchDrop 160ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.search.wsSearch:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blueSoft);
+}
+.search.wsSearch > svg:first-child {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+@keyframes wsSearchDrop {
+  from { opacity: 0; transform: translate3d(0, -4px, 0) scaleY(0.94); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1); }
+}
+
+/* ===== Upgraded Toast ===== */
+.toast.wsToast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 26px rgba(9, 12, 20, 0.24), 0 2px 6px rgba(9, 12, 20, 0.12);
+  cursor: pointer;
+  line-height: 1.4;
+  animation: wsToastPop 210ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.wsToastIcon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.toast.wsToast.is-success .wsToastIcon { color: #58cf90; }
+.toast.wsToast.is-warn .wsToastIcon { color: #fbbf24; }
+.toast.wsToast.is-info .wsToastIcon { color: #7ab8ff; }
+:root[data-theme="dark"] .toast.wsToast {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+:root[data-theme="dark"] .toast.wsToast.is-success .wsToastIcon { color: #177a48; }
+:root[data-theme="dark"] .toast.wsToast.is-warn .wsToastIcon { color: #b45309; }
+:root[data-theme="dark"] .toast.wsToast.is-info .wsToastIcon { color: #0866be; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .toast.wsToast { border-color: rgba(15, 23, 42, 0.14); }
+  :root:not([data-theme="light"]) .toast.wsToast.is-success .wsToastIcon { color: #177a48; }
+  :root:not([data-theme="light"]) .toast.wsToast.is-warn .wsToastIcon { color: #b45309; }
+  :root:not([data-theme="light"]) .toast.wsToast.is-info .wsToastIcon { color: #0866be; }
+}
+@keyframes wsToastPop {
+  from { opacity: 0; transform: translate3d(-50%, 10px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+}
+
+/* ===== Upgraded Empty States ===== */
+.wsEmpty {
+  gap: 8px;
+}
+.wsEmptyIconWrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--cardShadow);
+  margin-bottom: 4px;
+}
+.wsEmptyIconInner {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--soft);
+  color: var(--muted);
+}
+.wsEmptyIconInner svg { width: 28px; height: 28px; }
+.wsEmptyIconWrap.isDefault .wsEmptyIconInner { background: var(--blueSoft); color: var(--blue); }
+.wsEmptyIconWrap.isFilter .wsEmptyIconInner { background: var(--amberSoft); color: var(--amber); }
+.wsEmptyIconWrap.isHistory .wsEmptyIconInner { background: var(--indigoSoft); color: var(--indigo); }
+.wsEmptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.wsEmptyActions button {
+  margin-top: 0;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.wsEmptyBtnPrimary {
+  background: var(--blueSoft);
+  border-color: transparent;
+  color: var(--blue);
+}
+.wsEmptyBtnSecondary {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* ===== TaskRow Polish (active progress shimmer, completed clarity, speed/conn hierarchy, 360px tags) ===== */
+.taskRow.isDone .fileTile.doneTile {
+  background: var(--okSoft);
+  color: var(--ok);
+}
+.wsDoneStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ok);
+  font-weight: 600;
+}
+.wsDoneStatus svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.wsMetaRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.wsMetaSpeed {
+  font-weight: 650;
+  color: var(--blue);
+  white-space: nowrap;
+}
+.wsMetaSubPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.taskRow .rowTag {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskRow .rowTagMore {
+  padding: 0 4px;
+  color: var(--muted);
+  font-weight: 600;
+}
+@media (max-width: 360px) {
+  .taskRow .rowTag { max-width: 56px; }
+  .wsMetaSubPill { padding: 0 4px; font-size: 9.5px; }
+}
+
+.progress i {
+  transition: width 240ms ease-out;
+}
+.progress.isActive i {
+  position: relative;
+  overflow: hidden;
+}
+.progress.isActive i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.36) 50%, transparent 100%);
+  transform: translate3d(-100%, 0, 0);
+  animation: wsProgressFlow 1.8s ease-in-out infinite;
+}
+@keyframes wsProgressFlow {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
+}
+
+/* ===== TaskSelectionBar Polish ===== */
+.selectBar {
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+  animation: wsSelectBarRise 170ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.selectBar.historySelectionBar .selectActions {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 380px) {
+  .selectBar.historySelectionBar .selectActions {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.meteredBar > span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.meteredBar > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.selectActions button {
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, transform 130ms ease, border-color 140ms ease;
+}
+.selectActions button:not(:disabled):active {
+  transform: scale(0.96);
+  background: var(--blueSoft);
+  color: var(--blue);
+}
+.selectActions button.selectActionDanger:not(:disabled) {
+  color: var(--bad);
+  background: var(--badSoft);
+}
+@keyframes wsSelectBarRise {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ===== Sheets Polish: FilterSheet, QueuePrioritySheet, QueuePositionSheet, HistoryRedownloadSheet, LanDropSheet ===== */
+.wsSheetHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.taskFilterSheet .filterBlock {
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  gap: 8px;
+}
+.taskFilterSheet .taskFilterAdvanced {
+  border: 1px solid var(--line);
+  padding: 2px 12px 8px;
+}
+.taskFilterSheet .taskFilterAdvanced > summary {
+  position: relative;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 22px;
+}
+.taskFilterSheet .taskFilterAdvanced > summary::-webkit-details-marker { display: none; }
+.taskFilterSheet .taskFilterAdvanced > summary::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--blue);
+  border-bottom: 1.75px solid var(--blue);
+  transform: translateY(-60%) rotate(-45deg);
+  transition: transform 160ms ease;
+}
+.taskFilterSheet .taskFilterAdvanced[open] > summary::after {
+  transform: translateY(-65%) rotate(45deg);
+}
+.taskFilterSheet .field input,
+.taskFilterSheet .field select {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.taskFilterSheet .tagCreateRow {
+  margin-bottom: 0;
+}
+.taskFilterSheet .tagCreateRow input {
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.taskFilterSheet .tagCreateRow button {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  background: var(--surface);
+}
+
+/* QueuePrioritySheet */
+.queuePrioritySheet .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.queuePrioritySheet .queuePriorityTile {
+  border: 1px solid var(--line);
+  padding: 9px 10px;
+  transition: transform 130ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.queuePrioritySheet .queuePriorityTile:not(:disabled):active {
+  transform: scale(0.97);
+  border-color: var(--blue);
+}
+.wsPriorityIcon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--blue);
+}
+.wsPriorityIcon svg { width: 15px; height: 15px; }
+.wsPriorityIcon.isHigh { background: var(--blueSoft); color: var(--blue); }
+.wsPriorityIcon.isOk { background: var(--okSoft); color: var(--ok); }
+.wsPriorityIcon.isAmber { background: var(--amberSoft); color: var(--amber); }
+.wsPriorityIcon.isMuted { background: var(--surface); color: var(--muted); }
+
+/* QueuePositionSheet */
+.queuePositionSheet .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.queuePositionSheet .queuePosFields {
+  border: 1px solid var(--line);
+  padding: 11px 12px;
+  gap: 10px;
+}
+.queuePositionSheet .queuePosFields select {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.queuePositionSheet .notice {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  line-height: 1.45;
+}
+
+/* HistoryRedownloadSheet */
+.historyRedownloadSheet .sheetBody {
+  grid-gap: 10px;
+}
+.historyRedownloadSheet .historyRedownloadTasks {
+  list-style: none;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  max-height: 156px;
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+.historyRedownloadSheet .historyRedownloadTasks li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.4;
+}
+.historyRedownloadSheet .historyRedownloadTasks li + li {
+  margin-top: 0;
+}
+.historyRedownloadSheet .historyRedownloadTasks li:last-child {
+  border-bottom: 0;
+}
+.historyRedownloadSheet .wsHistorySkipped {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--amberSoft);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+/* LanDropSheet */
+.lanDropDialog .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lanDropDialog .lanConnBlock,
+.lanDropDialog .lanTabPanel {
+  border: 1px solid var(--line);
+  padding: 11px 12px;
+  gap: 9px;
+}
+.lanDropDialog .lanFields input,
+.lanDropDialog .lanTabPanel textarea {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.lanDropDialog .precheckBox {
+  border-radius: 10px;
+  background: var(--surface);
+  gap: 6px;
+}
+.lanDropDialog .lanLinkItem {
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+}
+.lanDropDialog .lanFootnote {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--page);
+  border: 1px solid var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search.wsSearch,
+  .toast.wsToast,
+  .selectBar,
+  .wsBatchTile,
+  .queuePrioritySheet .queuePriorityTile,
+  .selectActions button,
+  .progress i,
+  .progress.isActive i::after,
+  .taskFilterSheet .taskFilterAdvanced > summary::after {
+    transition: none !important;
+    animation: none !important;
+  }
+  .progress.isActive i::after {
+    display: none;
+  }
+}

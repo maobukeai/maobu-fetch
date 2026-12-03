@@ -299,6 +299,7 @@ export function LanDropSheet({
               </div>
               <div className="lanLinksList">
                 {pulled.links.slice(0, 5).map((u, i) => <small key={i} className="lanLinkItem">{u}</small>)}
+                {pulled.links.length > 5 && <small className="wsSheetHint">{t("lan.pulledMore", { count: pulled.links.length - 5 })}</small>}
               </div>
             </section>
           )}

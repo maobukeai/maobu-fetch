@@ -257,5 +257,22 @@
   "lan.detectedLinks": "{count} valid links detected",
   "lan.detectedTooMany": "{count} detected (max 30)",
   "lan.noValidLinks": "No valid links found",
-  "lan.pastedExtracted": "Extracted {count} valid links from clipboard"
+  "lan.pastedExtracted": "Extracted {count} valid links from clipboard",
+  "lan.pulledMore": "and {count} more links",
+  "batchSummary": "{total} tasks · {active} active · {completed} done",
+  "batchQuickGroup": "Transfer & export",
+  "batchQueueGroup": "Queue & records",
+  "batchLanHint": "Send or receive on LAN",
+  "batchExportAllHint": "Copy all task links",
+  "batchExportSelectedHint": "Save portable JSON list",
+  "batchPauseHint": "Pause active and queued tasks",
+  "batchResumeHint": "Resume paused or waiting tasks",
+  "batchClearHint": "Clear records only, keep files",
+  "previewListLabel": "Affected downloads",
+  "previewMore": "and {count} more ({total} total)",
+  "clearCompletedSubtitle": "{count} records to clear",
+  "emptyHistoryHint": "Archived and canceled downloads stay here for quick redownload.",
+  "emptyViewAllTasks": "View all downloads",
+  "emptyLanReceive": "Receive via LAN",
+  "queuePriorityHint": "Adjust scheduling priority for selected queued tasks."
 }

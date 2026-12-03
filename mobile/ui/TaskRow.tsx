@@ -63,7 +63,8 @@ export function TaskRow({
   const mediaActionLabel = text(systemMediaOpen ? "task.openSystem" : mediaKind === "image" ? "task.openImage" : "task.playMedia");
 
   const leftMetaParts: string[] = [];
-  const rightMetaParts: string[] = [];
+  let speedText = "";
+  let rightSubText = "";
   if (fetchingMeta) {
     leftMetaParts.push(text("task.metadataFetching"));
     if (t.bt_runtime?.dht_nodes) leftMetaParts.push(`DHT ${t.bt_runtime.dht_nodes}`);
@@ -71,9 +72,9 @@ export function TaskRow({
       leftMetaParts.push(taskPeerCount(t.bt_runtime.num_peers, text));
     }
   } else {
-    if (!(live && !done && working)) {
+    if (!(live && !done && working) && !done) {
       const statusLabel = t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text);
-      leftMetaParts.push(!done && percent !== null ? `${statusLabel} ${percent}%` : statusLabel);
+      leftMetaParts.push(percent !== null ? `${statusLabel} ${percent}%` : statusLabel);
     }
     if (t.total_bytes > 0) {
       leftMetaParts.push(done ? bytes(t.total_bytes) : `${bytes(t.downloaded_bytes)}/${bytes(t.total_bytes)}`);
@@ -83,16 +84,20 @@ export function TaskRow({
     if (bt && t.bt_runtime && working && (t.bt_runtime.fetched_bytes ?? 0) > t.downloaded_bytes) {
       leftMetaParts.push(text("task.buffering", { size: bytes(t.bt_runtime.fetched_bytes!) }));
     }
-    if (t.speed > 0 && working) rightMetaParts.push(`${bytes(t.speed)}/s`);
+    if (t.speed > 0 && working) speedText = `${bytes(t.speed)}/s`;
     if (!bt && !live && working && t.active_connections > 1) {
-      rightMetaParts.push(text("task.connections", { count: t.active_connections }));
+      rightSubText = text("task.connections", { count: t.active_connections });
     } else if (bt && t.bt_runtime && (working || t.bt_runtime.seeding)) {
-      const peersText = t.bt_runtime.seeds_known
+      rightSubText = t.bt_runtime.seeds_known
         ? `${taskPeerCount(t.bt_runtime.num_peers, text)} · ${taskSeedCount(t.bt_runtime.num_seeds, text)}`
         : taskPeerCount(t.bt_runtime.num_peers, text);
-      rightMetaParts.push(peersText);
     }
   }
+  const hasRightMeta = Boolean(speedText || rightSubText);
+  const maxVisibleTags = hasRightMeta ? 1 : 2;
+  const visibleTags = tags.slice(0, maxVisibleTags);
+  const hiddenTagCount = Math.max(0, tags.length - visibleTags.length);
+  const isDownloading = t.status === "downloading";
 
   function clearPress() {
     window.clearTimeout(pressTimer.current);
@@ -114,7 +119,7 @@ export function TaskRow({
     if (Math.hypot(e.clientX - pressOrigin.current.x, e.clientY - pressOrigin.current.y) > 10) clearPress();
   }
 
-  return <article className={"taskRow" + (selected ? " selected" : "") + (t.status === "failed" ? " isFailed" : "") + (selecting ? " isSelecting" : "") + (canFinishLive ? " hasLiveStop" : "")}>
+  return <article className={"taskRow" + (selected ? " selected" : "") + (done ? " isDone" : "") + (t.status === "failed" ? " isFailed" : "") + (selecting ? " isSelecting" : "") + (canFinishLive ? " hasLiveStop" : "")}>
     <button
       className="taskMain"
       aria-pressed={selecting ? selected : undefined}
@@ -143,15 +148,27 @@ export function TaskRow({
         <small className="taskMeta">
           <span className="metaLeft">
             {live && !done && <span className={"liveBadge" + (working ? " liveOn" : "")}>{text(working ? "task.recording" : "task.live")}</span>}
+            {done && !fetchingMeta && (
+              <span className="wsDoneStatus">
+                <Check aria-hidden="true" />
+                {t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text)}
+              </span>
+            )}
             <span className="metaText num">
               {fetchingMeta && <LoaderCircle size={12} className="spin" aria-hidden="true" style={{ width: 12, height: 12, verticalAlign: "-2px", marginRight: 4, display: "inline-block" }} />}
               {leftMetaParts.join(" · ")}
             </span>
-            {tags.slice(0, 2).map(tag => <span key={tag.id} className="rowTag">
+            {visibleTags.map(tag => <span key={tag.id} className="rowTag">
               <i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}
             </span>)}
+            {hiddenTagCount > 0 && <span className="rowTag rowTagMore num">+{hiddenTagCount}</span>}
           </span>
-          {rightMetaParts.length > 0 && <span className="metaRight num">{rightMetaParts.join(" · ")}</span>}
+          {hasRightMeta && (
+            <span className="metaRight wsMetaRight num">
+              {speedText && <span className="wsMetaSpeed">{speedText}</span>}
+              {rightSubText && <span className="wsMetaSubPill">{rightSubText}</span>}
+            </span>
+          )}
         </small>
       </span>
     </button>
@@ -168,6 +185,6 @@ export function TaskRow({
           </button>}
       {onMenu && <button className="icon rowAction" aria-label={text("task.moreActions", { name: title })} onClick={onMenu}><MoreVertical /></button>}
     </div>}
-    {!done && percent !== null && <span className={"progress" + (t.status === "paused" ? " isPaused" : "") + (t.status === "failed" ? " isFailed" : "")}><i style={{ width: percent + "%" }} /></span>}
+    {!done && percent !== null && <span className={"progress" + (isDownloading ? " isActive" : "") + (t.status === "paused" ? " isPaused" : "") + (t.status === "failed" ? " isFailed" : "")}><i style={{ width: percent + "%" }} /></span>}
   </article>;
 }
