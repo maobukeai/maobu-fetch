@@ -94,6 +94,14 @@
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  resize: vertical;
 }
 
 .composerQuickTools {
@@ -244,6 +252,11 @@
   flex: 1;
   min-width: 0;
   min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--ink);
 }
 
 .composer-selection-tools button {

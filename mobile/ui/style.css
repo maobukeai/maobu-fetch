@@ -15,7 +15,11 @@
     --shadow: 0 8px 30px rgba(0, 0, 0, .42); --cardShadow: 0 2px 8px rgba(0, 0, 0, .26); --fabShadow: 0 4px 16px rgba(0, 0, 0, .45);
   }
 }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --page: #0e1014; --surface: #181b20; --card: #1f2329; --ink: #f1f3f5; --muted: #9ea4ad; --line: #2c313a;
   --soft: #242931; --blue: #7ab8ff; --blueSoft: #1a334c; --bad: #ff9c94; --badSoft: #3a1d1c; --ok: #58cf90; --okSoft: #153324; --warn: #f0b55e;
   --amber: #fbbf24; --amberSoft: #33270d; --indigo: #a5b4fc; --indigoSoft: #25274d;

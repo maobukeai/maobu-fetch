@@ -27,6 +27,27 @@ export async function checkMobileUpgrades({ page, click, has }) {
   // Switching to a public link without passcode clears stale passcode
   await page.locator("#composer-url-input").fill("https://www.123592.com/s/public-demo");
   assert.equal(await page.$eval("#composer-passcode-input", input => input.value), "");
+  // Verify dark-theme contrast on Composer textarea even when system prefers light
+  const prevThemeState = await page.evaluate(() => ({
+    theme: document.documentElement.dataset.theme || "",
+    scheme: document.documentElement.style.colorScheme || "",
+  }));
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty("color-scheme");
+    document.documentElement.dataset.theme = "dark";
+  });
+  const darkComposerStyle = await page.$eval("#composer-url-input", el => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundColor, color: cs.color, scheme: getComputedStyle(document.documentElement).colorScheme };
+  });
+  assert.equal(darkComposerStyle.bg, "rgb(14, 16, 20)", "Composer textarea uses dark --page background in dark theme");
+  assert.equal(darkComposerStyle.scheme, "dark", "Explicit dark theme sets color-scheme: dark");
+  await page.evaluate(({ theme, scheme }) => {
+    if (theme) document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+    if (scheme) document.documentElement.style.colorScheme = scheme;
+    else document.documentElement.style.removeProperty("color-scheme");
+  }, prevThemeState);
   await click("关闭");
   await page.waitForSelector(".sheet", { hidden: true });
 
