@@ -6,6 +6,9 @@ use crate::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+#[path = "cloud_pan123.rs"]
+mod pan123_session;
+
 pub async fn invoke(manager: &SharedManager, command: &str, p: &Value) -> Result<Value, String> {
     let network = cloud_request_context(&manager.settings().await, None, CancellationToken::new())?;
     let network = &network;
@@ -124,10 +127,18 @@ pub async fn invoke(manager: &SharedManager, command: &str, p: &Value) -> Result
             })
             .await
         }
-        "pan123_inspect_share" => encoded(
-            crate::pan123::inspect_pan123_share_with_context(required(p, "url")?, pass, &network)
-                .await?,
-        ),
+        "pan123_inspect_share" => {
+            share_account_step(p, |cookie| async move {
+                let url = required(p, "url")?;
+                match cookie.as_deref() {
+                    Some(cred) if !cred.trim().is_empty() => {
+                        pan123_session::inspect_with_session(url, pass, cred, network).await
+                    }
+                    _ => crate::pan123::inspect_pan123_share_with_context(url, pass, network).await,
+                }
+            })
+            .await
+        }
         "pan123_resolve_file" => {
             share_account_step(p, |cookie| async move {
                 crate::pan123::resolve_pan123_file_with_context(

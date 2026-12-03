@@ -18,7 +18,11 @@ import java.util.regex.Pattern;
 
 /** Queries the shared post only on demand, with the official post and account as fallbacks. */
 public final class XDirect implements PlatformMedia.Cancel {
-    private static final Pattern STATUS=Pattern.compile("^/(?:[A-Za-z0-9_]{1,20}|i/web)/status(?:es)?/([0-9]{1,24})(?:/.*)?$");
+    private static final Pattern X_HOST=Pattern.compile(
+            "(?i)(?:(?:www|mobile|m)\\.)?(?:x|twitter)\\.com");
+    private static final Pattern MIRROR_HOST=Pattern.compile(
+            "(?i)(?:(?:www|mobile|m|d|g|c)\\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\\.com");
+    private static final Pattern STATUS=Pattern.compile("^/([A-Za-z0-9_]{1,20}|i/web)/status(?:es)?/([0-9]{1,24})(?:/.*)?$");
     private static final Pattern SPACE=Pattern.compile("^/i/spaces/([A-Za-z0-9]{13,64})(?:/peek)?/?$");
     private static final Pattern META=Pattern.compile("(?i)<meta\\s+[^>]{1,2048}>");
     private static final Pattern REFRESH=Pattern.compile("(?i)\\shttp-equiv\\s*=\\s*[\"']?refresh(?:[\"']|\\s|>)");
@@ -47,19 +51,31 @@ public final class XDirect implements PlatformMedia.Cancel {
         this.userAgent=WebSettings.getDefaultUserAgent(activity);
     }
 
+    static boolean isMirror(URI uri) {
+        return uri!=null && uri.getHost()!=null && MIRROR_HOST.matcher(uri.getHost()).matches();
+    }
+
+    public static boolean isMirrorHost(String page) {
+        return isMirror(MediaLinks.web(page));
+    }
+
     static URI canonical(URI uri) {
         if (uri==null || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
                 || uri.getUserInfo()!=null || uri.getPort()!=-1 && uri.getPort()!=443) return null;
         String host=uri.getHost();
-        if (host==null || !host.matches("(?i)(?:(?:www|mobile|m)\\.)?(?:x|twitter)\\.com")) return null;
+        if (host==null || !(X_HOST.matcher(host).matches() || MIRROR_HOST.matcher(host).matches())) return null;
         String path=uri.getPath();
         if (path==null) return null;
         Matcher m=STATUS.matcher(path);
         if (!m.matches()) return null;
-        return URI.create("https://x.com"+path.substring(0,m.end(1)));
+        return URI.create("https://x.com/"+m.group(1)+"/status/"+m.group(2));
     }
 
-    static String id(URI page) { Matcher m=STATUS.matcher(page.getPath()); return m.matches()?m.group(1):""; }
+    static String id(URI page) {
+        if (page==null || page.getPath()==null) return "";
+        Matcher m=STATUS.matcher(page.getPath());
+        return m.matches()?m.group(2):"";
+    }
 
     public static boolean isStatus(String page) { return canonical(MediaLinks.web(page))!=null; }
 

@@ -38,7 +38,7 @@ public final class BiliDirect {
             String accessPage=page;
             Runnable outcome;
             try {
-                URI uri=http.expand(MediaLinks.web(page));
+                URI uri=normalize(http.expand(MediaLinks.web(page)));
                 accessPage=uri.toString();
                 http.useAccount(preferAccount && http.hasAccount());
                 PlatformMedia.Result result=withFallback(http,listing,page,uri,episodeId);
@@ -92,9 +92,44 @@ public final class BiliDirect {
         return select(http,catalog,id);
     }
 
+    static URI normalize(URI uri) {
+        if (uri == null || uri.getHost() == null || uri.getRawUserInfo() != null) return uri;
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) return uri;
+        if (uri.getPort() != -1 && uri.getPort() != 443) return uri;
+        String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        if (!("bilibili.com".equals(host) || "www.bilibili.com".equals(host) || "m.bilibili.com".equals(host))) {
+            return uri;
+        }
+        String rawPath = uri.getRawPath();
+        if (rawPath == null) return uri;
+        String path = stripBiliLocalePrefix(rawPath);
+        boolean localized = !path.equals(rawPath);
+        boolean mobileMedia = "m.bilibili.com".equals(host)
+                && (path.startsWith("/video/") || path.startsWith("/bangumi/play/"));
+        if (!localized && !mobileMedia) return uri;
+        StringBuilder rebuilt = new StringBuilder("https://www.bilibili.com").append(path);
+        if (uri.getRawQuery() != null) rebuilt.append('?').append(uri.getRawQuery());
+        if (uri.getRawFragment() != null) rebuilt.append('#').append(uri.getRawFragment());
+        try {
+            return URI.create(rebuilt.toString());
+        } catch (IllegalArgumentException malformed) {
+            return uri;
+        }
+    }
+
+    private static String stripBiliLocalePrefix(String path) {
+        for (String prefix : new String[]{"/zh-Hans", "/zh-Hant"}) {
+            if (path.startsWith(prefix + "/video/") || path.startsWith(prefix + "/bangumi/play/")) {
+                return path.substring(prefix.length());
+            }
+        }
+        return path;
+    }
+
     static PlatformMedia.Result inspect(BiliHttp http,URI uri,String episodeId) throws IOException,JSONException {
-        if (MediaLinks.domain(uri,"live.bilibili.com")) return BiliLive.resolve(http,uri);
-        return select(http,BiliCatalog.load(http,uri),episodeId);
+        URI normalized = normalize(uri);
+        if (MediaLinks.domain(normalized,"live.bilibili.com")) return BiliLive.resolve(http,normalized);
+        return select(http,BiliCatalog.load(http,normalized),episodeId);
     }
 
     private static PlatformMedia.Result select(BiliHttp http,BiliCatalog catalog,String episodeId) throws IOException,JSONException {

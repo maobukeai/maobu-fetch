@@ -50,6 +50,12 @@ final class SharedDownloadText {
                     content.append(clip.getItemAt(index).getText(), false);
                 }
             }
+            Object subjectValue = extras == null ? null : extras.get(Intent.EXTRA_SUBJECT);
+            if (content.text.length() > 0 && subjectValue instanceof CharSequence subject
+                    && ClipboardLinks.hasSharePassCode(subject)
+                    && content.text.indexOf(subject.toString().trim()) < 0) {
+                content.append(subject, false);
+            }
             return new Result(content.text.toString(), null);
         } catch (LimitExceeded ignored) {
             return new Result("", LIMIT);

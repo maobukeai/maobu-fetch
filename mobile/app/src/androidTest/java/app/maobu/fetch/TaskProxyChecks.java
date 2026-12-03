@@ -86,7 +86,7 @@ final class TaskProxyChecks {
         return "http://127.0.0.1:" + listener.getLocalPort();
     }
 
-    private static JSONObject credentials(String user, String pass) {
+    private static JSONObject credentials(String user, String pass) throws Exception {
         return NativeEngine.args("username", user, "password", pass);
     }
 

@@ -38,7 +38,7 @@ final class DriveCookies {
     }
 
     private static boolean isLanzouHost(String host) {
-        return host.matches("(?:[a-z0-9-]+\\.)*lanzou[a-z]?\\.com");
+        return host.matches("(?:[a-z0-9-]+\\.)*(?:i?lanzou[a-z]?|lanzo[a-z]?)\\.(?:com|cn|net)");
     }
 
     static String pan123PassCode(String share) {
@@ -46,11 +46,16 @@ final class DriveCookies {
         if (secure == null || !isPan123Host(secure.getHost().toLowerCase(Locale.ROOT))) return "";
         android.net.Uri uri = android.net.Uri.parse(share);
         for (String name : uri.getQueryParameterNames()) {
-            if (!java.util.Arrays.asList("pwd", "p", "passcode", "SharePwd").contains(name)) continue;
+            if (!isPan123PassParam(name)) continue;
             String code = uri.getQueryParameter(name);
             if (code != null && !code.trim().isEmpty()) return code;
         }
         return "";
+    }
+
+    private static boolean isPan123PassParam(String name) {
+        return "pwd".equalsIgnoreCase(name) || "p".equalsIgnoreCase(name)
+                || "passcode".equalsIgnoreCase(name) || "sharepwd".equalsIgnoreCase(name);
     }
 
     private static URI secureShare(String share) {
@@ -63,7 +68,7 @@ final class DriveCookies {
     }
 
     private static boolean isPan123Host(String host) {
-        return host.matches("(?:[a-z0-9-]+\\.)*(?:123pan\\.(?:com|cn)|123(?:684|865|952)\\.com)");
+        return host.matches("(?:[a-z0-9-]+\\.)*(?:123pan\\.(?:com|cn)|123(?:592|684|685|865|912|952)\\.com)");
     }
 
     private static void appendApiCookies(StringBuilder jar, String host, String... paths) {

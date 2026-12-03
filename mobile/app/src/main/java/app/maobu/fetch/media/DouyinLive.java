@@ -36,8 +36,10 @@ final class DouyinLive {
 
     static String webRid(String page) {
         URI uri = MediaLinks.web(page);
-        if (uri == null || !MediaLinks.domain(uri, "live.douyin.com")) return "";
-        Matcher match = WEB_RID.matcher(uri.getPath());
+        if (uri == null || !(MediaLinks.domain(uri, "live.douyin.com") || MediaLinks.domain(uri, "douyinliving.com"))) return "";
+        String path = uri.getPath();
+        if (path == null) return "";
+        Matcher match = WEB_RID.matcher(path);
         if (!match.find()) return "";
         String candidate = match.group(1);
         return RESERVED_PATHS.contains(candidate.toLowerCase(java.util.Locale.ROOT)) ? "" : candidate;
@@ -46,7 +48,8 @@ final class DouyinLive {
     static boolean isLive(String page) {
         URI uri = MediaLinks.web(page);
         return !room(page).isEmpty() || MediaLinks.domain(uri, "live.douyin.com")
-                || (uri != null && uri.getPath().matches("/(?:root/)?live(?:/.*)?"));
+                || MediaLinks.domain(uri, "douyinliving.com")
+                || (uri != null && uri.getPath() != null && uri.getPath().matches("/(?:root/)?live(?:/.*)?"));
     }
 
     static PlatformMedia.Result parse(String page, String html) throws Exception {

@@ -35,6 +35,25 @@ public final class BiliChecks {
         BiliFormats.append(formats,new JSONObject("{quality:64,durl:[{url:'https://media.example/x'},{url:'https://media.example/y'}]}"),"示例","https://www.bilibili.com/");
         require(!formats.containsKey(64),"将不完整的分段视频视为完整文件");
         mirrorFixture();
+        normalizeFixture();
+    }
+
+    private static void normalizeFixture() {
+        require("https://www.bilibili.com/video/BV1VeHQ6tEaS/?p=2#t=60".equals(
+                BiliDirect.normalize(java.net.URI.create("https://www.bilibili.com/zh-Hans/video/BV1VeHQ6tEaS/?p=2#t=60")).toString()),
+                "B 站 zh-Hans 路由未归一化");
+        require("https://www.bilibili.com/video/BV1VeHQ6tEaS/?p=3".equals(
+                BiliDirect.normalize(java.net.URI.create("https://www.bilibili.com/zh-Hant/video/BV1VeHQ6tEaS/?p=3")).toString()),
+                "B 站 zh-Hant 路由未归一化");
+        require("https://www.bilibili.com/video/BV1Zt411T7zE?p=2".equals(
+                BiliDirect.normalize(java.net.URI.create("https://m.bilibili.com/video/BV1Zt411T7zE?p=2")).toString()),
+                "B 站移动版路由未归一化");
+        require("https://www.bilibili.com/video/BV1Zt411T7zE/".equals(
+                BiliDirect.normalize(java.net.URI.create("https://m.bilibili.com/zh-Hant/video/BV1Zt411T7zE/")).toString()),
+                "B 站移动版繁体路由未归一化");
+        require("https://evil.bilibili.com/zh-Hans/video/BV1Zt411T7zE/".equals(
+                BiliDirect.normalize(java.net.URI.create("https://evil.bilibili.com/zh-Hans/video/BV1Zt411T7zE/")).toString()),
+                "非官方 B 站子域不应被归一化");
     }
 
     public static PlatformMedia.Result mirrorFixture() throws Exception {

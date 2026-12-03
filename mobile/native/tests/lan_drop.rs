@@ -79,11 +79,30 @@ fn validate_links_enforces_schemes_dedup_and_bounds() {
     for bad in [
         "file:///etc/passwd",
         "javascript:alert(1)",
+        "javascript:https://example.com/inject",
         "ftp://example.com/a",
         "https://example.com/a\r\nb",
+        "magnet:?dn=missing_xt_param",
     ] {
-        assert!(lan_drop::validate_links(&[bad.to_owned()]).is_err());
+        assert!(lan_drop::validate_links(&[bad.to_owned()]).is_err(), "expected rejection for {bad}");
     }
+
+    let mixed = vec![
+        "复制这段内容打开百度网盘 链接：https://pan.baidu.com/s/1abcXYZ，提取码：abcd".to_owned(),
+        "链接:https://en.wikipedia.org/wiki/Rust_(programming_language)。".to_owned(),
+        "(https://example.com/a.mp4) magnet:?dn=Film&xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_owned(),
+        "https://example.com/a.mp4。".to_owned(),
+    ];
+    let extracted = lan_drop::validate_links(&mixed).expect("mixed share text should extract valid links");
+    assert_eq!(
+        extracted,
+        vec![
+            "https://pan.baidu.com/s/1abcXYZ",
+            "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            "https://example.com/a.mp4",
+            "magnet:?dn=Film&xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        ]
+    );
 
     let too_many: Vec<String> = (0..31).map(|i| format!("https://example.com/{i}")).collect();
     assert!(lan_drop::validate_links(&too_many).is_err());

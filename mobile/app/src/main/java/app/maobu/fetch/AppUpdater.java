@@ -64,7 +64,7 @@ final class AppUpdater {
             new SiteDef("weibo", "微博", "media", "weibo.com", "https://m.weibo.cn/",
                     "https://weibo.com", "https://m.weibo.cn"),
             new SiteDef("xiaohongshu", "小红书", "media", "xiaohongshu.com", "https://www.xiaohongshu.com/",
-                    "https://www.xiaohongshu.com"),
+                    "https://www.xiaohongshu.com", "https://www.rednote.com"),
             new SiteDef("kuaishou", "快手", "media", "kuaishou.com", "https://www.kuaishou.com/",
                     "https://www.kuaishou.com"),
             new SiteDef("xigua", "西瓜视频", "media", "ixigua.com", "https://www.ixigua.com/",
@@ -73,6 +73,8 @@ final class AppUpdater {
                     "https://pan.baidu.com", "https://passport.baidu.com"),
             new SiteDef("quark", "夸克网盘", "drive", "pan.quark.cn", "https://pan.quark.cn/",
                     "https://pan.quark.cn", "https://drive-pc.quark.cn"),
+            new SiteDef("pan123", "123云盘", "drive", "123pan.com", "https://www.123684.com/",
+                    "https://www.123684.com", "https://www.123pan.com"),
             new SiteDef("pikpak", "PikPak", "drive", "mypikpak.com", "https://mypikpak.com/",
                     "https://mypikpak.com", "https://api-drive.mypikpak.com"),
     };
@@ -256,8 +258,9 @@ final class AppUpdater {
 
     private static SiteDef findSite(String key) {
         if (key == null || key.trim().isEmpty()) return null;
+        String normalized = "twitter".equalsIgnoreCase(key.trim()) ? "x" : key.trim();
         for (SiteDef site : SITES) {
-            if (site.id.equalsIgnoreCase(key.trim())) return site;
+            if (site.id.equalsIgnoreCase(normalized)) return site;
         }
         return null;
     }

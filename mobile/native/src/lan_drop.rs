@@ -131,30 +131,144 @@ pub fn decode_key(raw: &str) -> Result<(String, [u8; 32]), String> {
 }
 
 pub fn is_allowed_link(link: &str) -> bool {
-    if link.is_empty() || link.len() > MAX_LINK_BYTES || link.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if link.is_empty()
+        || link.len() > MAX_LINK_BYTES
+        || link.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || link.chars().any(char::is_whitespace)
+    {
         return false;
     }
     let lower = link.to_ascii_lowercase();
-    ["http://", "https://", "magnet:?", "tg://"].iter().any(|p| lower.starts_with(p))
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return url::Url::parse(link)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| !h.is_empty()))
+            .unwrap_or(false);
+    }
+    if let Some(query) = lower.strip_prefix("magnet:?") {
+        return query
+            .split('&')
+            .any(|part| part.strip_prefix("xt=").is_some_and(|v| !v.is_empty()));
+    }
+    if let Some(rest) = lower.strip_prefix("tg://") {
+        return !rest.is_empty();
+    }
+    false
+}
+
+fn is_link_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '<' | '>' | '"' | '“' | '”' | '《' | '》' | '，' | '。' | '；' | '、' | '【' | '】'
+        )
+}
+
+fn trim_trailing_punctuation(raw: &str) -> &str {
+    let mut slice = raw;
+    while let Some(last) = slice.chars().next_back() {
+        let is_punct = matches!(
+            last,
+            '，' | '。' | '；' | '、' | '！' | '？' | '：' | ',' | ';' | '!' | '）' | ')' | '】'
+                | '》' | '」' | '』' | '”' | '’'
+        );
+        if !is_punct {
+            break;
+        }
+        if last == ')' {
+            let opens = slice.bytes().filter(|&b| b == b'(').count();
+            let closes = slice.bytes().filter(|&b| b == b')').count();
+            if opens >= closes {
+                break;
+            }
+        }
+        slice = &slice[..slice.len() - last.len_utf8()];
+    }
+    slice
+}
+
+fn allowed_boundary_before(text: &str, start: usize) -> bool {
+    let prefix = &text[..start];
+    let Some(prev) = prefix.chars().next_back() else {
+        return true;
+    };
+    if prev.is_ascii_alphanumeric() || matches!(prev, '+' | '-' | '.') {
+        return false;
+    }
+    if prev == ':' {
+        let before_colon = &prefix[..prefix.len() - 1];
+        if before_colon
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn find_next_scheme(lower: &str, from: usize) -> Option<usize> {
+    let tail = &lower[from..];
+    ["https://", "http://", "magnet:?", "tg://"]
+        .iter()
+        .filter_map(|scheme| tail.find(scheme).map(|pos| from + pos))
+        .min()
+}
+
+fn extract_links_from_item(item: &str) -> Result<Vec<String>, String> {
+    if item.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("链接包含非法控制字符".to_owned());
+    }
+    let trimmed = item.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let mut cursor = 0;
+    let mut extracted = Vec::new();
+    while let Some(start) = find_next_scheme(&lower, cursor) {
+        if !allowed_boundary_before(trimmed, start) {
+            cursor = start + 1;
+            while cursor < trimmed.len() && !trimmed.is_char_boundary(cursor) {
+                cursor += 1;
+            }
+            continue;
+        }
+        let end = trimmed[start..]
+            .find(is_link_delimiter)
+            .map(|rel| start + rel)
+            .unwrap_or(trimmed.len());
+        let candidate = trim_trailing_punctuation(&trimmed[start..end]);
+        if candidate.len() > MAX_LINK_BYTES {
+            return Err("存在超过 4096 字节的超长链接".to_owned());
+        }
+        if is_allowed_link(candidate) {
+            extracted.push(candidate.to_owned());
+        }
+        cursor = end;
+    }
+    if extracted.is_empty() {
+        if trimmed.len() > MAX_LINK_BYTES {
+            return Err("存在超过 4096 字节的超长链接".to_owned());
+        }
+        return Err("仅支持投递 http/https/magnet/tg 链接".to_owned());
+    }
+    Ok(extracted)
 }
 
 pub fn validate_links(raw: &[String]) -> Result<Vec<String>, String> {
     let (mut seen, mut out) = (HashSet::new(), Vec::new());
     for item in raw {
-        let trimmed = item.trim();
-        if trimmed.is_empty() {
+        if item.trim().is_empty() {
             continue;
         }
-        if trimmed.len() > MAX_LINK_BYTES {
-            return Err("存在超过 4096 字节的超长链接".to_owned());
-        }
-        if !is_allowed_link(trimmed) {
-            return Err("仅支持投递 http/https/magnet/tg 链接".to_owned());
-        }
-        if seen.insert(trimmed.to_owned()) {
-            out.push(trimmed.to_owned());
-            if out.len() > MAX_LINKS {
-                return Err("单次最多投递 30 条链接".to_owned());
+        for link in extract_links_from_item(item)? {
+            if seen.insert(link.clone()) {
+                out.push(link);
+                if out.len() > MAX_LINKS {
+                    return Err("单次最多投递 30 条链接".to_owned());
+                }
             }
         }
     }

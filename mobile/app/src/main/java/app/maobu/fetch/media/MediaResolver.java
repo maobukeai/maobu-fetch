@@ -49,9 +49,11 @@ public final class MediaResolver {
             return;
         }
         String id = MediaLinks.id(page);
-        boolean tweet = MediaLinks.domain(page, "twitter.com") || MediaLinks.domain(page, "x.com");
-        if (tweet && !id.isEmpty()) resolveTweet(activity, page, id, listener);
-        else new SourcePage(activity, page, listener).show();
+        boolean tweet = MediaLinks.domain(page, "twitter.com") || MediaLinks.domain(page, "x.com") || XDirect.isMirror(page);
+        if (tweet && !id.isEmpty()) {
+            URI canonical = XDirect.canonical(page);
+            resolveTweet(activity, canonical != null ? canonical : page, id, listener);
+        } else new SourcePage(activity, page, listener).show();
     }
 
     private static void resolveTweet(Activity activity, URI page, String id, Listener listener) {

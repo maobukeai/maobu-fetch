@@ -48,8 +48,20 @@ final class CloudChecks {
             EngineSmokeRunner.check(DriveCookies.forShare("pan123","http://www.123pan.com/s/id") == null,
                     "HTTP 分享不能触发凭证读取");
             EngineSmokeRunner.check("test".equals(DriveCookies.pan123PassCode(alias + "?SharePwd=test#metadata")) &&
+                    "mix1".equals(DriveCookies.pan123PassCode("https://www.123685.com/s/id?sharepwd=mix1")) &&
+                    "up22".equals(DriveCookies.pan123PassCode("https://www.123912.com/s/id?PWD=up22")) &&
+                    "lo33".equals(DriveCookies.pan123PassCode("https://www.123592.com/s/id?pwd=lo33")) &&
                     "".equals(DriveCookies.pan123PassCode("https://www.123865.com.example.invalid/s/id?pwd=foreign")),
                     "123 云盘只接受官方 HTTPS 分享附带的提取码");
+            EngineSmokeRunner.check(DriveCookies.forShare("pan123", "https://www.123685.com/s/id") != null
+                    && DriveCookies.forShare("pan123", "https://www.123912.com/s/id") != null
+                    && DriveCookies.forShare("pan123", "https://www.123592.com/s/id") != null,
+                    "123 云盘新增官方分享域未命中登录态作用域");
+            EngineSmokeRunner.check(DriveCookies.isLanzouShare("https://www.ilanzou.com/s/demo")
+                    && DriveCookies.isLanzouShare("https://wwx.lanzouq.cn/i123")
+                    && DriveCookies.isLanzouShare("https://wwx.lanzoq.net/i123")
+                    && !DriveCookies.isLanzouShare("https://lanzou.com.example.invalid/i123"),
+                    "蓝奏云官方镜像域校验异常");
         } finally {
             jar.setCookie(target, name + "=; Max-Age=0" + path);
             jar.setCookie(alias, name + "=; Max-Age=0; Path=/; Secure");

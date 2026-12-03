@@ -110,6 +110,27 @@ final class SharedDownloadTextChecks {
         SharedDownloadText.Result tooMany = SharedDownloadText.read(
                 new Intent(Intent.ACTION_SEND_MULTIPLE).putCharSequenceArrayListExtra(Intent.EXTRA_TEXT, items));
         check(tooMany.text.isEmpty() && tooMany.error != null, "多于 32 段不应部分接收");
+
+        String cloudShare = "通过网盘分享的文件：资料.zip\n链接: https://pan.baidu.com/s/1abcXYZ 提取码: abcd";
+        check(cloudShare.equals(SharedDownloadText.read(
+                new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, cloudShare)).text),
+                "SEND 应完整保留网盘提取码文案");
+        check(cloudShare.equals(ClipboardLinks.payload(cloudShare)),
+                "剪贴板网盘分享文案应完整保留提取码");
+        check(FIRST.equals(ClipboardLinks.payload("普通分享 " + FIRST + " 看看")),
+                "无提取码的普通剪贴板文本应仅提取链接");
+        String magnet = "magnet:?dn=Sample&xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        check(magnet.equals(ClipboardLinks.extract("磁力 " + magnet)),
+                "剪贴板应接受参数顺序非 xt 在前的磁力链");
+        String wiki = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        check(wiki.equals(ClipboardLinks.extract("(" + wiki + ")。")),
+                "剪贴板应保留 URL 中的平衡括号并仅去除外层括号与标点");
+        check(PlatformDownloads.weiboPublicPost("https://weibo.cn/status/4189191225395228")
+                && PlatformDownloads.weiboPublicPost("https://m.weibo.cn/detail/4189191225395228")
+                && PlatformDownloads.weiboPublicPost("https://weibo.com/123456/AbCdEf123")
+                && PlatformDownloads.weiboPublicPost("https://video.weibo.com/show?fid=1034:4912345678901234")
+                && !PlatformDownloads.weiboPublicPost("https://weibo.com/login"),
+                "微博公开贴路由白名单校验异常");
     }
 
     private static void checkPendingQueue() throws Exception {

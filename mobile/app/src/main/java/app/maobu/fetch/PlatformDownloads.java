@@ -38,25 +38,40 @@ final class PlatformDownloads {
             return host!=null && (host.equalsIgnoreCase(suffix) || host.toLowerCase(java.util.Locale.ROOT).endsWith("." + suffix));
         } catch (IllegalArgumentException ignored) { return false; }
     }
-    private static boolean x(String url) { return domain(url,"twitter.com") || domain(url,"x.com") || domain(url,"t.co"); }
+    private static boolean x(String url) {
+        return domain(url,"twitter.com") || domain(url,"x.com") || domain(url,"t.co") || XDirect.isMirrorHost(url);
+    }
     private static boolean xSpace(String url) {
         try {
-            if (domain(url,"t.co")) return false;
+            if (domain(url,"t.co") || XDirect.isMirrorHost(url)) return false;
             String path = URI.create(url).getPath();
             return path != null && path.startsWith("/i/spaces/");
         } catch (IllegalArgumentException ignored) { return false; }
     }
-    private static boolean weiboPublicPost(String page) {
+    static boolean weiboPublicPost(String page) {
         try {
             URI url=URI.create(page);
             if (!"https".equalsIgnoreCase(url.getScheme()) || url.getRawUserInfo()!=null || url.getRawFragment()!=null
                     || url.getPort()!=-1 && url.getPort()!=443 || url.getHost()==null) return false;
+            String host=url.getHost().toLowerCase(java.util.Locale.ROOT);
             String path=url.getRawPath();
             if (path==null) return false;
-            if ("m.weibo.cn".equalsIgnoreCase(url.getHost()))
-                return path.matches("/(?:status|detail)/[0-9A-Za-z]{1,20}/?");
-            return ("weibo.com".equalsIgnoreCase(url.getHost()) || "www.weibo.com".equalsIgnoreCase(url.getHost()))
-                    && path.matches("/[0-9]{1,20}/[0-9A-Za-z]{1,20}/?");
+            if ("m.weibo.cn".equals(host) || "weibo.cn".equals(host) || "www.weibo.cn".equals(host)) {
+                return path.matches("/(?:status|detail)/[0-9A-Za-z]{1,20}/?")
+                        || path.matches("/[0-9]{1,20}/[0-9A-Za-z]{1,20}/?");
+            }
+            if ("weibo.com".equals(host) || "www.weibo.com".equals(host)) {
+                return path.matches("/[0-9]{1,20}/[0-9A-Za-z]{1,20}/?")
+                        || path.matches("/(?:status|detail)/[0-9A-Za-z]{1,20}/?")
+                        || path.matches("/tv/show/[0-9]{1,10}:[0-9A-Za-z]{1,32}/?");
+            }
+            if ("video.weibo.com".equals(host)) {
+                String query=url.getRawQuery();
+                return (path.matches("/show/?") && query!=null && query.matches("(?:.*&)?fid=[0-9]{1,10}(?::|%3[Aa])[0-9A-Za-z]{1,32}(?:&.*)?"))
+                        || path.matches("/(?:status|detail)/[0-9A-Za-z]{1,20}/?")
+                        || path.matches("/[0-9]{1,20}/[0-9A-Za-z]{1,20}/?");
+            }
+            return false;
         } catch (IllegalArgumentException ignored) { return false; }
     }
 
@@ -126,7 +141,7 @@ final class PlatformDownloads {
             else if (!args.optBoolean("enhanced") && (domain(page,"bilibili.com") || domain(page,"b23.tv") || domain(page,"bili2233.cn")))
                 op.cancel=BiliDirect.resolve(activity,page,episode,session.accountConfirmed,callback);
             else if (!args.optBoolean("enhanced") && (domain(page,"douyin.com") || domain(page,"iesdouyin.com") ||
-                    domain(page,"webcast.amemv.com")))
+                    domain(page,"douyinliving.com") || domain(page,"webcast.amemv.com")))
                 op.cancel=DouyinDirect.resolve(activity,page,episode,session.accountConfirmed,callback);
             else if (!args.optBoolean("enhanced") && x(page) && !xSpace(page))
                 op.cancel=XDirect.resolve(activity,page,episode,callback);
@@ -134,7 +149,7 @@ final class PlatformDownloads {
                 op.cancel=inspectXhs(page,null,callback,reason->readRedNoteGuest(page,request,op,reason,callback));
             }
             else if (!args.optBoolean("enhanced") && (domain(page,"xiaohongshu.com") || domain(page,"rednote.com")
-                    || domain(page,"xhslink.com") || domain(page,"xhslink.cn")))
+                    || domain(page,"redbook.com") || domain(page,"xhslink.com") || domain(page,"xhslink.cn")))
                 op.cancel=inspectXhs(page,null,callback,null);
             else if (!args.optBoolean("enhanced") && domain(page,"ixigua.com")) {
                 XiguaPlayer player=new XiguaPlayer(activity,page,session.accountConfirmed,callback,()->enhanced(page,request,op,callback));
@@ -144,7 +159,8 @@ final class PlatformDownloads {
                 inspectPublicPost("tiktok_inspect","TikTok",page,request,op,session.accountConfirmed,callback);
             else if (!args.optBoolean("enhanced") && weiboPublicPost(page))
                 inspectPublicPost("weibo_inspect","微博",page,request,op,session.accountConfirmed,callback);
-            else if (!args.optBoolean("enhanced") && (domain(page,"kuaishou.com") || domain(page,"gifshow.com") || domain(page,"chenzhongtech.com")))
+            else if (!args.optBoolean("enhanced") && (domain(page,"kuaishou.com") || domain(page,"gifshow.com")
+                    || domain(page,"kwai.com") || domain(page,"chenzhongtech.com")))
                 inspectPublicPost("kuaishou_inspect","快手",page,request,op,session.accountConfirmed,callback);
             else {
                 enhanced(page,request,op,callback);

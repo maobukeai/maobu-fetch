@@ -8,14 +8,15 @@ import java.util.regex.Pattern;
 final class MediaLinks {
     private static final Pattern LINK = Pattern.compile("(?i)(?:https?://|magnet:\\?|tg://)[^\\s<>\"，。；、【】《》]+");
     private static final Pattern WORK = Pattern.compile("/(?:video|note|slides|status)/(\\d+)(?:/|$)");
-    private static final Pattern MODAL = Pattern.compile("(?:^|&)modal_id=(\\d+)(?:&|$)");
-    private static final Pattern LANZOU_HOST = Pattern.compile("(?i)(?:[a-z0-9-]+\\.)*lanzou[a-z]?\\.com");
-    private static final String[] PLATFORMS = {"douyin.com", "iesdouyin.com", "amemv.com", "x.com", "twitter.com",
+    private static final Pattern WORK_QUERY = Pattern.compile("(?:^|&)(?:modal_id|vid)=(\\d+)(?:&|$)");
+    private static final Pattern LANZOU_HOST = Pattern.compile("(?i)(?:[a-z0-9-]+\\.)*(?:i?lanzou[a-z]?|lanzo[a-z]?)\\.(?:com|cn|net)");
+    private static final String[] PLATFORMS = {"douyin.com", "iesdouyin.com", "douyinliving.com", "amemv.com", "x.com", "twitter.com",
+        "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com",
         "t.co", "tiktok.com", "bilibili.com", "b23.tv", "bili2233.cn", "youtube.com", "youtu.be", "weibo.com",
-        "weibo.cn", "t.cn", "xiaohongshu.com", "rednote.com", "xhslink.com", "xhslink.cn", "kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com", "ixigua.com",
+        "weibo.cn", "t.cn", "xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com", "xhslink.cn", "kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com", "ixigua.com",
         "t.me", "telegram.me", "telegram.dog",
         "pan.baidu.com", "yun.baidu.com", "pan.quark.cn", "drive.quark.cn", "mypikpak.com", "mypikpak.net",
-        "123pan.com", "123pan.cn", "123865.com", "123684.com", "123952.com"};
+        "123pan.com", "123pan.cn", "123592.com", "123684.com", "123685.com", "123865.com", "123912.com", "123952.com"};
 
     static String extract(String value) {
         Matcher link = LINK.matcher(value == null ? "" : value);
@@ -48,14 +49,20 @@ final class MediaLinks {
 
     static String id(URI uri) {
         if (uri == null) return "";
-        Matcher work = WORK.matcher(uri.getPath());
-        if (work.find()) return work.group(1);
-        Matcher modal = MODAL.matcher(uri.getQuery() == null ? "" : uri.getQuery());
-        return modal.find() ? modal.group(1) : "";
+        String path = uri.getPath();
+        if (path != null) {
+            Matcher work = WORK.matcher(path);
+            if (work.find()) return work.group(1);
+        }
+        String query = uri.getRawQuery();
+        if (query == null) query = uri.getQuery();
+        Matcher queryMatch = WORK_QUERY.matcher(query == null ? "" : query);
+        return queryMatch.find() ? queryMatch.group(1) : "";
     }
 
     static boolean gallery(URI uri) {
-        return uri != null && (uri.getPath().contains("/note/") || uri.getPath().contains("/slides/"));
+        String path = uri == null ? null : uri.getPath();
+        return path != null && (path.contains("/note/") || path.contains("/slides/"));
     }
 
     static String filename(String title, String suffix) {

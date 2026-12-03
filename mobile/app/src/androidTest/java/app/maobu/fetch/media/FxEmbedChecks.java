@@ -19,6 +19,21 @@ final class FxEmbedChecks {
         URI share=URI.create("https://twitter.com/Sample/status/123/video/1?s=20&t=tracking#test");
         check(XDirect.fxEndpoint(share).toString().equals("https://api.fxtwitter.com/status/123"),"查询地址含分享参数或账号信息");
         check(!XDirect.isStatus("https://x.com.fake.invalid/Sample/status/123"),"接受了非 X 帖子来源");
+        for(String mirror:new String[]{
+                "https://fxtwitter.com/Sample/status/123/en?s=20",
+                "https://d.fxtwitter.com/Sample/status/123",
+                "https://vxtwitter.com/Sample/statuses/123",
+                "https://g.vxtwitter.com/Sample/status/123",
+                "https://fixupx.com/Sample/status/123/photo/1",
+                "https://fixvx.com/Sample/status/123",
+                "https://www.twittpr.com/Sample/status/123"}) {
+            URI normalized=XDirect.canonical(URI.create(mirror));
+            check(normalized!=null && "https://x.com/Sample/status/123".equals(normalized.toString()),
+                    "X 镜像链接未归一化为标准 x.com 帖子: "+mirror);
+            check("https://api.fxtwitter.com/status/123".equals(XDirect.fxEndpoint(URI.create(mirror)).toString()),
+                    "X 镜像链接未直通 FxEmbed: "+mirror);
+        }
+        check(!XDirect.isStatus("https://fxtwitter.com.fake.invalid/Sample/status/123"),"接受了仿冒 X 镜像域");
         String shortHtml="<noscript><META content=\"0;URL=https://twitter.com/example/status/123?s=20&amp;t=test\" http-equiv='Refresh'></noscript>";
         check(XDirect.fxEndpoint(URI.create(XDirect.shortRefresh(shortHtml))).toString().endsWith("/status/123"),"未处理短链页面的零延迟跳转");
         check(XDirect.shortRefresh("<a href='https://x.com/i/status/9'>x</a>")==null,"短链页面中的无关链接被当作跳转");

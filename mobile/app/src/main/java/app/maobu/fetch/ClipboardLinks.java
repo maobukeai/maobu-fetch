@@ -13,6 +13,9 @@ import java.util.regex.Pattern;
 /** Reads link text only while the user is in the foreground window. */
 final class ClipboardLinks {
     private static final Pattern LINKS = Pattern.compile("(?i)(?:https?://|magnet:\\?|tg://(?:resolve|privatepost)\\?)[^\\s<>\"“”《》，。；、【】]+");
+    private static final Pattern MAGNET_XT = Pattern.compile("(?i)^magnet:\\?(?:.*&)?xt=[^&\\s]+");
+    private static final Pattern SHARE_PASS_CODE = Pattern.compile(
+            "(?i)(?:提取[码碼]|密[码碼]|访[问問][码碼]|取件[码碼]|口令|\\b(?:passcode|password|pwd|code)\\b)\\s*[:：=]?\\s*[A-Za-z0-9]{3,16}");
     private final ClipboardManager clipboard;
     private final MainActivity activity;
     private final SharedPreferences prefs;
@@ -70,7 +73,7 @@ final class ClipboardLinks {
             ClipData.Item item = clip.getItemAt(0);
             CharSequence text = item.getText();
             if (text == null && item.getUri() != null) text = item.getUri().toString();
-            String links = extract(text);
+            String links = payload(text);
             if (stamp > 0) remember(stamp);
             else {
                 if (links.equals(unstampedLinks)) return;
@@ -89,21 +92,57 @@ final class ClipboardLinks {
         }
     }
 
+    static boolean hasSharePassCode(CharSequence input) {
+        if (input == null || input.length() == 0 || input.length() > 65536) return false;
+        String outsideLinks = LINKS.matcher(input).replaceAll(" ");
+        return SHARE_PASS_CODE.matcher(outsideLinks).find();
+    }
+
+    static String payload(CharSequence input) {
+        String links = extract(input);
+        if (links.isEmpty()) return "";
+        return hasSharePassCode(input) ? input.toString().trim() : links;
+    }
+
     static String extract(CharSequence input) {
         if (input == null || input.length() > 65536) return "";
         LinkedHashSet<String> urls = new LinkedHashSet<>();
         Matcher matcher = LINKS.matcher(input);
         while (matcher.find() && urls.size() < 100) {
-            String raw = matcher.group().replaceAll("[，。；、！,;!）)】]+$", "");
+            String raw = trimTrailingPunctuation(matcher.group());
             try {
                 URI uri = URI.create(raw);
                 boolean http = "https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme());
                 boolean telegram = raw.regionMatches(true, 0, "tg://resolve?", 0, 13)
                         || raw.regionMatches(true, 0, "tg://privatepost?", 0, 17);
-                if ((http && uri.getHost() != null) || raw.regionMatches(true, 0, "magnet:?xt=", 0, 11) || telegram)
+                if ((http && uri.getHost() != null) || MAGNET_XT.matcher(raw).find() || telegram)
                     urls.add(raw);
             } catch (IllegalArgumentException invalid) { /* Other clipboard text is not a download. */ }
         }
         return String.join("\n", urls);
+    }
+
+    private static String trimTrailingPunctuation(String raw) {
+        int end = raw.length();
+        while (end > 0) {
+            char c = raw.charAt(end - 1);
+            if ("，。；、！？：,;!）)】》」』’”".indexOf(c) >= 0) {
+                if (c == ')' && hasBalancedParens(raw, end)) break;
+                end--;
+            } else {
+                break;
+            }
+        }
+        return raw.substring(0, end);
+    }
+
+    private static boolean hasBalancedParens(String s, int end) {
+        int open = 0, close = 0;
+        for (int i = 0; i < end; i++) {
+            char ch = s.charAt(i);
+            if (ch == '(') open++;
+            else if (ch == ')') close++;
+        }
+        return open >= close;
     }
 }

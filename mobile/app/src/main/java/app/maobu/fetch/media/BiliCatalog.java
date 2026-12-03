@@ -31,7 +31,9 @@ final class BiliCatalog {
     BiliCatalog(String title) { this.title=title; }
 
     static BiliCatalog load(BiliHttp http,URI uri) throws IOException,JSONException {
-        Matcher season=SEASON.matcher(uri.getPath());
+        uri = BiliDirect.normalize(uri);
+        String path = uri == null || uri.getPath() == null ? "" : uri.getPath();
+        Matcher season=SEASON.matcher(path);
         if (season.find()) {
             boolean ep="ep".equalsIgnoreCase(season.group(1));
             String id=season.group(2);
@@ -39,7 +41,7 @@ final class BiliCatalog {
             JSONObject info=http.data(BiliHttp.API+"/pgc/view/web/season?"+(ep?"ep_id=":"season_id=")+id,canonical);
             return season(info,ep?id:"");
         }
-        Matcher video=VIDEO.matcher(uri.getPath());
+        Matcher video=VIDEO.matcher(path);
         if (!video.find()) throw new IOException("请使用 B 站视频、多 P、番剧、影视或直播间链接");
         String id=video.group(1);
         String page="https://www.bilibili.com/video/"+id;

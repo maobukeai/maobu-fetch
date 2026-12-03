@@ -41,8 +41,9 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
 
     static boolean official(URI uri) {
         return uri != null && uri.getUserInfo()==null && "https".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() < 0 || uri.getPort() == 443)
-            && (MediaLinks.domain(uri, "douyin.com") || MediaLinks.domain(uri, "iesdouyin.com") ||
-            "webcast.amemv.com".equalsIgnoreCase(uri.getHost()));
+            && (MediaLinks.domain(uri, "douyin.com") || MediaLinks.domain(uri, "iesdouyin.com")
+            || MediaLinks.domain(uri, "douyinliving.com")
+            || "webcast.amemv.com".equalsIgnoreCase(uri.getHost()));
     }
 
     private void expand(String original) {
@@ -74,7 +75,8 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
                             CookieManager.getInstance().setCookie(page, value);
                     }
                     if (code >= 300 && code < 400 && conn.getHeaderField("Location") != null) {
-                        page = uri.resolve(conn.getHeaderField("Location")).toString();
+                        String next = uri.resolve(conn.getHeaderField("Location")).toString();
+                        page = next.regionMatches(true, 0, "http://", 0, 7) ? "https://" + next.substring(7) : next;
                         continue;
                     }
                     if (code == 401 || code == 403) { access(page); return; }

@@ -41,6 +41,24 @@ public final class MediaChecks {
             "推文卡片的文件与清单类型不正确");
         check("https://x.com/".equals(MediaLinks.referer("https://x.com/post?code=private", choices.get(0).url)),
             "不应跨域传递完整来源链接");
+        check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://www.douyin.com/note/7345678901234567890"))),
+            "未提取抖音 note 作品编号");
+        check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://www.douyin.com/slides/7345678901234567890"))),
+            "未提取抖音 slides 作品编号");
+        check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://www.douyin.com/discover?modal_id=7345678901234567890"))),
+            "未提取抖音 modal_id 参数");
+        check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://open.douyin.com/player/video?vid=7345678901234567890"))),
+            "未提取抖音 vid 参数");
+        check(DouyinDirect.official(MediaLinks.web("https://live.douyinliving.com/123456"))
+                && DouyinLive.isLive("https://live.douyinliving.com/123456"),
+            "douyinliving.com 未被抖音直播白名单识别");
+        check(KuaishouPage.allowed(MediaLinks.web("https://www.kwai.com/short-video/3xwwuqndapzs6nu"), true),
+            "kwai.com 未被快手白名单识别");
+        check(MediaLinks.page("https://www.redbook.com/explore/abc123")
+                && MediaLinks.page("https://fxtwitter.com/Sample/status/123")
+                && MediaLinks.page("https://www.123685.com/s/test")
+                && MediaLinks.page("https://www.ilanzou.com/s/test"),
+            "扩展平台域名未被 MediaLinks.page 识别");
     }
 
     private static JSONObject photo(String url) throws Exception {
