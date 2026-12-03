@@ -29,7 +29,7 @@ export function BatchTagSheet({
   onNotify,
 }: BatchTagSheetProps) {
   const t = useWorkspaceText();
-  const [overrides, setOverrides] = useState<Record<string, "all" | "none">>({});
+  const [overrides, setOverrides] = useState<Partial<Record<string, "all" | "none">>>({});
   const [creatingOpen, setCreatingOpen] = useState(() => allTags.length === 0);
   const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState(DEFAULT_TAG_COLOR);
