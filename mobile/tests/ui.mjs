@@ -19,6 +19,7 @@ import { checkBtFileProgress } from "./bt-file-progress.mjs";
 import { checkHistoryRedownload } from "./history-redownload.mjs";
 import { checkMobileUpgrades } from "./mobile-upgrades.mjs";
 import { checkMobileUiOverhaul } from "./mobile-ui-overhaul.mjs";
+import { checkMobileRound3Showcase } from "./mobile-round3-showcase.mjs";
 
 const assets = process.env.MAOBU_TEST_ANDROID_WEB_ASSETS
   || fileURLToPath(new URL("../app/build/generated/webAssets/", import.meta.url));
@@ -1553,7 +1554,7 @@ try {
   await click("打开原链接");
   await page.waitForFunction(() => !document.body.innerText.includes("没有可用的浏览器"));
   assert.equal(await page.evaluate(() => window.refreshUrlCalls.length), updatesBeforeOpeningSource);
-  await page.type('.sheet input[placeholder="粘贴新的 HTTP(S) 下载链接"]', "https://cdn.example.org/fresh.zip");
+  await page.type('.sheet input[placeholder^="粘贴新的 HTTP(S) 下载链接"]', "https://cdn.example.org/fresh.zip");
   await click("更新链接");
   assert.deepEqual(await page.evaluate(() => window.lastCall), { name: "task_refresh_url", args: { id: "failed-url", url: "https://cdn.example.org/fresh.zip" } });
   await page.$eval(".taskRefreshFields > summary", summary => summary.click());
@@ -1569,7 +1570,7 @@ try {
     await page.screenshot({ path: join(out, `detail-refresh-${theme}.png`) });
   }
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
-  const refreshInput = '.sheet input[placeholder="粘贴新的 HTTP(S) 下载链接"]';
+  const refreshInput = '.sheet input[placeholder^="粘贴新的 HTTP(S) 下载链接"]';
   await page.locator(refreshInput).fill("http://cdn.example.org/reissued.zip");
   await page.locator(".taskRefreshHeaderGrid label:nth-child(2) input").fill("Example/1.0");
   await page.locator(".taskRefreshHeaderGrid label:nth-child(3) input").fill("sid=fixture");
@@ -1926,10 +1927,14 @@ try {
   await nativePosition(160000);
   await page.waitForSelector(`${skipNotice} [role="timer"]`, { visible: true });
   assert.equal(await page.$eval(`${skipNotice} [role="timer"]`, timer => timer.textContent), "5 秒");
-  assert(await page.$eval(skipNotice, panel => [...panel.querySelectorAll("button")].every(button => {
+  const skipButtonRects = await page.$eval(skipNotice, panel => [...panel.querySelectorAll("button")].map(button => {
     const rect = button.getBoundingClientRect();
-    return rect.left >= 0 && rect.right <= window.innerWidth && rect.height >= 44;
-  })), "Skip actions should be fully reachable at 320 CSS pixels");
+    return { text: button.innerText, left: rect.left, right: rect.right, height: rect.height, innerWidth: window.innerWidth };
+  }));
+  assert(
+    skipButtonRects.every(r => r.left >= 0 && r.right <= r.innerWidth && r.height >= 44),
+    "Skip actions should be fully reachable at 320 CSS pixels: " + JSON.stringify(skipButtonRects),
+  );
   for (const theme of ["light", "dark"]) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
     await page.screenshot({ path: join(out, `player-skip-${theme}.png`) });
@@ -3778,6 +3783,10 @@ try {
 
   await checkMobileUpgrades({ page, click, has });
   await checkMobileUiOverhaul({ page, click, has, out });
+  await checkMobileRound3Showcase(page, "http://127.0.0.1:" + server.address().port, {
+    out,
+    showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
+  });
   await checkWorkspaceLanguage({ page, click, has, out });
   assert.deepEqual(exceptions, []);
   console.log("Mobile UI checks passed. Screenshots: " + out);
