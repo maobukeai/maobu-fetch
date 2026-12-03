@@ -272,12 +272,304 @@
   flex-shrink: 0;
 }
 
+/* 主题自适应徽标与按钮（浅/深色清晰对比，替代行内硬编码配色） */
+.nt-label-bar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.normalized-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--accent);
+  background: var(--accent-light);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.normalized-badge:hover {
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+.normalized-badge.is-purified {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+
+.normalized-badge.is-purified:hover {
+  border-color: color-mix(in srgb, var(--success) 52%, transparent);
+}
+
+/* cURL 解析徽标（新建任务工具栏与刷新链接弹窗共用） */
+.nt-curl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--success);
+  background: var(--success-bg);
+  border: 1px solid color-mix(in srgb, var(--success) 32%, transparent);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.nt-curl-badge:hover {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  border-color: color-mix(in srgb, var(--success) 55%, transparent);
+}
+
+.nt-curl-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lm-curl-badge-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+}
+
+/* 提取纯净链接操作按钮 */
+.new-task-cmd-box .torrent-pick-button.nt-extract-links-btn {
+  color: var(--accent);
+  background: var(--accent-light);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  font-weight: 500;
+}
+
+.new-task-cmd-box .torrent-pick-button.nt-extract-links-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 网盘分享识别徽标与解析按钮（浅/深色独立高对比度色阶） */
+.nt-cloud-badge--pikpak {
+  --nt-cloud-fg: var(--accent);
+  --nt-cloud-bg: var(--accent-light);
+  --nt-cloud-bd: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.nt-cloud-badge--quark {
+  --nt-cloud-fg: #b45309;
+  --nt-cloud-bg: rgba(217, 119, 6, 0.12);
+  --nt-cloud-bd: rgba(217, 119, 6, 0.34);
+}
+
+.nt-cloud-badge--baidu {
+  --nt-cloud-fg: #1d4ed8;
+  --nt-cloud-bg: rgba(37, 99, 235, 0.12);
+  --nt-cloud-bd: rgba(37, 99, 235, 0.34);
+}
+
+.bt-input-badge.nt-cloud-badge {
+  color: var(--nt-cloud-fg);
+  background: var(--nt-cloud-bg);
+  border-color: var(--nt-cloud-bd);
+}
+
+.nt-cloud-btn--pikpak {
+  --nt-cloud-btn-fg: var(--accent);
+  --nt-cloud-btn-bd: color-mix(in srgb, var(--accent) 36%, transparent);
+  --nt-cloud-btn-hover-bg: var(--accent-light);
+}
+
+.nt-cloud-btn--quark {
+  --nt-cloud-btn-fg: #b45309;
+  --nt-cloud-btn-bd: rgba(217, 119, 6, 0.36);
+  --nt-cloud-btn-hover-bg: rgba(217, 119, 6, 0.11);
+}
+
+.nt-cloud-btn--baidu {
+  --nt-cloud-btn-fg: #1d4ed8;
+  --nt-cloud-btn-bd: rgba(37, 99, 235, 0.36);
+  --nt-cloud-btn-hover-bg: rgba(37, 99, 235, 0.11);
+}
+
+.nt-cloud-btn--lanzou {
+  --nt-cloud-btn-fg: #0369a1;
+  --nt-cloud-btn-bd: rgba(2, 132, 199, 0.36);
+  --nt-cloud-btn-hover-bg: rgba(2, 132, 199, 0.11);
+}
+
+.nt-cloud-btn--pan123 {
+  --nt-cloud-btn-fg: #15803d;
+  --nt-cloud-btn-bd: rgba(22, 163, 74, 0.36);
+  --nt-cloud-btn-hover-bg: rgba(22, 163, 74, 0.11);
+}
+
+:root[data-theme="dark"] .nt-cloud-badge--quark,
+:root[data-theme="dark"] .nt-cloud-btn--quark {
+  --nt-cloud-fg: #fbbf24;
+  --nt-cloud-bg: rgba(251, 191, 36, 0.14);
+  --nt-cloud-bd: rgba(251, 191, 36, 0.36);
+  --nt-cloud-btn-fg: #fbbf24;
+  --nt-cloud-btn-bd: rgba(251, 191, 36, 0.38);
+  --nt-cloud-btn-hover-bg: rgba(251, 191, 36, 0.14);
+}
+
+:root[data-theme="dark"] .nt-cloud-badge--baidu,
+:root[data-theme="dark"] .nt-cloud-btn--baidu {
+  --nt-cloud-fg: #60a5fa;
+  --nt-cloud-bg: rgba(96, 165, 250, 0.15);
+  --nt-cloud-bd: rgba(96, 165, 250, 0.38);
+  --nt-cloud-btn-fg: #60a5fa;
+  --nt-cloud-btn-bd: rgba(96, 165, 250, 0.38);
+  --nt-cloud-btn-hover-bg: rgba(96, 165, 250, 0.15);
+}
+
+:root[data-theme="dark"] .nt-cloud-btn--lanzou {
+  --nt-cloud-btn-fg: #38bdf8;
+  --nt-cloud-btn-bd: rgba(56, 189, 248, 0.38);
+  --nt-cloud-btn-hover-bg: rgba(56, 189, 248, 0.14);
+}
+
+:root[data-theme="dark"] .nt-cloud-btn--pan123 {
+  --nt-cloud-btn-fg: #4ade80;
+  --nt-cloud-btn-bd: rgba(74, 222, 128, 0.38);
+  --nt-cloud-btn-hover-bg: rgba(74, 222, 128, 0.14);
+}
+
+.new-task-cmd-box .torrent-pick-button.nt-cloud-btn {
+  color: var(--nt-cloud-btn-fg);
+  border-color: var(--nt-cloud-btn-bd);
+}
+
+.new-task-cmd-box .torrent-pick-button.nt-cloud-btn:hover:not(:disabled) {
+  color: var(--nt-cloud-btn-fg);
+  border-color: var(--nt-cloud-btn-fg);
+  background: var(--nt-cloud-btn-hover-bg);
+}
+
+/* 字幕选择胶囊（浅/深色高对比度） */
+.nt-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nt-subtitle-label {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.nt-subtitle-more {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.nt-subtitle-pill {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nt-subtitle-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.nt-subtitle-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.nt-subtitle-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.nt-subtitle-pill.is-active:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .nt-subtitle-pill.is-active {
+  color: #0b1220;
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .nt-subtitle-pill.is-active:hover {
+  color: #0b1220;
+}
+
+/* 高级选项内 cURL 扩展请求头摘要条（仅展示键名，绝不暴露凭证值） */
+.nt-extra-headers-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.nt-extra-headers-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-extra-headers-clear {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.nt-extra-headers-clear:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .new-task-full-span .advanced-options-panel {
     animation: none !important;
   }
   .new-task-cmd-box,
-  .new-task-col-side .precheck-panel {
+  .new-task-col-side .precheck-panel,
+  .normalized-badge,
+  .nt-curl-badge,
+  .nt-subtitle-pill,
+  .nt-extra-headers-clear {
     transition: none !important;
   }
 }

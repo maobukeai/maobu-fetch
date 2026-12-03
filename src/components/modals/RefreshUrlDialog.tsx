@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, ChevronDown, Clipboard, ExternalLink, Link2, RefreshCw } from "lucide-react";
+import { AlertCircle, ChevronDown, Clipboard, ExternalLink, Link2, RefreshCw, Terminal } from "lucide-react";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { api } from "../../api";
 import { t, useLocale } from "../../i18n";
+import { parseCurlCommand } from "../../services/curl-parser";
 import type { DownloadTask } from "../../types";
 import { Modal } from "../common/Modal";
 import { buildRefreshHeaderUpdates, REFRESH_HEADER_NAMES, validRefreshUrl, type RefreshHeaderName } from "./light-modals-model";
@@ -20,21 +21,60 @@ export function RefreshUrlDialog({
   const [newUrl, setNewUrl] = useState("");
   const [showHeaders, setShowHeaders] = useState(false);
   const [headerValues, setHeaderValues] = useState<Partial<Record<RefreshHeaderName, string>>>({});
+  const [curlNotice, setCurlNotice] = useState<{ url: string; headerCount: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const applyUrlInput = (raw: string) => {
+    const parsed = parseCurlCommand(raw);
+    if (parsed) {
+      const nextHeaders: Partial<Record<RefreshHeaderName, string>> = {};
+      let appliedCount = 0;
+      if (parsed.referer) {
+        nextHeaders.Referer = parsed.referer;
+        appliedCount += 1;
+      }
+      if (parsed.userAgent) {
+        nextHeaders["User-Agent"] = parsed.userAgent;
+        appliedCount += 1;
+      }
+      if (parsed.cookie) {
+        nextHeaders.Cookie = parsed.cookie;
+        appliedCount += 1;
+      }
+      if (parsed.authorization) {
+        nextHeaders.Authorization = parsed.authorization;
+        appliedCount += 1;
+      }
+      setNewUrl(parsed.url);
+      setHeaderValues(nextHeaders);
+      setCurlNotice({ url: parsed.url, headerCount: appliedCount });
+      setError(undefined);
+      return;
+    }
+    setNewUrl(raw);
+    setCurlNotice((current) => (current && raw.trim() === current.url ? current : null));
+    setError(undefined);
+  };
+
   useEffect(() => {
     inputRef.current?.focus();
     let active = true;
-    // 尝试读取剪贴板中是否有可用链接
+    // 尝试读取剪贴板中是否有可用链接或 cURL 命令
     void readText()
       .then((clip) => {
-        if (active && clip) {
-          const trimmed = clip.trim();
-          if (validRefreshUrl(trimmed) && trimmed !== task.url) {
-            setNewUrl(current => current || trimmed);
+        if (!active || !clip) return;
+        const parsedCurl = parseCurlCommand(clip);
+        if (parsedCurl && validRefreshUrl(parsedCurl.url) && parsedCurl.url !== task.url) {
+          if (!inputRef.current?.value) {
+            applyUrlInput(clip);
           }
+          return;
+        }
+        const trimmed = clip.trim();
+        if (validRefreshUrl(trimmed) && trimmed !== task.url) {
+          setNewUrl(current => current || trimmed);
         }
       })
       .catch(() => {});
@@ -45,7 +85,7 @@ export function RefreshUrlDialog({
     try {
       const clip = await readText();
       if (clip) {
-        setNewUrl(clip.trim());
+        applyUrlInput(clip.trim());
       }
     } catch {
       notify?.(t("common.copyFailed") || "读取剪贴板失败", "error");
@@ -155,11 +195,15 @@ export function RefreshUrlDialog({
             ref={inputRef}
             className="lm-input"
             type="text"
-            placeholder="https://..."
+            placeholder="https://... 或粘贴 cURL 命令"
             value={newUrl}
-            onChange={(e) => {
-              setNewUrl(e.target.value);
-              setError(undefined);
+            onChange={(e) => applyUrlInput(e.target.value)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData("text");
+              if (pasted && parseCurlCommand(pasted)) {
+                e.preventDefault();
+                applyUrlInput(pasted);
+              }
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !busy) {
@@ -168,6 +212,21 @@ export function RefreshUrlDialog({
             }}
             disabled={busy}
           />
+          {curlNotice && (
+            <div className="lm-curl-badge-row">
+              <button
+                type="button"
+                className="nt-curl-badge"
+                onClick={() => setShowHeaders(true)}
+                title="点击展开请求头区域查看已提取的字段"
+              >
+                <Terminal size={10} strokeWidth={2.3} />
+                {curlNotice.headerCount > 0
+                  ? `已从 cURL 提取新链接与 ${curlNotice.headerCount} 项请求头`
+                  : "已从 cURL 提取新链接"}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="lm-field lm-refresh-headers">

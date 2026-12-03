@@ -12,8 +12,10 @@ import {
   FolderOpen,
   Globe2,
   Info,
+  Link2,
   Search,
   ShieldCheck,
+  Terminal,
   Trash2,
   Video,
   X,
@@ -108,6 +110,11 @@ import { LanzouPicker } from "./LanzouPicker";
 import { Pan123Picker } from "./Pan123Picker";
 import { baiduEnterpriseSharePage, isLanzouUrl, isPan123Url, officialCloudSharePage, pan123SharePassword } from "../../services/share-url";
 import { extractPassCodeFromText } from "../../services/share-passcode";
+import {
+  extractDownloadLinksFromMixedText,
+  hasMixedTextNoise,
+  parseCurlCommand,
+} from "../../services/curl-parser";
 
 export function NewTaskDialog({
   settings,
@@ -129,16 +136,24 @@ export function NewTaskDialog({
   notify?: (text: string, kind?: "ok" | "error") => void;
 }) {
   useLocale();
+  const initialCurl = useMemo(
+    () => (!defaultTorrent && defaultUrl ? parseCurlCommand(defaultUrl) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
   const [torrentData, setTorrentData] = useState<{ name: string; base64: string } | null>(
     defaultTorrent ?? null
   );
   const [urls, setUrls] = useState(
-    defaultTorrent ? defaultTorrent.name : defaultUrl || ""
+    defaultTorrent ? defaultTorrent.name : initialCurl ? initialCurl.url : defaultUrl || ""
   );
   const [destination, setDestination] = useState(settings.download_dir);
   const [fileName, setFileName] = useState(() => {
     if (defaultTorrent) {
       return defaultTorrent.name.replace(/\.torrent$/i, "");
+    }
+    if (initialCurl) {
+      return extractFileNameFromUrl(initialCurl.url);
     }
     if (defaultUrl) {
       const initLines = defaultUrl
@@ -170,9 +185,14 @@ export function NewTaskDialog({
   const [completionAction, setCompletionAction] = useState<CompletionAction>(
     settings.default_completion_action
   );
-  const [referer, setReferer] = useState("");
-  const [cookie, setCookie] = useState("");
-  const [authorization, setAuthorization] = useState("");
+  const [referer, setReferer] = useState(initialCurl?.referer ?? "");
+  const [cookie, setCookie] = useState(initialCurl?.cookie ?? "");
+  const [authorization, setAuthorization] = useState(initialCurl?.authorization ?? "");
+  const [userAgent, setUserAgent] = useState(initialCurl?.userAgent ?? "");
+  const [extraHeaders, setExtraHeaders] = useState<Record<string, string>>(
+    initialCurl?.extraHeaders ?? {}
+  );
+  const [curlHeaderCount, setCurlHeaderCount] = useState(initialCurl?.headerCount ?? 0);
   const [checksum, setChecksum] = useState("");
   const [limit, setLimit] = useState(0);
   const [connections, setConnections] = useState(
@@ -377,13 +397,48 @@ export function NewTaskDialog({
     detectedPassCode ?? pan123SharePassword(singleUrl)
   );
 
+  const mixedTextLinks = useMemo(() => {
+    if (telegramCapture || torrentData) return [];
+    const extracted = extractDownloadLinksFromMixedText(urls);
+    return hasMixedTextNoise(urls, extracted) ? extracted : [];
+  }, [urls, telegramCapture, torrentData]);
+
+  const buildCustomHeaders = useCallback((): Record<string, string> => {
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      const trimmedKey = key.trim();
+      const trimmedVal = value.trim();
+      if (trimmedKey && trimmedVal) {
+        result[trimmedKey] = trimmedVal;
+      }
+    }
+    if (referer.trim()) result.Referer = referer.trim();
+    if (cookie.trim()) result.Cookie = cookie.trim();
+    if (authorization.trim()) result.Authorization = authorization.trim();
+    if (userAgent.trim()) result["User-Agent"] = userAgent.trim();
+    return result;
+  }, [extraHeaders, referer, cookie, authorization, userAgent]);
+
   const updateSource = (value: string) => {
     if (telegramCapture) return;
     if (activeProbe.current) {
       activeProbe.current = undefined;
       setBusy(false);
     }
-    setUrls(value);
+    const parsedCurl = parseCurlCommand(value);
+    const nextValue = parsedCurl ? parsedCurl.url : value;
+    setUrls(nextValue);
+    if (parsedCurl) {
+      setReferer(parsedCurl.referer ?? "");
+      setCookie(parsedCurl.cookie ?? "");
+      setAuthorization(parsedCurl.authorization ?? "");
+      setUserAgent(parsedCurl.userAgent ?? "");
+      setExtraHeaders(parsedCurl.extraHeaders);
+      setCurlHeaderCount(parsedCurl.headerCount);
+    } else if (!value.trim()) {
+      setExtraHeaders({});
+      setCurlHeaderCount(0);
+    }
     setMedia(undefined);
     setNormalizedUrlPreview(null);
     setError(undefined);
@@ -392,8 +447,8 @@ export function NewTaskDialog({
     telegramSelection.reset();
     telegramNameKey.current = "";
     userEditedFileName.current = false;
-    setTorrentData(current => current?.name === value.trim() ? current : null);
-    const parsed = parseMultilineUrls(value);
+    setTorrentData(current => current?.name === nextValue.trim() ? current : null);
+    const parsed = parseMultilineUrls(nextValue);
     setFileName(parsed.lines.length === 1 && !telegramInput(parsed.lines) ? extractFileNameFromUrl(parsed.lines[0]) : "");
   };
 
@@ -550,12 +605,8 @@ export function NewTaskDialog({
       setPrecheckError(undefined);
       setDuplicateResult(undefined);
 
-      const reqHeaders: Record<string, string> = {};
-      if (!isFx && !telegram) {
-        if (referer) reqHeaders.Referer = referer;
-        if (cookie) reqHeaders.Cookie = cookie;
-        if (authorization) reqHeaders.Authorization = authorization;
-      }
+      const reqHeaders: Record<string, string> =
+        !isFx && !telegram ? buildCustomHeaders() : {};
 
       try {
         const result = await api.precheck({
@@ -607,7 +658,7 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [urls, destination, referer, cookie, authorization, requestedFilename, precheckUrl, isFx, telegram]);
+  }, [urls, destination, buildCustomHeaders, requestedFilename, precheckUrl, isFx, telegram]);
 
   const runPrecheckNow = useCallback(() => {
     const firstUrl = precheckUrl;
@@ -621,12 +672,8 @@ export function NewTaskDialog({
     setPrecheckLoading(true);
     setPrecheckError(undefined);
 
-    const reqHeaders: Record<string, string> = {};
-    if (!isFx && !telegram) {
-      if (referer) reqHeaders.Referer = referer;
-      if (cookie) reqHeaders.Cookie = cookie;
-      if (authorization) reqHeaders.Authorization = authorization;
-    }
+    const reqHeaders: Record<string, string> =
+      !isFx && !telegram ? buildCustomHeaders() : {};
 
     void (async () => {
       try {
@@ -672,7 +719,7 @@ export function NewTaskDialog({
         if (seq === precheckSeqRef.current) setPrecheckLoading(false);
       }
     })();
-  }, [lines, destination, referer, cookie, authorization, fileName, cleanupRules, requestedFilename, precheckUrl, isFx, telegram]);
+  }, [lines, destination, buildCustomHeaders, fileName, cleanupRules, requestedFilename, precheckUrl, isFx, telegram]);
 
   const suffixedFileName = (name: string): string => {
     if (!name) return `download-${Date.now()}.bin`;
@@ -1071,10 +1118,7 @@ export function NewTaskDialog({
       setDiskConfirm({ override: overrideFileName });
       return;
     }
-    const headers: Record<string, string> = {};
-    if (referer) headers.Referer = referer;
-    if (cookie) headers.Cookie = cookie;
-    if (authorization) headers.Authorization = authorization;
+    const headers: Record<string, string> = buildCustomHeaders();
     if (media && !isFx && ["video", "mixed", "audio"].includes(media.media_type) && !selectedFormat) {
       setError(media.extractor === "TelegramPublic" ? "请先选择要下载的 Telegram 公开视频" : "请先选择要下载的原片或音视频格式");
       setBusy(false);
@@ -1812,13 +1856,7 @@ ${String(cause)}`);
             <label className="form-field url-input-field">
               <div className="form-label-bar">
                 <span>下载链接（每行一个）</span>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "8px",
-                  }}
-                >
+                <div className="nt-label-bar-meta">
                   {(() => {
                     if (!normalizedUrlPreview || lines.length !== 1)
                       return null;
@@ -1828,31 +1866,16 @@ ${String(cause)}`);
                       firstUrl.trim().toLowerCase();
                     return (
                       <span
-                        className="normalized-badge"
+                        className={
+                          isPurified
+                            ? "normalized-badge is-purified"
+                            : "normalized-badge"
+                        }
                         title={
                           isPurified
                             ? `链接已自动净化（双击复制完整链接）：\n${normalizedUrlPreview}`
                             : `链接已成功解析并验证（双击复制完整链接）：\n${normalizedUrlPreview}`
                         }
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "2px",
-                          padding: "1px 5px",
-                          background: isPurified
-                            ? "var(--success-bg, rgba(52, 199, 89, 0.12))"
-                            : "rgba(0, 120, 212, 0.08)",
-                          color: isPurified
-                            ? "var(--success, #34c759)"
-                            : "var(--accent, #0078d4)",
-                          borderRadius: "3px",
-                          fontSize: "9px",
-                          fontWeight: "normal",
-                          cursor: "pointer",
-                          border: isPurified
-                            ? "1px solid rgba(52, 199, 89, 0.2)"
-                            : "1px solid rgba(0, 120, 212, 0.15)",
-                        }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           void navigator.clipboard.writeText(
@@ -1955,17 +1978,23 @@ ${String(cause)}`);
                       </>
                     );
                   })()}
+                  {curlHeaderCount > 0 && (
+                    <button
+                      type="button"
+                      className="nt-curl-badge"
+                      onClick={() => setAdvanced(true)}
+                      title="点击展开高级下载选项查看已解析的请求头"
+                    >
+                      <Terminal size={10} strokeWidth={2.3} />
+                      已解析 cURL 请求头（{curlHeaderCount} 项）
+                    </button>
+                  )}
                   {(() => {
                     const single = lines.length === 1 ? lines[0].trim() : "";
                     if (!isPikPakShareUrl(single)) return null;
                     return (
                       <span
-                        className="bt-input-badge"
-                        style={{
-                          background: "rgba(0, 120, 212, 0.12)",
-                          color: "var(--accent, #0078d4)",
-                          borderColor: "rgba(0, 120, 212, 0.3)",
-                        }}
+                        className="bt-input-badge nt-cloud-badge nt-cloud-badge--pikpak"
                         title="已识别为 PikPak 分享链接，可查看允许访问的文件"
                       >
                         <Globe2 size={10} strokeWidth={2.5} /> PikPak 分享
@@ -1977,12 +2006,7 @@ ${String(cause)}`);
                     if (!isQuarkUrl(single)) return null;
                     return (
                       <span
-                        className="bt-input-badge"
-                        style={{
-                          background: "rgba(245, 158, 11, 0.12)",
-                          color: "#d97706",
-                          borderColor: "rgba(245, 158, 11, 0.3)",
-                        }}
+                        className="bt-input-badge nt-cloud-badge nt-cloud-badge--quark"
                         title="已识别为夸克网盘分享链接，支持解析目录树并开启多连接 Range 加速下载"
                       >
                         <Globe2 size={10} strokeWidth={2.5} /> 夸克分享
@@ -1994,12 +2018,7 @@ ${String(cause)}`);
                     if (!isBaiduUrl(single)) return null;
                     return (
                       <span
-                        className="bt-input-badge"
-                        style={{
-                          background: "rgba(37, 99, 235, 0.12)",
-                          color: "#2563eb",
-                          borderColor: "rgba(37, 99, 235, 0.3)",
-                        }}
+                        className="bt-input-badge nt-cloud-badge nt-cloud-badge--baidu"
                         title="已识别为百度网盘分享链接，支持解析目录树与直链下载"
                       >
                         <Globe2 size={10} strokeWidth={2.5} /> 百度网盘
@@ -2008,17 +2027,24 @@ ${String(cause)}`);
                   })()}
                 </div>
                 <div className="url-input-tools-right">
+                  {mixedTextLinks.length >= 2 && (
+                    <button
+                      type="button"
+                      className="torrent-pick-button nt-extract-links-btn"
+                      onClick={() => updateSource(mixedTextLinks.join("\n"))}
+                      title="从混杂文本中提取去重后的纯净下载链接"
+                    >
+                      <Link2 size={11} />
+                      提取纯净链接（{mixedTextLinks.length} 条）
+                    </button>
+                  )}
                   {(() => {
                     const single = lines.length === 1 ? lines[0].trim() : "";
                     if (!isPikPakShareUrl(single)) return null;
                     return (
                       <button
                         type="button"
-                        className="torrent-pick-button"
-                        style={{
-                          color: "var(--accent, #0078d4)",
-                          borderColor: "rgba(0, 120, 212, 0.3)",
-                        }}
+                        className="torrent-pick-button nt-cloud-btn nt-cloud-btn--pikpak"
                         disabled={pikpak.loading}
                         onClick={() => {
                           if (pikpak.info) {
@@ -2049,11 +2075,7 @@ ${String(cause)}`);
                     return (
                       <button
                         type="button"
-                        className="torrent-pick-button"
-                        style={{
-                          color: "#d97706",
-                          borderColor: "rgba(245, 158, 11, 0.3)",
-                        }}
+                        className="torrent-pick-button nt-cloud-btn nt-cloud-btn--quark"
                         disabled={quark.loading}
                         onClick={() => {
                           if (quark.info) {
@@ -2089,11 +2111,7 @@ ${String(cause)}`);
                     return (
                       <button
                         type="button"
-                        className="torrent-pick-button"
-                        style={{
-                          color: "#2563eb",
-                          borderColor: "rgba(37, 99, 235, 0.3)",
-                        }}
+                        className="torrent-pick-button nt-cloud-btn nt-cloud-btn--baidu"
                         disabled={baidu.loading}
                         onClick={() => {
                           if (baidu.info) {
@@ -2124,11 +2142,7 @@ ${String(cause)}`);
                     return (
                       <button
                         type="button"
-                        className="torrent-pick-button"
-                        style={{
-                          color: "#0284c7",
-                          borderColor: "rgba(2, 132, 199, 0.3)",
-                        }}
+                        className="torrent-pick-button nt-cloud-btn nt-cloud-btn--lanzou"
                         disabled={lanzou.loading}
                         onClick={() => {
                           if (lanzou.info) {
@@ -2159,11 +2173,7 @@ ${String(cause)}`);
                     return (
                       <button
                         type="button"
-                        className="torrent-pick-button"
-                        style={{
-                          color: "#16a34a",
-                          borderColor: "rgba(22, 163, 74, 0.3)",
-                        }}
+                        className="torrent-pick-button nt-cloud-btn nt-cloud-btn--pan123"
                         disabled={pan123.loading}
                         onClick={() => {
                           if (pan123.info) {
@@ -2904,30 +2914,19 @@ ${String(cause)}`);
                 </div>
               )}
               {media.subtitles.length > 0 && (
-                <div
-                  className="media-format-select-row"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: "11px",
-                      color: "var(--muted)",
-                      flexShrink: 0,
-                    }}
-                  >
-                    下载字幕：
-                  </span>
+                <div className="media-format-select-row nt-subtitle-row">
+                  <span className="nt-subtitle-label">下载字幕：</span>
                   {media.subtitles.slice(0, 10).map((lang) => {
                     const active = subtitleLangs.includes(lang);
                     return (
                       <button
                         type="button"
                         key={lang}
+                        className={
+                          active
+                            ? "nt-subtitle-pill is-active"
+                            : "nt-subtitle-pill"
+                        }
                         aria-pressed={active}
                         title={
                           active
@@ -2941,29 +2940,13 @@ ${String(cause)}`);
                               : [...current, lang]
                           )
                         }
-                        style={{
-                          height: "20px",
-                          padding: "0 9px",
-                          fontSize: "10px",
-                          cursor: "pointer",
-                          borderRadius: "999px",
-                          border: active
-                            ? "1px solid var(--accent)"
-                            : "1px solid var(--border)",
-                          background: active
-                            ? "var(--accent)"
-                            : "var(--bg)",
-                          color: active ? "#fff" : "var(--text)",
-                        }}
                       >
                         {lang}
                       </button>
                     );
                   })}
                   {media.subtitles.length > 10 && (
-                    <span
-                      style={{ fontSize: "10px", color: "var(--muted)" }}
-                    >
+                    <span className="nt-subtitle-more">
                       等 {media.subtitles.length} 种语言
                     </span>
                   )}
@@ -3048,7 +3031,37 @@ ${String(cause)}`);
                     onChange={(e) => setAuthorization(e.target.value)}
                     placeholder="Bearer ... 或 Basic ..."
                   />
-                </Field></>}
+                </Field>
+                <Field label="自定义 User-Agent">
+                  <input
+                    value={userAgent}
+                    onChange={(e) => setUserAgent(e.target.value)}
+                    placeholder="Mozilla/5.0 ..."
+                  />
+                </Field>
+                {Object.keys(extraHeaders).length > 0 && (
+                  <div className="nt-extra-headers-note wide">
+                    <span className="nt-extra-headers-text">
+                      已附加 {Object.keys(extraHeaders).length} 项 cURL 扩展请求头：
+                      {Object.keys(extraHeaders).join("、")}
+                    </span>
+                    <button
+                      type="button"
+                      className="nt-extra-headers-clear"
+                      onClick={() => {
+                        setExtraHeaders({});
+                        setCurlHeaderCount(
+                          (referer.trim() ? 1 : 0) +
+                            (cookie.trim() ? 1 : 0) +
+                            (authorization.trim() ? 1 : 0) +
+                            (userAgent.trim() ? 1 : 0)
+                        );
+                      }}
+                    >
+                      清除扩展头
+                    </button>
+                  </div>
+                )}</>}
                 {(!telegram || telegramFiles.length === 1) && <Field
                   className={
                     [
