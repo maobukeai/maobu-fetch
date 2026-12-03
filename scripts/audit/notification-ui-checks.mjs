@@ -15,7 +15,7 @@ export async function checkCompletionEvents(page, base, record) {
   await page.waitForSelector('.settings-actions button.primary');
   const settings = await checkNoticeModes(page, record);
   for (const mode of ['desktop', 'system']) {
-    for (const duration of [0, 15, 30, 60]) {
+    for (const duration of [0, 15, 30, 60, 180]) {
       await page.evaluate(({ settings, mode, duration }) => {
         window.audit.updateSettings({ ...settings, completion_notice_mode: mode, completion_notice_seconds: duration, notify_sound_enabled: false });
       }, { settings, mode, duration });
@@ -23,7 +23,7 @@ export async function checkCompletionEvents(page, base, record) {
       await assertNoInternalCompletion(page);
     }
   }
-  record('两种模式完成事件均不在主窗重复显示卡片', '完整 App 接收连续完成事件；desktop/system × 0/15/30/60 秒配置均不恢复主窗卡片');
+  record('两种模式完成事件均不在主窗重复显示卡片', '完整 App 接收连续完成事件；desktop/system × 0/15/30/60/180 秒配置均不恢复主窗卡片');
   return settings;
 }
 
@@ -31,8 +31,8 @@ async function checkNoticeModes(page, record) {
   const modeSelector = '[role="combobox"][aria-label="完成提醒方式"]';
   const durationSelector = '[role="combobox"][aria-label="完成提醒停留时间"]';
   assert.equal(await page.$eval(modeSelector, node => node.textContent.trim()), '独立桌面提示窗');
-  assert.equal(await page.$eval(durationSelector, node => node.textContent.trim()), '30 秒');
-  for (const [seconds, label] of [[15, '15 秒'], [30, '30 秒'], [60, '60 秒'], [0, '手动关闭']]) {
+  assert.equal(await page.$eval(durationSelector, node => node.textContent.trim()), '3 分钟');
+  for (const [seconds, label] of [[15, '15 秒'], [30, '30 秒'], [60, '60 秒'], [180, '3 分钟'], [0, '手动关闭']]) {
     await selectHistoryFilter(page, '完成提醒停留时间', label);
     await page.click('.settings-actions button.primary');
     await page.waitForSelector('.settings-page', { hidden: true });
@@ -47,10 +47,10 @@ async function checkNoticeModes(page, record) {
   await reopenSettings(page);
   await selectHistoryFilter(page, '完成提醒方式', '独立桌面提示窗');
   assert.equal(await page.$eval(durationSelector, node => node.textContent.trim()), '手动关闭', '切换模式保留桌面提醒时长');
-  await selectHistoryFilter(page, '完成提醒停留时间', '30 秒');
+  await selectHistoryFilter(page, '完成提醒停留时间', '3 分钟');
   await page.click('.settings-actions button.primary');
-  await page.waitForFunction(() => window.audit.saved?.completion_notice_mode === 'desktop' && window.audit.saved.completion_notice_seconds === 30);
-  record('完成提醒双模式设置与时长保存', '默认独立桌面提示窗30秒；15/30/60/手动均保存；系统模式隐藏时长并解释通知中心；切回保留用户选择');
+  await page.waitForFunction(() => window.audit.saved?.completion_notice_mode === 'desktop' && window.audit.saved.completion_notice_seconds === 180);
+  record('完成提醒双模式设置与时长保存', '默认独立桌面提示窗3分钟；15/30/60/180秒与手动均保存；系统模式隐藏时长并解释通知中心；切回保留用户选择');
   return page.evaluate(() => window.audit.saved);
 }
 

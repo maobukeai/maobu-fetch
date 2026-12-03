@@ -2,8 +2,10 @@ package app.maobu.fetch;
 
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -72,7 +74,9 @@ final class CloudWebDownloadCheck {
             clickPublisherLink(test, browser, false);
             clickPublisherLink(test, browser, true);
             report.putString("page", "已在蓝奏云官方公开页面选择下载");
-            Button confirm = (Button)find(test, v -> v instanceof Button && "下载".contentEquals(((Button)v).getText()));
+            String downloadLabel = AndroidUiLanguage.resources(activity).getString(R.string.web_download);
+            Button confirm = (Button)find(test, v -> v instanceof Button
+                    && (downloadLabel.contentEquals(((Button)v).getText()) || "下载".contentEquals(((Button)v).getText())));
             find(test, v -> v instanceof TextView && name.contentEquals(((TextView)v).getText()));
             EngineSmokeRunner.check(findTask(name) == null, "用户确认前已创建下载任务");
             requested = true;
@@ -104,10 +108,21 @@ final class CloudWebDownloadCheck {
                         : document.getElementById('ddown');
                     if (!link || text(link) !== label) return null;
                     const r = link.getBoundingClientRect();
-                    if (!r.width || !r.height || r.bottom > innerHeight) return null;
-                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                    const vv = window.visualViewport;
+                    const vw = vv ? vv.width : innerWidth;
+                    const vh = vv ? vv.height : innerHeight;
+                    const ox = vv ? vv.offsetLeft : 0;
+                    const oy = vv ? vv.offsetTop : 0;
+                    if (!r.width || !r.height || !vw || !vh) return null;
+                    if (r.top < oy || r.bottom > oy + vh || r.left < ox || r.right > ox + vw) {
+                        link.scrollIntoView({ block: 'center', inline: 'center' });
+                        return null;
+                    }
+                    const cx = r.left + r.width / 2;
+                    const cy = r.top + r.height / 2;
+                    const hit = document.elementFromPoint(cx, cy);
                     if (!hit || !link.contains(hit)) return null;
-                    return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight];
+                    return [(cx - ox) / vw, (cy - oy) / vh];
                 })()
                 """.formatted(downloadPage);
         long deadline = SystemClock.uptimeMillis() + 16000;
@@ -118,8 +133,7 @@ final class CloudWebDownloadCheck {
             if (value != null && value.startsWith("[")) {
                 JSONArray center = new JSONArray(value);
                 double x = center.getDouble(0), y = center.getDouble(1);
-                test.runOnMainSync(() -> tap(browser, (float)(x * browser.getWidth()), (float)(y * browser.getHeight())));
-                return;
+                if (tapRatio(test, browser, x, y)) return;
             }
             SystemClock.sleep(200);
         } while (SystemClock.uptimeMillis() < deadline);
@@ -145,10 +159,13 @@ final class CloudWebDownloadCheck {
             CookieManager jar = CookieManager.getInstance();
             jar.setCookie(iframe, cookieName + "=page; Path=/");
             jar.setCookie(attachment, cookieName + "=file; Path=/attachment");
-            outer.serve("/share.html", html("<iframe title='download' onload='window.fixtureReady=true' src='" + iframe + "'></iframe>"));
+            outer.serve("/share.html", html(
+                    "<iframe title='download' onload='window.fixtureReady=true' style='display:block;width:100%;height:140px;border:0' src='"
+                            + iframe + "'></iframe>"));
             frame.serve("/frame.html", (range, authorization, cookie, output) -> {
                 write(output, "200 OK", "Content-Type: text/html; charset=UTF-8\r\n",
-                        html("<a href='/start' target='_blank' style='display:block;padding:24px'>下载附件</a>"));
+                        html("<style>html,body{margin:0;width:100%;height:100%}</style>"
+                                + "<a href='/start' target='_blank' style='display:flex;align-items:center;justify-content:center;width:100%;height:100%;box-sizing:border-box;padding:24px'>下载附件</a>"));
                 frameRead.countDown();
             });
             frame.serve("/start", (range, authorization, cookie, output) -> {
@@ -178,8 +195,10 @@ final class CloudWebDownloadCheck {
                 WebView browser = (WebView)find(test, v -> v instanceof WebView && page.equals(((WebView)v).getUrl()));
                 EngineSmokeRunner.check(frameRead.await(10, TimeUnit.SECONDS), "分享页没有加载跨域 iframe");
                 awaitFrame(test, browser);
-                clickFrameLink(test, browser);
-                Button confirm = (Button)find(test, v -> v instanceof Button && "下载".contentEquals(((Button)v).getText()));
+                clickFrameLink(test, browser, firstHop);
+                String downloadLabel = AndroidUiLanguage.resources(activity).getString(R.string.web_download);
+                Button confirm = (Button)find(test, v -> v instanceof Button
+                        && (downloadLabel.contentEquals(((Button)v).getText()) || "下载".contentEquals(((Button)v).getText())));
                 EngineSmokeRunner.check(findTask(name) == null, "用户确认前已创建下载任务");
                 test.runOnMainSync(confirm::performClick);
                 JSONObject task = awaitTask(name);
@@ -201,7 +220,7 @@ final class CloudWebDownloadCheck {
     }
 
     private static byte[] html(String content) {
-        return ("<!doctype html><meta charset='UTF-8'><meta name='viewport' content='width=device-width'>" + content)
+        return ("<!doctype html><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" + content)
                 .getBytes(StandardCharsets.UTF_8);
     }
 
@@ -211,19 +230,88 @@ final class CloudWebDownloadCheck {
         output.write(bytes);
     }
 
-    private static void clickFrameLink(Instrumentation test, WebView browser) {
-        test.runOnMainSync(() -> {
-            float offset = 45 * browser.getResources().getDisplayMetrics().density;
-            tap(browser, offset, offset);
-        });
+    private static void clickFrameLink(Instrumentation test, WebView browser, AtomicInteger firstHop) throws Exception {
+        String locate = """
+                (() => {
+                    const frame = document.querySelector('iframe[title="download"]');
+                    if (!frame) return null;
+                    const r = frame.getBoundingClientRect();
+                    const vv = window.visualViewport;
+                    const vw = vv ? vv.width : innerWidth;
+                    const vh = vv ? vv.height : innerHeight;
+                    const ox = vv ? vv.offsetLeft : 0;
+                    const oy = vv ? vv.offsetTop : 0;
+                    if (!r.width || !r.height || !vw || !vh) return null;
+                    if (r.top < oy || r.bottom > oy + vh || r.left < ox || r.right > ox + vw) {
+                        frame.scrollIntoView({ block: 'center', inline: 'center' });
+                        return null;
+                    }
+                    const cx = r.left + r.width / 2;
+                    const cy = r.top + r.height / 2;
+                    const hit = document.elementFromPoint(cx, cy);
+                    if (!hit || (hit !== frame && !frame.contains(hit))) return null;
+                    return [(cx - ox) / vw, (cy - oy) / vh];
+                })()
+                """;
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        String lastGeometry = "null";
+        do {
+            if (firstHop.get() > 0) return;
+            CompletableFuture<String> geometry = new CompletableFuture<>();
+            test.runOnMainSync(() -> browser.evaluateJavascript(locate, geometry::complete));
+            String value = geometry.get(2, TimeUnit.SECONDS);
+            lastGeometry = String.valueOf(value);
+            if (value != null && value.startsWith("[")) {
+                JSONArray center = new JSONArray(value);
+                if (tapRatio(test, browser, center.getDouble(0), center.getDouble(1))) {
+                    long tapDeadline = SystemClock.uptimeMillis() + 800;
+                    while (SystemClock.uptimeMillis() < tapDeadline) {
+                        if (firstHop.get() > 0) return;
+                        SystemClock.sleep(50);
+                    }
+                }
+            } else {
+                SystemClock.sleep(150);
+            }
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("跨域 iframe 下载链接未能命中触发跳转 geometry=" + lastGeometry
+                + " webView=" + browser.getWidth() + "x" + browser.getHeight());
     }
 
-    private static void tap(WebView browser, float x, float y) {
-        long when = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(when, when, MotionEvent.ACTION_DOWN, x, y, 0);
-        MotionEvent up = MotionEvent.obtain(when, when + 40, MotionEvent.ACTION_UP, x, y, 0);
-        try { browser.dispatchTouchEvent(down); browser.dispatchTouchEvent(up); }
-        finally { down.recycle(); up.recycle(); }
+    private static boolean tapRatio(Instrumentation test, WebView browser, double rx, double ry) {
+        AtomicReference<float[]> coords = new AtomicReference<>();
+        test.runOnMainSync(() -> {
+            if (!browser.isAttachedToWindow() || browser.getWidth() <= 0 || browser.getHeight() <= 0) return;
+            browser.requestFocus();
+            browser.requestRectangleOnScreen(new Rect(0, 0, browser.getWidth(), browser.getHeight()), true);
+            float w = browser.getWidth();
+            float h = browser.getHeight();
+            float x = Math.max(1f, Math.min(w - 1f, (float)(rx * w)));
+            float y = Math.max(1f, Math.min(h - 1f, (float)(ry * h)));
+            coords.set(new float[]{x, y});
+        });
+        float[] point = coords.get();
+        if (point == null) return false;
+        tap(test, browser, point[0], point[1]);
+        return true;
+    }
+
+    private static void tap(Instrumentation test, WebView browser, float x, float y) {
+        long downTime = SystemClock.uptimeMillis();
+        test.runOnMainSync(() -> {
+            MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
+            down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { browser.dispatchTouchEvent(down); }
+            finally { down.recycle(); }
+        });
+        SystemClock.sleep(40);
+        test.runOnMainSync(() -> {
+            long upTime = Math.max(downTime + 1, SystemClock.uptimeMillis());
+            MotionEvent up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0);
+            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { browser.dispatchTouchEvent(up); }
+            finally { up.recycle(); }
+        });
     }
 
     private static void awaitFrame(Instrumentation test, WebView browser) throws Exception {
@@ -238,7 +326,7 @@ final class CloudWebDownloadCheck {
     }
 
     private static View find(Instrumentation test, Predicate<View> matches) {
-        long deadline = SystemClock.uptimeMillis() + 10000;
+        long deadline = SystemClock.uptimeMillis() + 12000;
         AtomicReference<View> found = new AtomicReference<>();
         do {
             test.runOnMainSync(() -> {
