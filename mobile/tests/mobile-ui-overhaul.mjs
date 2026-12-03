@@ -10,7 +10,7 @@ const PROTECTED_FOLD_SUMMARIES = [
 
 const EXTRA_DATA_SUMMARY_FOLDS = [
   "代理配置与连通性测试",
-  "BT 与磁力",
+  "增强解析组件（yt-dlp）",
 ];
 
 const OVERHAUL_VIEWPORTS = [
@@ -252,6 +252,11 @@ async function checkSettingsFoldDataSummary(page) {
     assert.ok(match, `Expected settingsFold summary "${title}" to be mounted in default "all" view`);
     assert.ok(match.dataSummary.length > 0, `Fold "${title}" must expose a non-empty data-summary attribute`);
   }
+
+  const cardStateBadges = await page.$$eval(".settingsCardHead .settingsStateBadge", nodes =>
+    nodes.map(node => (node.textContent || "").trim()).filter(Boolean)
+  );
+  assert.ok(cardStateBadges.length > 0, "Settings card headers (e.g. BT) should expose a non-empty .settingsStateBadge");
 }
 
 async function checkSettingsSearchAndCategories(page) {
@@ -402,7 +407,7 @@ async function checkSettingsDirtyReset({ page, click }) {
 
 async function checkWorkspaceDialogs({ page, click, has }) {
   await click("任务列表");
-  await clickButtonIn(page, ".mainPane", /^全部/, "Tasks All status tab");
+  await clickButtonIn(page, ".mainTabPanel", /^全部/, "Tasks All status tab");
   await has("overhaul-active.mp4");
 
   const hasActiveProgress = await page.$eval(
@@ -524,7 +529,7 @@ async function checkViewportsAndReducedMotion({ page, click, out }) {
 
       await click("任务列表");
       await page.waitForSelector(".taskRow", { timeout: 5000 });
-      await assertNoHorizontalOverflow(page, [".mainPane", ".taskRow", ".topBar"], `tasks-${vp.tag}-${theme}`);
+      await assertNoHorizontalOverflow(page, [".mainTabPanel", ".mainPane", ".taskRow", ".topBar"], `tasks-${vp.tag}-${theme}`);
       if (out && vp.tag === "320") {
         await page.screenshot({ path: join(out, `overhaul-tasks-${vp.tag}-${theme}.png`) });
       }
@@ -577,6 +582,7 @@ async function checkViewportsAndReducedMotion({ page, click, out }) {
       { sel: ".navSlider", pseudo: null },
       { sel: ".taskRow", pseudo: null },
       { sel: ".fab", pseudo: null },
+      { sel: ".mainTabPanel", pseudo: null },
       { sel: ".mainPane", pseudo: null },
     ];
     const violations = [];
