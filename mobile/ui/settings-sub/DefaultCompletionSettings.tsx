@@ -9,7 +9,7 @@ export function DefaultCompletionSettings({ value, disabled, onChange }: {
   onChange: (value: MobileCompletionAction) => void;
 }) {
   const text = useSettingsText();
-  return <label className="field">{text("completedAction")}<select aria-label={text("completedAction")} value={value} disabled={disabled}
+  return <label className="field fieldInline">{text("completedAction")}<select aria-label={text("completedAction")} value={value} disabled={disabled}
     onChange={event => onChange(normalizeMobileCompletionAction(event.target.value))}>
     {MOBILE_COMPLETION_OPTIONS.map(action => <option key={action.value} value={action.value}>{text(ACTION_LABELS[action.value])}</option>)}
   </select><small>{text("completionHint")}</small></label>;

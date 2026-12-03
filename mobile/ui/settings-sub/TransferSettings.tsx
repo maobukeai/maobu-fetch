@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { MobileAppSettings } from "../bridge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { retryPolicyFromSettings } from "../model";
+import { formatBtSummary, formatRetrySummary, formatTrackersSummary } from "../settings-workbench";
 
 type SettingsProps = {
   value: MobileAppSettings;
@@ -14,15 +15,22 @@ export function BtSettings({ value, patch, updating, onUpdate }: SettingsProps &
   onUpdate: () => void;
 }) {
   const text = useSettingsText();
+  const btBadge = formatBtSummary(value, text);
+  const trackersBadge = formatTrackersSummary(value, text);
   return <div className="settingsCard">
-    <h3>{text("bt")}</h3>
-    <ToggleSwitch checked={!!value.bt_seed_enabled} label={text("seed")} onChange={v => patch("bt_seed_enabled", v)} />
-    {value.bt_seed_enabled && <label className="field">{text("shareRatio")}
-      <input type="number" inputMode="decimal" min="0" step="0.1" value={value.bt_seed_ratio ?? 1}
-        onChange={e => patch("bt_seed_ratio", e.target.valueAsNumber || 0)} />
-      <small>{text("shareRatioHint")}</small>
-    </label>}
-    <ToggleSwitch checked={value.bt_dht_enabled !== false} label={text("dht")} hint={text("dhtHint")} onChange={v => patch("bt_dht_enabled", v)} />
+    <div className="settingsCardHead">
+      <h3>{text("bt")}</h3>
+      <span className={`settingsStateBadge tone-${btBadge.tone}`}>{btBadge.text}</span>
+    </div>
+    <div className="settingsToggleList">
+      <ToggleSwitch checked={!!value.bt_seed_enabled} label={text("seed")} onChange={v => patch("bt_seed_enabled", v)} />
+      {value.bt_seed_enabled && <label className="field">{text("shareRatio")}
+        <input type="number" inputMode="decimal" min="0" step="0.1" value={value.bt_seed_ratio ?? 1}
+          onChange={e => patch("bt_seed_ratio", e.target.valueAsNumber || 0)} />
+        <small>{text("shareRatioHint")}</small>
+      </label>}
+      <ToggleSwitch checked={value.bt_dht_enabled !== false} label={text("dht")} hint={text("dhtHint")} onChange={v => patch("bt_dht_enabled", v)} />
+    </div>
     <div className="pair">
       <label className="field">{text("btUpload")}<input type="number" inputMode="numeric" min="0" value={value.bt_upload_limit_kbps ?? 2048}
         onChange={e => patch("bt_upload_limit_kbps", e.target.valueAsNumber || 0)} /></label>
@@ -30,7 +38,7 @@ export function BtSettings({ value, patch, updating, onUpdate }: SettingsProps &
         value={value.bt_listen_port ?? 0} onChange={e => patch("bt_listen_port", e.target.valueAsNumber || 0)} />
         <small>{text("btPortHint")}</small></label>
     </div>
-    <details className="settingsFold"><summary>{text("trackers")}</summary>
+    <details className="settingsFold"><summary data-summary={trackersBadge.text} data-summary-tone={trackersBadge.tone}>{text("trackers")}</summary>
       <label className="field">{text("trackerFeed")}<input autoCapitalize="none" inputMode="url" placeholder={text("trackerFeedHint")}
         value={value.bt_tracker_subscribe_url || ""} onChange={e => patch("bt_tracker_subscribe_url", e.target.value)} /></label>
       <label className="field">{text("trackerExtra")}<textarea rows={4} spellCheck={false} autoCapitalize="none" placeholder={text("trackerExtraHint")}
@@ -45,10 +53,11 @@ export function BtSettings({ value, patch, updating, onUpdate }: SettingsProps &
 export function DefaultRetrySettings({ value, patch }: SettingsProps) {
   const text = useSettingsText();
   const policy = retryPolicyFromSettings(value);
+  const retryBadge = formatRetrySummary(value, text);
   function update<K extends keyof typeof policy>(key: K, next: (typeof policy)[K]) {
     patch("default_retry_policy", { ...policy, [key]: next });
   }
-  return <details className="settingsFold"><summary>{text("retry")}</summary>
+  return <details className="settingsFold"><summary data-summary={retryBadge.text} data-summary-tone={retryBadge.tone}>{text("retry")}</summary>
     <div className="pair">
       <label className="field">{text("connectionTimeout")}<input type="number" inputMode="numeric" min="1" max="600" value={policy.connection_timeout_secs}
         onChange={e => update("connection_timeout_secs", e.target.valueAsNumber || 0)} /></label>

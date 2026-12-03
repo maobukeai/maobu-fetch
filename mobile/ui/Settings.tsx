@@ -1,7 +1,7 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
-  CalendarClock, FolderCog, FolderOpen, Info, KeyRound, Layers,
-  QrCode, RotateCcw, Save, SlidersHorizontal, Wifi,
+  Archive, Bell, CalendarClock, ChevronRight, FolderCog, FolderOpen, Globe, Info,
+  KeyRound, Layers, QrCode, RotateCcw, Save, Search, SlidersHorizontal, Wifi, X,
 } from "lucide-react";
 import {
   applyThemeMode, call, message,
@@ -26,16 +26,239 @@ import { NotificationSettings } from "./settings-sub/NotificationSettings";
 import { TagSettings } from "./settings-sub/TagSettings";
 import { DownloadCacheSettings } from "./settings-sub/DownloadCacheSettings";
 import { setMobileLocale, useMobileLocale, type MobileLocale } from "./locale";
-import { countSettingsChanges, type SettingsDraftSnapshot } from "./settings-dirty";
+import { cloneSettingsSnapshot, countSettingsChanges, type SettingsDraftSnapshot } from "./settings-dirty";
 import { settingsText, useSettingsText } from "./settings-text";
+import {
+  SETTINGS_CATEGORIES,
+  formatExtractorSummary,
+  formatProxySummary,
+  getVisibleBlockIds,
+  isBlockVisible,
+  normalizeSearchTokens,
+  shouldShowGroupHeader,
+  type SettingsBlockId,
+  type SettingsCategoryId,
+  type SettingsGroupId,
+  type SettingsTextKey,
+  type SettingsTranslator,
+} from "./settings-workbench";
+import "./settings-workbench.css";
 
 export type SettingsSubPage = "about" | "categories" | "sessions" | "rules" | "schedule";
+
 const THEME_OPTIONS = [
   { value: "system", label: "themeSystem" },
   { value: "light", label: "themeLight" },
   { value: "dark", label: "themeDark" },
 ] as const;
-const DIR_MODE_LABELS = { default_downloads: "dirPlatform", saf_tree: "dirCustom", app_internal: "dirPrivate" } as const;
+
+const DIR_MODE_LABELS = {
+  default_downloads: "dirPlatform",
+  saf_tree: "dirCustom",
+  app_internal: "dirPrivate",
+} as const;
+
+const GROUP_META: Record<SettingsGroupId, { labelKey: SettingsTextKey; icon: ReactNode }> = {
+  storageTools: { labelKey: "groupStorageTools", icon: <FolderCog aria-hidden="true" /> },
+  appearanceDownloads: { labelKey: "groupAppearanceDownloads", icon: <SlidersHorizontal aria-hidden="true" /> },
+  networkBt: { labelKey: "groupNetworkBt", icon: <Globe aria-hidden="true" /> },
+  alertsArchive: { labelKey: "groupAlertsArchive", icon: <Bell aria-hidden="true" /> },
+  tagsBackup: { labelKey: "groupTagsBackup", icon: <Archive aria-hidden="true" /> },
+};
+
+function SectionHeading({
+  groupId, visible, text,
+}: {
+  groupId: SettingsGroupId;
+  visible: boolean;
+  text: SettingsTranslator;
+}) {
+  if (!visible) return null;
+  const meta = GROUP_META[groupId];
+  return <div className="settingsSectionHeader" role="heading" aria-level={2}>
+    {meta.icon}
+    <span>{text(meta.labelKey)}</span>
+  </div>;
+}
+
+function SettingsWorkbenchBar({
+  searchQuery, onSearchChange, activeCategory, onCategoryChange, matchCount, hasSearch, text,
+}: {
+  searchQuery: string;
+  onSearchChange: (next: string) => void;
+  activeCategory: SettingsCategoryId;
+  onCategoryChange: (next: SettingsCategoryId) => void;
+  matchCount: number;
+  hasSearch: boolean;
+  text: SettingsTranslator;
+}) {
+  return <div className="settingsWorkbench">
+    <div className="settingsSearchBox">
+      <Search className="settingsSearchIcon" aria-hidden="true" />
+      <input
+        type="search"
+        value={searchQuery}
+        onChange={e => onSearchChange(e.target.value)}
+        placeholder={text("searchPlaceholder")}
+        aria-label={text("searchSettingsLabel")}
+      />
+      {hasSearch && <span className="settingsSearchCount">{text("searchMatchCount", { count: matchCount })}</span>}
+      {hasSearch && <button type="button" className="settingsSearchClear" aria-label={text("clearSearch")} onClick={() => onSearchChange("")}>
+        <X aria-hidden="true" />
+      </button>}
+    </div>
+    <div className="settingsCatStrip" role="group" aria-label={text("categoryFilterLabel")}>
+      {SETTINGS_CATEGORIES.map(cat => {
+        const active = !hasSearch && activeCategory === cat.id;
+        return <button
+          key={cat.id}
+          type="button"
+          className={"settingsCatPill" + (active ? " active" : "")}
+          aria-pressed={active}
+          onClick={() => onCategoryChange(cat.id)}
+        >
+          {text(cat.labelKey)}
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
+function DownloadsSettingsCard({
+  value, patch, online, metered, clipboard, onClipboardChange, quality, onQualityChange,
+  defaultCompletion, onDefaultCompletionChange, busy, text,
+}: {
+  value: MobileAppSettings;
+  patch: <K extends keyof MobileAppSettings>(k: K, v: MobileAppSettings[K]) => void;
+  online: boolean;
+  metered: boolean;
+  clipboard: boolean;
+  onClipboardChange: (v: boolean) => void;
+  quality: number;
+  onQualityChange: (q: number) => void;
+  defaultCompletion: MobileCompletionAction | undefined;
+  onDefaultCompletionChange: (v: MobileCompletionAction) => void;
+  busy: boolean;
+  text: SettingsTranslator;
+}) {
+  return <div className="settingsCard">
+    <h3>{text("downloads")}</h3>
+    <div className="settingsSubGroup isFirst">
+      <span className="settingsSubTitle">{text("subSectionSwitches")}</span>
+      <div className="settingsToggleList">
+        <ToggleSwitch checked={value.metered_auto_pause !== false} label={text("meteredPause")}
+          hint={text(online ? (metered ? "currentMetered" : "currentUnmetered") : "offline")}
+          onChange={v => patch("metered_auto_pause", v)} />
+        <ToggleSwitch checked={clipboard} label={text("clipboard")} onChange={onClipboardChange} />
+        <ToggleSwitch checked={value.low_memory_mode === true} label={text("lowMemory")} hint={text("lowMemoryHint")}
+          onChange={v => patch("low_memory_mode", v)} />
+        <ToggleSwitch checked={value.verify_after_download === true} label={text("verify")} hint={text("verifyHint")}
+          onChange={v => patch("verify_after_download", v)} />
+        <ToggleSwitch checked={value.live_remux_mp4 !== false} label={text("remux")}
+          hint={text("remuxHint")} onChange={v => patch("live_remux_mp4", v)} />
+      </div>
+    </div>
+
+    <div className="settingsSubGroup">
+      <span className="settingsSubTitle">{text("subSectionPreferences")}</span>
+      <div className="settingsInlineList">
+        <label className="field fieldInline">{text("quality")}<select value={quality} onChange={e => onQualityChange(+e.target.value)}>
+          <option value="0">{text("bestQuality")}</option>
+          {[2160, 1440, 1080, 720, 480, 360].map(q => <option key={q} value={q}>{text("preferQuality", { size: q })}</option>)}
+        </select></label>
+        <label className="field fieldInline">{text("mediaOpen")}<select aria-label={text("mediaOpen")}
+          value={value.open_file_action === "system" ? "system" : "builtin"} disabled={busy}
+          onChange={e => patch("open_file_action", e.target.value === "system" ? "system" : "builtin")}>
+          <option value="builtin">{text("mediaBuiltIn")}</option>
+          <option value="system">{text("mediaSystem")}</option>
+        </select></label>
+        <label className="field fieldInline">{text("collision")}<select value={value.default_collision_policy}
+          onChange={e => patch("default_collision_policy", e.target.value as MobileAppSettings["default_collision_policy"])}>
+          <option value="rename">{text("rename")}</option>
+          <option value="skip">{text("skip")}</option>
+          <option value="overwrite">{text("overwrite")}</option>
+        </select></label>
+        <DefaultCompletionSettings value={defaultCompletion ?? "none"} disabled={busy || defaultCompletion === undefined}
+          onChange={onDefaultCompletionChange} />
+      </div>
+      <div className="pair">
+        <label className="field">{text("concurrency")}<select value={value.concurrent_downloads}
+          onChange={e => patch("concurrent_downloads", +e.target.value)}>
+          {Array.from({ length: 16 }, (_, index) => index + 1).map(n => <option value={n} key={n}>{text("taskCount", { count: n })}</option>)}
+        </select></label>
+        <label className="field">{text("perTaskConnections")}<select value={value.connections_per_download}
+          onChange={e => patch("connections_per_download", +e.target.value)}>
+          {[1, 2, 4, 8, 16, 32].map(n => <option value={n} key={n}>{text("connectionCount", { count: n })}</option>)}
+        </select></label>
+      </div>
+    </div>
+
+    <div className="settingsSubGroup">
+      <span className="settingsSubTitle">{text("subSectionBandwidth")}</span>
+      <div className="settingsSpeedBlock">
+        <label className="field">{text("globalSpeedUnit")}<input aria-label={text("globalSpeed")} type="number" min="0" value={value.speed_limit_kbps}
+          onChange={e => patch("speed_limit_kbps", Math.max(0, +e.target.value))} /><small>{text("unlimitedHint")}</small></label>
+        <div className="presetRow" role="group" aria-label={text("speedPresets")}>
+          {SPEED_PRESETS.map(p => <button key={p.kbps} type="button"
+            className={"speedPresetBtn" + ((value.speed_limit_kbps ?? 0) === p.kbps ? " active" : "")}
+            aria-pressed={(value.speed_limit_kbps ?? 0) === p.kbps}
+            onClick={() => patch("speed_limit_kbps", p.kbps)}>{p.kbps === 0 ? text("unlimited") : p.label}</button>)}
+        </div>
+      </div>
+      <ScheduledBandwidthSettings value={value.scheduled_limit} onChange={schedule => patch("scheduled_limit", schedule)} />
+    </div>
+  </div>;
+}
+
+function ProxySettingsFold({
+  value, patch, proxyPasswordInput, onProxyPasswordChange, clearProxyPwd, onClearProxyPwd,
+  testingProxy, onTestProxy, proxyResult, text,
+}: {
+  value: MobileAppSettings;
+  patch: <K extends keyof MobileAppSettings>(k: K, v: MobileAppSettings[K]) => void;
+  proxyPasswordInput: string;
+  onProxyPasswordChange: (next: string) => void;
+  clearProxyPwd: boolean;
+  onClearProxyPwd: () => void;
+  testingProxy: boolean;
+  onTestProxy: () => void;
+  proxyResult: ProxyTestResult | null;
+  text: SettingsTranslator;
+}) {
+  const proxyBadge = formatProxySummary(value.proxy_mode, text);
+  return <details className="settingsFold">
+    <summary data-summary={proxyBadge.text} data-summary-tone={proxyBadge.tone}>{text("proxy")}</summary>
+    <label className="field fieldInline">{text("downloadProxy")}<select value={value.proxy_mode || "system"}
+      onChange={e => patch("proxy_mode", e.target.value as MobileAppSettings["proxy_mode"])}>
+      <option value="system">{text("themeSystem")}</option>
+      <option value="none">{text("direct")}</option>
+      <option value="manual">{text("manualProxy")}</option>
+    </select></label>
+    {value.proxy_mode === "manual" && <>
+      <label className="field">{text("proxyAddress")}<input autoCapitalize="none" placeholder={text("proxyUrl")}
+        value={value.proxy_url || ""} onChange={e => patch("proxy_url", e.target.value.trim())} /></label>
+      <div className="pair">
+        <label className="field">{text("proxyUser")}<input autoCapitalize="none" placeholder={text("optional")}
+          value={value.proxy_username || ""} onChange={e => patch("proxy_username", e.target.value)} /></label>
+        <label className="field">{text("proxyPassword")}<input type="password" autoComplete="new-password"
+          placeholder={text(value.proxy_has_password && !clearProxyPwd ? "passwordStored" : "passwordOptional")}
+          value={proxyPasswordInput} onChange={e => onProxyPasswordChange(e.target.value)} /></label>
+      </div>
+      {value.proxy_has_password && !clearProxyPwd && (
+        <button type="button" className="textBtn compactBtn" onClick={onClearProxyPwd}>{text("clearPassword")}</button>
+      )}
+      <div className="tools">
+        <button type="button" disabled={testingProxy || !value.proxy_url?.trim()} onClick={onTestProxy}>
+          <Wifi />{text(testingProxy ? "testingProxy" : "testProxy")}
+        </button>
+      </div>
+    </>}
+    {proxyResult && <p className={proxyResult.success ? "notice" : "error"}>
+      {proxyResult.success
+        ? <>{text("proxyConnected", { ms: proxyResult.latency_ms })}{proxyResult.exit_ip && text("proxyExit", { ip: proxyResult.exit_ip })}</>
+        : text("proxyFailed", { error: proxyResult.error || text("timeout") })}</p>}
+  </details>;
+}
 
 export function Settings({
   version, themeMode, onThemeChange, tags, onTagsReload, onSavedViewsReload, discardClipboard,
@@ -73,6 +296,10 @@ export function Settings({
   const [testingProxy, setTestingProxy] = useState(false);
   const [updatingTrackers, setUpdatingTrackers] = useState(false);
   const [baseline, setBaseline] = useState<SettingsDraftSnapshot | null>(null);
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const autoOpenedFoldsRef = useRef<WeakSet<HTMLDetailsElement>>(new WeakSet());
 
   useEffect(() => {
     Promise.all([
@@ -90,7 +317,7 @@ export function Settings({
       if (dirCfg && typeof dirCfg.label === "string") setDir(dirCfg);
       if (ext && typeof ext.installed === "boolean") setExtractor(ext);
       if (store && typeof store.available_bytes === "number") setStorage(store);
-      setBaseline({
+      setBaseline(cloneSettingsSnapshot({
         settings,
         clipboard: enabled,
         quality: q,
@@ -98,9 +325,44 @@ export function Settings({
         completedHistory,
         proxyPasswordInput: "",
         clearProxyPwd: false,
-      });
+      }));
     }).catch(e => setError(message(e)));
   }, []);
+
+  const hasSearch = normalizeSearchTokens(searchQuery).length > 0;
+  const visibleBlockIds = getVisibleBlockIds(activeCategory, searchQuery, Boolean(value));
+  const showBlock = (id: SettingsBlockId) => isBlockVisible(id, activeCategory, searchQuery);
+  const showGroup = (id: SettingsGroupId) => shouldShowGroupHeader(id, activeCategory, searchQuery, Boolean(value));
+
+  useEffect(() => {
+    const container = bodyRef.current;
+    if (!container) return;
+    const autoOpened = autoOpenedFoldsRef.current;
+    const blocks = container.querySelectorAll<HTMLElement>(".settingsBlock");
+    if (hasSearch) {
+      blocks.forEach(block => {
+        const folds = block.querySelectorAll<HTMLDetailsElement>("details.settingsFold");
+        folds.forEach(fold => {
+          if (!block.hidden) {
+            if (!fold.open) {
+              fold.open = true;
+              autoOpened.add(fold);
+            }
+          } else if (autoOpened.has(fold)) {
+            fold.open = false;
+            autoOpened.delete(fold);
+          }
+        });
+      });
+    } else {
+      container.querySelectorAll<HTMLDetailsElement>("details.settingsFold").forEach(fold => {
+        if (autoOpened.has(fold)) {
+          fold.open = false;
+          autoOpened.delete(fold);
+        }
+      });
+    }
+  }, [hasSearch, searchQuery, value]);
 
   function patch<K extends keyof MobileAppSettings>(k: K, v: MobileAppSettings[K]) { setValue(s => ({ ...s, [k]: v })); }
   async function selectTheme(mode: ThemeMode) {
@@ -119,6 +381,11 @@ export function Settings({
       setMobileLocale(next);
       onNotify(settingsText("languageSaved"));
     });
+  }
+  function handleCategoryChange(next: SettingsCategoryId) {
+    setActiveCategory(next);
+    if (searchQuery) setSearchQuery("");
+    bodyRef.current?.closest(".mainPane")?.scrollTo({ top: 0, behavior: "auto" });
   }
   async function updateDirAutoSave(patchDir: Partial<Pick<DownloadDirConfig, "autoSaveOnComplete" | "autoCategorySubfolder">>) {
     const prev = dir;
@@ -183,7 +450,7 @@ export function Settings({
     if (tagsImported) await onTagsReload();
     if (workspaceApplied) await onSavedViewsReload?.();
     if (nextSettings) {
-      setBaseline(prev => ({
+      setBaseline(prev => cloneSettingsSnapshot({
         settings: nextSettings!,
         clipboard: nextClipboard,
         quality: nextQuality,
@@ -199,6 +466,20 @@ export function Settings({
     setExtractor({ installed: false, version: "", size_bytes: 0, total_bytes: 0 }); setConfirmClear(false);
     onNotify(res?.cleared_bytes ? text("cacheClearedSize", { size: bytes(res.cleared_bytes) }) : text("cacheCleared"));
   });
+  const resetDraft = () => {
+    if (!baseline || busy) return;
+    const restored = cloneSettingsSnapshot(baseline);
+    setValue(restored.settings);
+    setClipboard(restored.clipboard);
+    setQuality(restored.quality);
+    setDefaultCompletion(restored.defaultCompletion);
+    setHistoryDraft(restored.completedHistory);
+    setProxyPasswordInput("");
+    setClearProxyPwd(false);
+    setProxyResult(null);
+    setError("");
+    onNotify(text("changesReset"));
+  };
   const save = () => {
     if (!value) return;
     void runBusy(async () => {
@@ -217,7 +498,7 @@ export function Settings({
         await call("mobile_prefs_set", { default_completion_action: defaultCompletion });
       }
       onCompletedHistorySave(historyDraft);
-      setBaseline({
+      setBaseline(cloneSettingsSnapshot({
         settings: savedSettings,
         clipboard,
         quality,
@@ -225,7 +506,7 @@ export function Settings({
         completedHistory: historyDraft,
         proxyPasswordInput: "",
         clearProxyPwd: false,
-      });
+      }));
       onNotify(text("saved"));
     });
   };
@@ -247,6 +528,7 @@ export function Settings({
     proxyPasswordInput,
     clearProxyPwd,
   }) : 0;
+  const extractorBadge = formatExtractorSummary(extractor, text);
   const navRows = [
     { key: "about", tone: "tileTone-blue", icon: <Info />, title: text("about"), hint: text("aboutHint"),
       meta: hasUpdate ? <span className="updateTag">v{updateResult!.latest!.version}</span> : version ? `v${version}` : null,
@@ -264,163 +546,193 @@ export function Settings({
   ];
 
   return <section className="settingsPage" aria-label={text("settings")}>
-    <div className="settingsBody">
-      {hasUpdate && updateResult && <div className="aboutUpdateBanner" role="status">
-        <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>
-        <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{text("viewUpdate")}</button>
+    <SettingsWorkbenchBar
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      activeCategory={activeCategory}
+      onCategoryChange={handleCategoryChange}
+      matchCount={visibleBlockIds.length}
+      hasSearch={hasSearch}
+      text={text}
+    />
+    <div className="settingsBody" ref={bodyRef}>
+      {hasUpdate && updateResult && !hasSearch && (activeCategory === "all" || activeCategory === "storage") && (
+        <div className="aboutUpdateBanner" role="status">
+          <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>
+          <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{text("viewUpdate")}</button>
+        </div>
+      )}
+
+      {hasSearch && visibleBlockIds.length === 0 && <div className="settingsSearchEmpty" role="status">
+        <span className="settingsSearchEmptyIcon" aria-hidden="true"><Search /></span>
+        <strong>{text("searchEmptyTitle")}</strong>
+        <p>{text("searchEmptyHint")}</p>
+        <button type="button" onClick={() => setSearchQuery("")}>{text("clearSearch")}</button>
       </div>}
 
-      <div className="settingsCard settingsDashCard" aria-label={text("saveFolder")}>
-        <div className="between">
-          <div className="dirCardHead"><span className="settingsNavIcon tileTone-blue"><FolderCog /></span>
-            <div><h3>{text("saveFolder")}</h3><small className="subHint">{text(DIR_MODE_LABELS[dir.mode] ?? "dirPlatform")}</small></div></div>
-          <span className="aboutPill aboutPillAccent">{text(dir.mode === "saf_tree" ? "custom" : "default")}</span>
-        </div>
-        <div className="dirPathBox"><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
-        {storage && totalStorageBytes > 0 && <div className="settingsStorageBar" aria-hidden="true">
-          <i style={{ width: `${usedStoragePct}%` }} />
-        </div>}
-        {(appInfo || storage) && <div className="statsSummary" aria-label={text("stats")}>
-          <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("completedCount", { count: completedTotal })}</strong></div>
-          <div className="statCard"><small>{text("downloadedTotal")}</small><strong className="num">{bytes(downloadedTotal)}</strong></div>
-          <div className="statCard"><small>{text("available")}</small><strong className="num">{availBytes > 0 ? bytes(availBytes) : "—"}</strong></div>
-        </div>}
-        <div className="tools">
-          <button type="button" className="primary compactPrimary" disabled={busy} onClick={pickDownloadDir}><FolderOpen />{text("changeFolder")}</button>
-          <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}>{text("openFolder")}</button>
-          {dir.mode !== "default_downloads" && <button type="button" disabled={busy} onClick={resetDownloadDir}><RotateCcw />{text("resetFolder")}</button>}
-        </div>
-        <ToggleSwitch checked={dir.autoSaveOnComplete} disabled={busy} label={text("autoSave")}
-          hint={text("autoSaveHint")} onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
-        <ToggleSwitch checked={dir.autoCategorySubfolder} disabled={busy || !dir.autoSaveOnComplete} label={text("autoCategory")}
-          hint={text("autoCategoryHint")} onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
-      </div>
+      <SectionHeading groupId="storageTools" visible={showGroup("storageTools")} text={text} />
 
-      <div className="settingsNavList settingsTileGrid" aria-label={text("tools")}>
-        {navRows.map(row => <button key={row.key} type="button" className="settingsNavRow settingsToolTile" onClick={row.onClick}>
-          <span className={`settingsNavIcon ${row.tone}`}>{row.icon}</span>
-          <span className="settingsNavText">
-            <strong>{row.title}</strong>
-            <small className="subHint">{row.meta ?? row.hint}</small>
-          </span>
-        </button>)}
-      </div>
-
-    {value ? <>
-      <div className="settingsCard">
-        <h3>{text("appearance")}</h3>
-        <SegmentedSlider options={THEME_OPTIONS.map(option => ({ ...option, label: text(option.label) }))}
-          value={themeMode} onChange={m => void selectTheme(m)} variant="pill" role="radiogroup" ariaLabel={text("theme")} />
-        <label className="field">{text("language")}
-          <select aria-label={text("language")} value={language} disabled={busy} onChange={e => selectLanguage(e.target.value === "en" ? "en" : "zh-CN")}>
-            <option value="zh-CN">{text("languageChinese")}</option>
-            <option value="en">{text("languageEnglish")}</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="settingsCard">
-        <h3>{text("downloads")}</h3>
-        <ToggleSwitch checked={value.metered_auto_pause !== false} label={text("meteredPause")}
-          hint={text(online ? (metered ? "currentMetered" : "currentUnmetered") : "offline")} onChange={v => patch("metered_auto_pause", v)} />
-        <ToggleSwitch checked={clipboard} label={text("clipboard")} onChange={setClipboard} />
-        <ToggleSwitch checked={value.low_memory_mode === true} label={text("lowMemory")} hint={text("lowMemoryHint")} onChange={v => patch("low_memory_mode", v)} />
-        <ToggleSwitch checked={value.verify_after_download === true} label={text("verify")} hint={text("verifyHint")} onChange={v => patch("verify_after_download", v)} />
-        <ToggleSwitch checked={value.live_remux_mp4 !== false} label={text("remux")}
-          hint={text("remuxHint")} onChange={v => patch("live_remux_mp4", v)} />
-        <label className="field">{text("quality")}<select value={quality} onChange={e => setQuality(+e.target.value)}>
-          <option value="0">{text("bestQuality")}</option>{[2160, 1440, 1080, 720, 480, 360].map(q => <option key={q} value={q}>{text("preferQuality", { size: q })}</option>)}</select></label>
-        <label className="field">{text("mediaOpen")}
-          <select aria-label={text("mediaOpen")} value={value.open_file_action === "system" ? "system" : "builtin"} disabled={busy}
-            onChange={e => patch("open_file_action", e.target.value === "system" ? "system" : "builtin")}>
-            <option value="builtin">{text("mediaBuiltIn")}</option><option value="system">{text("mediaSystem")}</option>
-          </select>
-        </label>
-        <div className="pair">
-          <label className="field">{text("concurrency")}<select value={value.concurrent_downloads} onChange={e => patch("concurrent_downloads", +e.target.value)}>
-            {Array.from({ length: 16 }, (_, index) => index + 1).map(n => <option value={n} key={n}>{text("taskCount", { count: n })}</option>)}</select></label>
-          <label className="field">{text("perTaskConnections")}<select value={value.connections_per_download} onChange={e => patch("connections_per_download", +e.target.value)}>
-            {[1, 2, 4, 8, 16, 32].map(n => <option value={n} key={n}>{text("connectionCount", { count: n })}</option>)}</select></label>
-        </div>
-        <label className="field">{text("globalSpeedUnit")}<input aria-label={text("globalSpeed")} type="number" min="0" value={value.speed_limit_kbps}
-          onChange={e => patch("speed_limit_kbps", Math.max(0, +e.target.value))} /><small>{text("unlimitedHint")}</small></label>
-        <div className="presetRow" role="group" aria-label={text("speedPresets")}>
-          {SPEED_PRESETS.map(p => <button key={p.kbps} type="button"
-            className={"speedPresetBtn" + ((value.speed_limit_kbps ?? 0) === p.kbps ? " active" : "")}
-            aria-pressed={(value.speed_limit_kbps ?? 0) === p.kbps}
-            onClick={() => patch("speed_limit_kbps", p.kbps)}>{p.kbps === 0 ? text("unlimited") : p.label}</button>)}
-        </div>
-        <ScheduledBandwidthSettings value={value.scheduled_limit} onChange={schedule => patch("scheduled_limit", schedule)} />
-        <label className="field">{text("collision")}<select value={value.default_collision_policy}
-          onChange={e => patch("default_collision_policy", e.target.value as MobileAppSettings["default_collision_policy"])}>
-          <option value="rename">{text("rename")}</option><option value="skip">{text("skip")}</option><option value="overwrite">{text("overwrite")}</option></select></label>
-        <DefaultCompletionSettings value={defaultCompletion ?? "none"} disabled={busy || defaultCompletion === undefined}
-          onChange={setDefaultCompletion} />
-      </div>
-
-      <NotificationSettings value={value} patch={patch} />
-      <CompletedHistorySettings policy={historyDraft} onChange={setHistoryDraft} />
-      <BtSettings value={value} patch={patch} updating={updatingTrackers} onUpdate={() => void updateTrackers()} />
-      <DefaultRetrySettings value={value} patch={patch} />
-
-      <details className="settingsFold"><summary>{text("proxy")}</summary>
-        <label className="field">{text("downloadProxy")}<select value={value.proxy_mode || "system"} onChange={e => patch("proxy_mode", e.target.value as MobileAppSettings["proxy_mode"])}>
-          <option value="system">{text("themeSystem")}</option><option value="none">{text("direct")}</option><option value="manual">{text("manualProxy")}</option></select></label>
-        {value.proxy_mode === "manual" && <>
-          <label className="field">{text("proxyAddress")}<input autoCapitalize="none" placeholder={text("proxyUrl")}
-            value={value.proxy_url || ""} onChange={e => patch("proxy_url", e.target.value.trim())} /></label>
-          <div className="pair">
-            <label className="field">{text("proxyUser")}<input autoCapitalize="none" placeholder={text("optional")}
-              value={value.proxy_username || ""} onChange={e => patch("proxy_username", e.target.value)} /></label>
-            <label className="field">{text("proxyPassword")}<input type="password" autoComplete="new-password"
-              placeholder={text(value.proxy_has_password && !clearProxyPwd ? "passwordStored" : "passwordOptional")}
-              value={proxyPasswordInput} onChange={e => { setProxyPasswordInput(e.target.value); setClearProxyPwd(false); }} /></label>
+      <div className="settingsBlock" hidden={!showBlock("folder")}>
+        <div className="settingsCard settingsDashCard" aria-label={text("saveFolder")}>
+          <div className="between">
+            <div className="dirCardHead"><span className="settingsNavIcon tileTone-blue"><FolderCog /></span>
+              <div><h3>{text("saveFolder")}</h3><small className="subHint">{text(DIR_MODE_LABELS[dir.mode] ?? "dirPlatform")}</small></div></div>
+            <span className="aboutPill aboutPillAccent">{text(dir.mode === "saf_tree" ? "custom" : "default")}</span>
           </div>
-          {value.proxy_has_password && !clearProxyPwd && (
-            <button type="button" className="textBtn compactBtn" onClick={() => { setClearProxyPwd(true); setProxyPasswordInput(""); }}>{text("clearPassword")}</button>
-          )}
-        </>}
-        {value.proxy_mode === "manual" && <div className="tools"><button type="button" disabled={testingProxy || !value.proxy_url?.trim()} onClick={() => void testProxy()}><Wifi />{text(testingProxy ? "testingProxy" : "testProxy")}</button></div>}
-        {proxyResult && <p className={proxyResult.success ? "notice" : "error"}>
-          {proxyResult.success ? <>{text("proxyConnected", { ms: proxyResult.latency_ms })}{proxyResult.exit_ip && text("proxyExit", { ip: proxyResult.exit_ip })}</>
-            : text("proxyFailed", { error: proxyResult.error || text("timeout") })}</p>}
-      </details>
-
-      <details className="settingsFold"><summary>{text("extractor")}</summary>
-        <div className="extractorRow">
-          <div><strong>{text("extractor")}</strong>
-            <small className="subHint">{extractor?.installed ? text("extractorInstalled", { version: extractor.version, size: bytes(extractor.total_bytes || extractor.size_bytes) })
-              : text("extractorMissing")}</small></div>
-          {extractor?.installed && (!confirmClear
-            ? <button type="button" disabled={busy} onClick={() => setConfirmClear(true)}>{text("clearCache")}</button>
-            : <div className="tools"><button type="button" disabled={busy} onClick={() => setConfirmClear(false)}>{text("cancel")}</button>
-                <button type="button" className="dangerCompact" disabled={busy} onClick={clearExtractor}>{text("confirmClear")}</button></div>)}
+          <div className="dirPathBox"><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
+          {storage && totalStorageBytes > 0 && <div className="settingsStorageBar" aria-hidden="true">
+            <i style={{ width: `${usedStoragePct}%` }} />
+          </div>}
+          {(appInfo || storage) && <div className="statsSummary" aria-label={text("stats")}>
+            <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("completedCount", { count: completedTotal })}</strong></div>
+            <div className="statCard"><small>{text("downloadedTotal")}</small><strong className="num">{bytes(downloadedTotal)}</strong></div>
+            <div className="statCard"><small>{text("available")}</small><strong className="num">{availBytes > 0 ? bytes(availBytes) : "—"}</strong></div>
+          </div>}
+          <div className="tools">
+            <button type="button" className="primary compactPrimary" disabled={busy} onClick={pickDownloadDir}><FolderOpen />{text("changeFolder")}</button>
+            <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}>{text("openFolder")}</button>
+            {dir.mode !== "default_downloads" && <button type="button" disabled={busy} onClick={resetDownloadDir}><RotateCcw />{text("resetFolder")}</button>}
+          </div>
+          <div className="settingsToggleList">
+            <ToggleSwitch checked={dir.autoSaveOnComplete} disabled={busy} label={text("autoSave")}
+              hint={text("autoSaveHint")} onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
+            <ToggleSwitch checked={dir.autoCategorySubfolder} disabled={busy || !dir.autoSaveOnComplete} label={text("autoCategory")}
+              hint={text("autoCategoryHint")} onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
+          </div>
         </div>
-        <button type="button" className="textBtn compactBtn" onClick={() => onOpenSubPage("about")}>{text("supportMatrix")}</button>
-      </details>
-
-      <TagSettings tags={tags} busy={busy} runBusy={runBusy} onReload={onTagsReload} onNotify={onNotify} />
-
-      <TaskListSettings onNotify={onNotify} onReview={onReview} backRef={backupBackRef} />
-      <BackupSettings onChanged={refreshAfterRestore} onNotify={onNotify} onReview={onReview} backRef={backupBackRef} />
-
-      <div className="settingsCard">
-        <h3>{text("storage")}</h3>
-        {storage && <p className="storageMeta">{text("storageSummary", { used: bytes(storage.used_bytes), files: storage.file_count, available: bytes(storage.available_bytes) })}</p>}
-        <DownloadCacheSettings disabled={busy} onNotify={onNotify} onReview={onReview}
-          onCleared={() => { void call<StorageInfo>("storage_info").then(setStorage).catch(e => setError(message(e))); }} />
       </div>
-    </> : !error && <p className="empty">{text("loading")}</p>}
-    {error && <p className="error" role="alert">{error}</p>}
+
+      <div className="settingsBlock" hidden={!showBlock("tools")}>
+        <div className="settingsNavList settingsTileGrid" aria-label={text("tools")}>
+          {navRows.map(row => <button key={row.key} type="button" className="settingsNavRow settingsToolTile" onClick={row.onClick}>
+            <span className={`settingsNavIcon ${row.tone}`}>{row.icon}</span>
+            <span className="settingsNavText">
+              <strong>{row.title}</strong>
+              <small className="subHint">{row.meta ?? row.hint}</small>
+            </span>
+            <ChevronRight className="settingsTileChevron" aria-hidden="true" />
+          </button>)}
+        </div>
+      </div>
+
+      {value ? <>
+        <SectionHeading groupId="appearanceDownloads" visible={showGroup("appearanceDownloads")} text={text} />
+
+        <div className="settingsBlock" hidden={!showBlock("appearance")}>
+          <div className="settingsCard">
+            <h3>{text("appearance")}</h3>
+            <SegmentedSlider options={THEME_OPTIONS.map(option => ({ ...option, label: text(option.label) }))}
+              value={themeMode} onChange={m => void selectTheme(m)} variant="pill" role="radiogroup" ariaLabel={text("theme")} />
+            <label className="field fieldInline">{text("language")}<select aria-label={text("language")} value={language} disabled={busy}
+              onChange={e => selectLanguage(e.target.value === "en" ? "en" : "zh-CN")}>
+              <option value="zh-CN">{text("languageChinese")}</option>
+              <option value="en">{text("languageEnglish")}</option>
+            </select></label>
+          </div>
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("downloads")}>
+          <DownloadsSettingsCard
+            value={value} patch={patch} online={online} metered={metered}
+            clipboard={clipboard} onClipboardChange={setClipboard}
+            quality={quality} onQualityChange={setQuality}
+            defaultCompletion={defaultCompletion} onDefaultCompletionChange={setDefaultCompletion}
+            busy={busy} text={text}
+          />
+        </div>
+
+        <SectionHeading groupId="alertsArchive" visible={showGroup("alertsArchive")} text={text} />
+
+        <div className="settingsBlock" hidden={!showBlock("notifications")}>
+          <NotificationSettings value={value} patch={patch} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("archive")}>
+          <CompletedHistorySettings policy={historyDraft} onChange={setHistoryDraft} />
+        </div>
+
+        <SectionHeading groupId="networkBt" visible={showGroup("networkBt")} text={text} />
+
+        <div className="settingsBlock" hidden={!showBlock("bt")}>
+          <BtSettings value={value} patch={patch} updating={updatingTrackers} onUpdate={() => void updateTrackers()} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("proxy")}>
+          <ProxySettingsFold
+            value={value} patch={patch}
+            proxyPasswordInput={proxyPasswordInput}
+            onProxyPasswordChange={next => { setProxyPasswordInput(next); setClearProxyPwd(false); }}
+            clearProxyPwd={clearProxyPwd}
+            onClearProxyPwd={() => { setClearProxyPwd(true); setProxyPasswordInput(""); }}
+            testingProxy={testingProxy}
+            onTestProxy={() => void testProxy()}
+            proxyResult={proxyResult}
+            text={text}
+          />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("retry")}>
+          <DefaultRetrySettings value={value} patch={patch} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("extractor")}>
+          <details className="settingsFold">
+            <summary data-summary={extractorBadge.text} data-summary-tone={extractorBadge.tone}>{text("extractor")}</summary>
+            <div className="extractorRow">
+              <div><strong>{text("extractor")}</strong>
+                <small className="subHint">{extractor?.installed
+                  ? text("extractorInstalled", { version: extractor.version, size: bytes(extractor.total_bytes || extractor.size_bytes) })
+                  : text("extractorMissing")}</small></div>
+              {extractor?.installed && (!confirmClear
+                ? <button type="button" disabled={busy} onClick={() => setConfirmClear(true)}>{text("clearCache")}</button>
+                : <div className="tools"><button type="button" disabled={busy} onClick={() => setConfirmClear(false)}>{text("cancel")}</button>
+                    <button type="button" className="dangerCompact" disabled={busy} onClick={clearExtractor}>{text("confirmClear")}</button></div>)}
+            </div>
+            <button type="button" className="textBtn compactBtn" onClick={() => onOpenSubPage("about")}>{text("supportMatrix")}</button>
+          </details>
+        </div>
+
+        <SectionHeading groupId="tagsBackup" visible={showGroup("tagsBackup")} text={text} />
+
+        <div className="settingsBlock" hidden={!showBlock("tags")}>
+          <TagSettings tags={tags} busy={busy} runBusy={runBusy} onReload={onTagsReload} onNotify={onNotify} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("taskList")}>
+          <TaskListSettings onNotify={onNotify} onReview={onReview} backRef={backupBackRef} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("backup")}>
+          <BackupSettings onChanged={refreshAfterRestore} onNotify={onNotify} onReview={onReview} backRef={backupBackRef} />
+        </div>
+
+        <div className="settingsBlock" hidden={!showBlock("storageCache")}>
+          <div className="settingsCard">
+            <h3>{text("storage")}</h3>
+            {storage && <p className="storageMeta">{text("storageSummary", { used: bytes(storage.used_bytes), files: storage.file_count, available: bytes(storage.available_bytes) })}</p>}
+            <DownloadCacheSettings disabled={busy} onNotify={onNotify} onReview={onReview}
+              onCleared={() => { void call<StorageInfo>("storage_info").then(setStorage).catch(e => setError(message(e))); }} />
+          </div>
+        </div>
+      </> : !error && <p className="empty">{text("loading")}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
-    {value && <div className="settingsSaveBar" role="region" aria-label={text("save")}>
+    {value && <div className={"settingsSaveBar " + (unsavedCount > 0 ? "isDirty" : "isIdle")} role="region" aria-label={text("save")}>
       <span className={"settingsSaveStatus" + (unsavedCount > 0 ? " isDirty" : "")}>
         {unsavedCount > 0 && <i className="settingsDirtyDot" aria-hidden="true" />}
-        <span>{unsavedCount > 0 ? text("unsavedCount", { count: unsavedCount }) : text("settingsSynced")}</span>
+        {unsavedCount > 0 && <span className="settingsDirtyBadge" aria-hidden="true">{unsavedCount}</span>}
+        <span className="settingsSaveStatusText">
+          {unsavedCount > 0 ? text("unsavedCount", { count: unsavedCount }) : text("settingsSynced")}
+        </span>
       </span>
-      <button type="button" disabled={busy} className={"settingsSaveBtn" + (unsavedCount > 0 ? " primary isDirty" : "")} onClick={save}>
-        <Save /><span>{text("save")}</span>
-      </button>
+      <div className="settingsSaveActions">
+        {unsavedCount > 0 && <button type="button" disabled={busy} className="settingsResetBtn" onClick={resetDraft}>
+          <RotateCcw aria-hidden="true" /><span>{text("resetChanges")}</span>
+        </button>}
+        <button type="button" disabled={busy} className={"settingsSaveBtn" + (unsavedCount > 0 ? " primary isDirty" : "")} onClick={save}>
+          <Save aria-hidden="true" /><span>{text("save")}</span>
+        </button>
+      </div>
     </div>}
   </section>;
 }

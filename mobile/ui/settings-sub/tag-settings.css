@@ -1,3 +1,6 @@
+.tagCreateRow { flex-wrap: wrap; align-items: center; }
+.tagCreateRow > input { flex: 1 1 130px; min-width: 0; }
+.tagCreateRow > button { flex-shrink: 0; min-height: 36px; padding: 6px 11px; font-size: 13px; }
 .tagColorOptions { align-items: center; flex-wrap: wrap; }
 .tagColorOptions > .colorSwatch { width: 40px; height: 40px; min-height: 40px; padding: 5px; background-clip: content-box; }
 .tagColorOptions > input[type="color"] { width: 40px; height: 40px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }

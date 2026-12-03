@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { call, type Tag } from "../bridge";
 import { DEFAULT_TAG_COLOR, TagColorPicker } from "./TagColorPicker";
+import { formatTagsSummary } from "../settings-workbench";
 
 export function TagSettings({ tags, busy, runBusy, onReload, onNotify }: {
   tags: Tag[];
@@ -42,7 +43,8 @@ export function TagSettings({ tags, busy, runBusy, onReload, onNotify }: {
   });
 
   const inputLabel = text(edit ? "editTagName" : "newTagName");
-  return <details className="settingsFold"><summary>{text("tags", { count: tags.length })}</summary>
+  const tagBadge = formatTagsSummary(tags.length, text);
+  return <details className="settingsFold"><summary data-summary={tagBadge.text} data-summary-tone={tagBadge.tone}>{text("tags", { count: tags.length })}</summary>
     <form className="tagCreateRow" onSubmit={event => { event.preventDefault(); save(); }}>
       <input ref={input} value={active.name} maxLength={48} disabled={busy} onChange={e => update({ name: e.target.value })}
         placeholder={inputLabel} aria-label={inputLabel} />

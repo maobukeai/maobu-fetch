@@ -76,7 +76,7 @@ export function TaskListSettings({ onNotify, onReview, backRef }: {
   });
 
   return <details className="settingsFold" aria-busy={busy}>
-    <summary>{text("taskList")}</summary>
+    <summary data-summary={text("summaryTaskList")}>{text("taskList")}</summary>
     <p className="muted">{text("taskListHint")}</p>
     <div className="tools">
       <button type="button" disabled={busy} onClick={exportTasks}><Download />{text("exportTaskList")}</button>

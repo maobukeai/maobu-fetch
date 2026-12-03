@@ -5,6 +5,7 @@ import { call, message } from "../bridge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { Sheet } from "../Sheet";
 import { mergeClientWorkspace, snapshotClientWorkspace, type ClientWorkspace, type PortableMobilePrefs } from "./backupClientWorkspace";
+import { formatBackupSummary } from "../settings-workbench";
 
 type Preview = {
   has_settings: boolean; tag_count: number; task_count: number;
@@ -128,7 +129,8 @@ export function BackupSettings({ onChanged, onNotify, onReview, backRef }: {
       : <button type="button" className="primary" disabled={busy || !importPassword} onClick={unlockBackup}>{text("unlockPreview")}</button>}
   </div>;
 
-  return <details className="settingsFold"><summary>{text("backup")}</summary>
+  const backupBadge = formatBackupSummary(protect, text);
+  return <details className="settingsFold"><summary data-summary={backupBadge.text} data-summary-tone={backupBadge.tone}>{text("backup")}</summary>
     <p className="muted">{text("backupHint")}</p>
     <ToggleSwitch checked={protect} disabled={busy} label={text("backupProtect")} hint={text("backupProtectHint")}
       onChange={value => { setProtect(value); setExportPassword(""); setConfirmPassword(""); setExportRecentUrls(false); }} />

@@ -2,6 +2,7 @@ import { useSettingsText } from "../settings-text";
 import { useEffect, useState } from "react";
 import { call, message, type MobileAppSettings } from "../bridge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { formatNotificationSummary } from "../settings-workbench";
 
 type Channel = "completed" | "failed";
 type ChannelAccess = "enabled" | "blocked" | "not_created";
@@ -63,14 +64,17 @@ export function NotificationSettings({ value, patch }: {
     finally { setOpening(false); }
   }
 
-  return <details className="settingsFold"><summary>{text("notifications")}</summary>
-    <ToggleSwitch checked={enabled} label={text("showNotification")} onChange={next => patch("notifications", next)} />
-    <ToggleSwitch checked={complete} disabled={!enabled} label={text("completedNotification")} onChange={next => patch("notify_on_complete", next)} />
-    <ToggleSwitch checked={value.notify_sound_enabled ?? value.completion_sound_enabled ?? true} disabled={!enabled || !complete}
-      label={text("completedSound")} onChange={next => patch("notify_sound_enabled", next)} />
-    <ToggleSwitch checked={failure} disabled={!enabled} label={text("failedNotification")} onChange={next => patch("notify_on_failure", next)} />
-    <ToggleSwitch checked={value.notify_failure_sound_enabled === true} disabled={!enabled || !failure}
-      label={text("failedSound")} onChange={next => patch("notify_failure_sound_enabled", next)} />
+  const notifyBadge = formatNotificationSummary(value, text);
+  return <details className="settingsFold"><summary data-summary={notifyBadge.text} data-summary-tone={notifyBadge.tone}>{text("notifications")}</summary>
+    <div className="settingsToggleList">
+      <ToggleSwitch checked={enabled} label={text("showNotification")} onChange={next => patch("notifications", next)} />
+      <ToggleSwitch checked={complete} disabled={!enabled} label={text("completedNotification")} onChange={next => patch("notify_on_complete", next)} />
+      <ToggleSwitch checked={value.notify_sound_enabled ?? value.completion_sound_enabled ?? true} disabled={!enabled || !complete}
+        label={text("completedSound")} onChange={next => patch("notify_sound_enabled", next)} />
+      <ToggleSwitch checked={failure} disabled={!enabled} label={text("failedNotification")} onChange={next => patch("notify_on_failure", next)} />
+      <ToggleSwitch checked={value.notify_failure_sound_enabled === true} disabled={!enabled || !failure}
+        label={text("failedSound")} onChange={next => patch("notify_failure_sound_enabled", next)} />
+    </div>
     <div className="field" role="group" aria-label={text("systemNotificationStatus")}>
       <p className="mutedSmall" role="status">
         {text(readFailed ? "notificationUnavailable" : !access ? "notificationLoading"

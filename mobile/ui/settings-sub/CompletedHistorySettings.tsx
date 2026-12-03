@@ -1,13 +1,15 @@
 import { useSettingsText } from "../settings-text";
 import { MAX_HISTORY_DAYS, MAX_VISIBLE_COMPLETED, type CompletedHistoryPolicy } from "../completed-history";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { formatArchiveSummary } from "../settings-workbench";
 
 export function CompletedHistorySettings({ policy, onChange }: {
   policy: CompletedHistoryPolicy;
   onChange: (next: CompletedHistoryPolicy) => void;
 }) {
   const text = useSettingsText();
-  return <details className="settingsFold"><summary>{text("archive")}</summary>
+  const archiveBadge = formatArchiveSummary(policy, text);
+  return <details className="settingsFold"><summary data-summary={archiveBadge.text} data-summary-tone={archiveBadge.tone}>{text("archive")}</summary>
     <ToggleSwitch checked={policy.enabled} label={text("autoArchive")} hint={text("autoArchiveHint")}
       onChange={enabled => onChange({ ...policy, enabled })} />
     {policy.enabled && <div className="pair">

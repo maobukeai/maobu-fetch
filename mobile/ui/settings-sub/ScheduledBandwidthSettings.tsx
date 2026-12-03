@@ -25,7 +25,7 @@ export function ScheduledBandwidthSettings({ value, onChange }: {
     const [hours, minutes] = clock.split(":").map(Number);
     onChange({ ...schedule, [field]: hours * 60 + minutes });
   };
-  return <>
+  return <div className="settingsScheduleWrap">
     <ToggleSwitch checked={schedule.enabled} label={text("scheduleSpeed")} onChange={enabled => onChange({ ...schedule, enabled })} />
     {schedule.enabled && <>
       <div className="pair">
@@ -42,5 +42,5 @@ export function ScheduledBandwidthSettings({ value, onChange }: {
         <small>{text("scheduleSpeedHint")}</small>
       </label>
     </>}
-  </>;
+  </div>;
 }

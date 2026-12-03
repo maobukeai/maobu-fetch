@@ -41,6 +41,20 @@ export interface SettingsDraftSnapshot {
   clearProxyPwd: boolean;
 }
 
+/** Deep-clone a settings draft snapshot so baseline and active draft never alias nested objects. */
+export function cloneSettingsSnapshot(snapshot: SettingsDraftSnapshot): SettingsDraftSnapshot {
+  const settings: MobileAppSettings = {
+    ...snapshot.settings,
+    ...(snapshot.settings.scheduled_limit ? { scheduled_limit: { ...snapshot.settings.scheduled_limit } } : {}),
+    ...(snapshot.settings.default_retry_policy ? { default_retry_policy: { ...snapshot.settings.default_retry_policy } } : {}),
+  };
+  return {
+    ...snapshot,
+    settings,
+    completedHistory: { ...snapshot.completedHistory },
+  };
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a == null || b == null) return false;
