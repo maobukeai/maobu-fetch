@@ -256,5 +256,9 @@
   "summary.hint": "支持 HTTP / 磁力 / 批量",
   "summary.connections": "{count} 线程",
   "summary.defaultConnections": "默认线程",
-  "summary.selectedFiles": "已选 {count} 项"
+  "summary.selectedFiles": "已选 {count} 项",
+  "curl.parsedHeaders": "已自动解析 cURL 请求头（{count} 项）",
+  "curl.parsedUrl": "已自动提取 cURL 下载链接",
+  "curl.inspectAdvanced": "查看高级",
+  "cleanLinks.action": "提取纯净链接（{count} 条）"
 }

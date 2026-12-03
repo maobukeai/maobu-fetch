@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Check, Copy, ShieldCheck } from "lucide-react";
-import type { DownloadTask } from "./bridge";
+import { Bookmark, Check, ClipboardPaste, Copy, SearchCheck, ShieldCheck, X } from "lucide-react";
+import { call, type DownloadTask } from "./bridge";
+import { compareTaskHash } from "./curl-parser";
 import { bytes } from "./model";
 import { useTaskDetailText, type TaskDetailText } from "./task-detail-text";
 import { ALLOWED_CONNECTIONS } from "./settings-sub/category-templates-model";
@@ -56,11 +57,18 @@ export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
 }) {
   const detailText = useTaskDetailText();
   const [copied, setCopied] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [expectedInput, setExpectedInput] = useState("");
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
   }, []);
+
+  useEffect(() => {
+    setCompareOpen(false);
+    setExpectedInput("");
+  }, [task.id]);
 
   if (task.task_kind === "bt") return null;
   const digest = task.checksum_sha256;
@@ -69,8 +77,10 @@ export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
   const verifiedOutput = task.status === "completed" || (task.status === "failed" && task.completed_at != null);
   if (!digest && !verifiedOutput && !verifying) return null;
 
+  const canCompare = task.status === "completed";
   const expected = normalizedDigest(task.expected_checksum);
   const matched = Boolean(digest && expected && normalizedDigest(digest) === expected);
+  const comparison = compareTaskHash(digest, expectedInput);
 
   function triggerCopy() {
     if (!digest) return;
@@ -78,6 +88,15 @@ export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
     setCopied(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  }
+
+  async function pasteExpectedHash() {
+    try {
+      const text = await call<string>("clipboard");
+      if (text) setExpectedInput(text.trim());
+    } catch {
+      // Ignore clipboard permission/empty failures; user can still paste directly into input.
+    }
   }
 
   return (
@@ -119,7 +138,79 @@ export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
               {verifying ? detailText("file.verifying") : digest ? detailText("file.verifyAgain") : detailText("file.verify")}
             </button>
           )}
+          {canCompare && (
+            <button
+              type="button"
+              className={"miniBtn" + (compareOpen ? " isCompareOpen" : "")}
+              aria-expanded={compareOpen}
+              onClick={() => setCompareOpen(open => !open)}
+            >
+              <SearchCheck size={13} aria-hidden="true" />
+              {detailText("file.compareHash")}
+            </button>
+          )}
         </div>
+        {canCompare && compareOpen && (
+          <div className="checksumCompareBox">
+            <div className="checksumCompareInputRow">
+              <input
+                type="text"
+                className="checksumCompareInput"
+                aria-label={detailText("file.compareHashInput")}
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                value={expectedInput}
+                onChange={event => setExpectedInput(event.target.value)}
+                placeholder={detailText("file.compareHashHint")}
+              />
+              {expectedInput ? (
+                <button
+                  type="button"
+                  className="checksumCompareToolBtn"
+                  aria-label={detailText("file.clearCompare")}
+                  onClick={() => setExpectedInput("")}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="checksumCompareToolBtn"
+                  aria-label={detailText("refresh.paste")}
+                  onClick={() => void pasteExpectedHash()}
+                >
+                  <ClipboardPaste size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <div className="checksumCompareStatus" role="status">
+              {comparison.state === "matched" && (
+                <span className="checksumStatusPill isMatched">{detailText("file.compareMatched")}</span>
+              )}
+              {comparison.state === "mismatch" && (
+                <span className="checksumStatusPill isMismatch">{detailText("file.compareMismatch")}</span>
+              )}
+              {comparison.state === "algo-mismatch" && (
+                <span className="checksumStatusPill isMuted">
+                  {detailText("file.compareAlgoMismatch", {
+                    expected: comparison.algorithm ?? "",
+                    actual: digest ? digestLabel(digest, detailText) : "",
+                  })}
+                </span>
+              )}
+              {comparison.state === "invalid" && (
+                <span className="checksumStatusPill isMuted">{detailText("file.compareInvalid")}</span>
+              )}
+              {comparison.state === "idle" && expectedInput.trim() && !digest && (
+                <span className="checksumStatusPill isMuted">{detailText("file.compareNeedVerify")}</span>
+              )}
+              {comparison.state === "idle" && !expectedInput.trim() && (
+                <span className="checksumCompareHint">{detailText("file.compareReadyHint")}</span>
+              )}
+            </div>
+          </div>
+        )}
       </dd>
     </div>
   );

@@ -15,3 +15,142 @@
 .taskTemplateForm .facts > div:last-child {
   border-bottom: 0;
 }
+
+/* TaskRefreshSection cURL auto-extraction badge */
+.taskRefreshCurlBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ok) 32%, var(--line));
+  background: var(--okSoft);
+  color: var(--ok);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.taskRefreshCurlBadge svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.taskRefreshCurlBadge span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Interactive Checksum Comparator inside TaskIntegrityRow */
+.checksumFactActions .miniBtn.isCompareOpen {
+  background: var(--blueSoft);
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--line));
+  color: var(--blue);
+}
+
+.checksumCompareBox {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-sizing: border-box;
+}
+
+.checksumCompareInputRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.checksumCompareInput {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--page);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.checksumCompareInput:focus {
+  border-color: var(--blue);
+}
+
+.checksumCompareToolBtn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.checksumCompareToolBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.checksumCompareStatus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.checksumStatusPill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.checksumStatusPill.isMatched {
+  background: var(--okSoft);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 32%, transparent);
+}
+
+.checksumStatusPill.isMismatch {
+  background: var(--badSoft);
+  color: var(--bad);
+  border: 1px solid color-mix(in srgb, var(--bad) 32%, transparent);
+}
+
+.checksumStatusPill.isMuted {
+  background: var(--soft);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+
+.checksumCompareHint {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -530,7 +530,7 @@ export function TaskDetail({
           <dd>{t.active_connections > 0 ? detailText("detail.activeConnections", { active: t.active_connections, total: t.connection_count || t.active_connections })
             : detailText("detail.connectionCount", { count: t.connection_count })}</dd></div>}
         {bt && <BtTaskFacts task={t} onCopyHash={(label, hash, success) => void copy(label, hash, success)} />}
-        <TaskIntegrityRow task={t} busy={busy} onVerify={() => void act("task_verify", {}, detailText("detail.verified"))}
+        <TaskIntegrityRow key={`integrity:${t.id}`} task={t} busy={busy} onVerify={() => void act("task_verify", {}, detailText("detail.verified"))}
           onCopy={(label, digest) => void copy(label, digest, detailText("detail.copiedNamed", { label }))} />
         </dl>
       </div>

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, KeyRound, Layers, Link2, LoaderCircle,
-  SearchCheck, SlidersHorizontal, X,
+  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, KeyRound, Layers, Link2, ListFilter, LoaderCircle,
+  SearchCheck, SlidersHorizontal, Terminal, X,
 } from "lucide-react";
 import {
   call, message,
@@ -26,6 +26,7 @@ import { PageLinkSelection } from "./PageLinkSelection";
 import { canReadPageLinks, parsePageFileLinks, type PageFileLinks } from "./page-file-links";
 import { composerHeaders, mobilePriorities, sameComposerOrigin } from "./composer-options";
 import { ComposerError, useComposerText } from "./composer-text";
+import { extractCleanLinksFromMixedText, hasMixedLinksNoise, parseMobileCurlCommand } from "./curl-parser";
 import { extractSharePasscode } from "./share-passcode";
 import { nextPresetStart } from "./template-schedule";
 import { MOBILE_COMPLETION_OPTIONS, normalizeMobileCompletionAction, type MobileCompletionAction } from "./completion-action";
@@ -54,9 +55,11 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   waitingShares: number;
 }) {
   const tr = useComposerText();
-  const initialText = input.text || "";
+  const initialRawText = input.text || "";
+  const initialCurl = parseMobileCurlCommand(initialRawText);
+  const initialText = initialCurl ? initialCurl.url : initialRawText;
   const initialPrimaryUrl = links(initialText)[0] || "";
-  const initialDetectedCode = extractSharePasscode(initialText, initialPrimaryUrl);
+  const initialDetectedCode = extractSharePasscode(initialRawText, initialPrimaryUrl);
   const [text, setText] = useState(initialText);
   const [mode, setMode] = useState("auto");
   const [name, setName] = useState("");
@@ -72,10 +75,13 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const [collision, setCollision] = useState<"" | CollisionPolicy>("");
   const [checksum, setChecksum] = useState("");
   const [schedule, setSchedule] = useState("");
-  const [headerReferer, setHeaderReferer] = useState("");
-  const [headerUa, setHeaderUa] = useState("");
-  const [headerCookie, setHeaderCookie] = useState("");
-  const [headerAuthorization, setHeaderAuthorization] = useState("");
+  const [headerReferer, setHeaderReferer] = useState(initialCurl?.referer || "");
+  const [headerUa, setHeaderUa] = useState(initialCurl?.userAgent || "");
+  const [headerCookie, setHeaderCookie] = useState(initialCurl?.cookie || "");
+  const [headerAuthorization, setHeaderAuthorization] = useState(initialCurl?.authorization || "");
+  const [curlParsed, setCurlParsed] = useState<{ headerCount: number } | null>(
+    initialCurl ? { headerCount: initialCurl.headerCount } : null,
+  );
   const [defaultCompletionAction, setDefaultCompletionAction] = useState<MobileCompletionAction | null>(null);
   const [completionOverride, setCompletionOverride] = useState<MobileCompletionAction>();
   const [globalDir, setGlobalDir] = useState<DownloadDirConfig | null>(null);
@@ -186,19 +192,32 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     codeEditedManually.current = value.trim().length > 0;
     setCode(value);
   }
-  function changeText(value: string, explicitLinks?: string[]) {
+  function changeText(value: string, explicitLinks?: string[], preservePasscode?: string) {
     resumeAfterLogin.current = false;
     media.reset();
     invalidatePrecheck();
-    const nextUrls = explicitLinks ?? links(value);
+    const parsedCurl = explicitLinks ? null : parseMobileCurlCommand(value);
+    const effectiveValue = parsedCurl ? parsedCurl.url : value;
+    const nextUrls = explicitLinks ?? links(effectiveValue);
     const prevPrimary = urls[0] || "";
     const nextPrimary = nextUrls[0] || "";
-    if (prevPrimary && !sameComposerOrigin(prevPrimary, nextPrimary)) {
-      setHeaderCookie("");
-      setHeaderAuthorization("");
-      setHeaderReferer("");
+    if (parsedCurl) {
+      setHeaderReferer(parsedCurl.referer);
+      setHeaderUa(parsedCurl.userAgent);
+      setHeaderCookie(parsedCurl.cookie);
+      setHeaderAuthorization(parsedCurl.authorization);
+      setCurlParsed({ headerCount: parsedCurl.headerCount });
+    } else {
+      setCurlParsed(null);
+      if (prevPrimary && !sameComposerOrigin(prevPrimary, nextPrimary)) {
+        setHeaderCookie("");
+        setHeaderAuthorization("");
+        setHeaderReferer("");
+      }
     }
-    const detected = explicitLinks ? "" : extractSharePasscode(value, nextPrimary);
+    const detected = explicitLinks
+      ? ""
+      : (extractSharePasscode(effectiveValue, nextPrimary) || preservePasscode || "");
     if (nextPrimary) {
       const priorPrimary = lastPrimaryUrlRef.current;
       const isPrefixOfPrior = Boolean(priorPrimary && priorPrimary.startsWith(nextPrimary));
@@ -221,9 +240,22 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       setCode("");
       setAutoDetectedCode("");
     }
-    setText(value);
+    setText(effectiveValue);
     setExactLinks(explicitLinks);
     setError("");
+  }
+  const cleanMixedLinks = useMemo(
+    () => (exactLinks ? [] : extractCleanLinksFromMixedText(text)),
+    [exactLinks, text],
+  );
+  const showExtractCleanLinks = useMemo(
+    () => !exactLinks && hasMixedLinksNoise(text, cleanMixedLinks),
+    [exactLinks, text, cleanMixedLinks],
+  );
+  function handleExtractCleanLinks() {
+    if (cleanMixedLinks.length < 2) return;
+    const preservedCode = code.trim() || extractSharePasscode(text, cleanMixedLinks[0]);
+    changeText(cleanMixedLinks.join("\n"), undefined, preservedCode);
   }
   async function extractFromPage() {
     const response = await call<{ links?: unknown; truncated?: boolean } | null>("page_extract_links", { url: urls[0] });
@@ -275,6 +307,7 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   }
   function applyTemplate(tpl: MobileTaskTemplate) {
     invalidatePrecheck();
+    setCurlParsed(null);
     setActiveTpl(tpl.id);
     setConnections(tpl.connections ? String(tpl.connections) : "");
     setLimit(tpl.speed_limit_kbps ? String(tpl.speed_limit_kbps) : "");
@@ -570,6 +603,41 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
           </div>
           <textarea id="composer-url-input" aria-label={tr("input")} autoCapitalize="none" spellCheck={false} value={text} disabled={busy}
             onChange={e => changeText(e.target.value)} placeholder={tr("placeholder")} rows={media.view ? 2 : 3} />
+          {(curlParsed || showExtractCleanLinks) && (
+            <div className="composerSmartBar">
+              {curlParsed && (
+                <div className="composerSmartBadge" role="status">
+                  <Terminal size={13} aria-hidden="true" />
+                  <span className="composerSmartText">
+                    {curlParsed.headerCount > 0
+                      ? tr("curl.parsedHeaders", { count: curlParsed.headerCount })
+                      : tr("curl.parsedUrl")}
+                  </span>
+                  {curlParsed.headerCount > 0 && !sel && !allBt && !telegramFlow && (
+                    <button
+                      type="button"
+                      className="composerSmartInspectBtn"
+                      disabled={busy}
+                      onClick={() => switchTab("adv")}
+                    >
+                      {tr("curl.inspectAdvanced")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {showExtractCleanLinks && (
+                <button
+                  type="button"
+                  className="composerSmartPill"
+                  disabled={busy}
+                  onClick={handleExtractCleanLinks}
+                >
+                  <ListFilter size={13} aria-hidden="true" />
+                  <span>{tr("cleanLinks.action", { count: cleanMixedLinks.length })}</span>
+                </button>
+              )}
+            </div>
+          )}
           <div className="tools composerQuickTools">
             <button disabled={busy} onClick={() => void work(async () => {
               const value = await call<string>("clipboard"); if (!value) throw new ComposerError("error.emptyClipboard");

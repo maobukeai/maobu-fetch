@@ -256,5 +256,9 @@
   "summary.hint": "HTTP / magnet / batch",
   "summary.connections": "{count} conn",
   "summary.defaultConnections": "Default conn",
-  "summary.selectedFiles": "{count} selected"
+  "summary.selectedFiles": "{count} selected",
+  "curl.parsedHeaders": "Parsed cURL headers ({count})",
+  "curl.parsedUrl": "Extracted URL from cURL",
+  "curl.inspectAdvanced": "Inspect",
+  "cleanLinks.action": "Extract clean links ({count})"
 }
