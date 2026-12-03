@@ -43,6 +43,8 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.14.0'
     // The verifier AAR is Kotlin and its embedded POM omits the runtime.
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
+    // Apache-2.0 pure Java offline QR decoder (only QRCodeReader is referenced; R8 strips unused formats).
+    implementation 'com.google.zxing:core:3.5.3'
 }
 
 android {

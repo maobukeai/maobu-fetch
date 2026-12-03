@@ -18,7 +18,7 @@ import {
   type DownloadPreview, type NativeFitMode, type NativePlayerStateEvent,
 } from "./native-player";
 import { usePlayerStageGestures } from "./player-gestures";
-import { PlayerBottomBar, PlayerTopBar } from "./PlayerControls";
+import { PlayerBottomBar, PlayerRightRail, PlayerTopBar, type PopoverOrigin } from "./PlayerControls";
 import { PlayerDrawers, type PlayerDrawer } from "./PlayerDrawers";
 import { PlayerStage } from "./PlayerStage";
 import { PlayerSkipToast } from "./PlayerSkipToast";
@@ -80,6 +80,8 @@ export function MobilePlayerView({
   const [isLandscape, setIsLandscape] = useState<boolean>(readViewportLandscape);
   const [isPip, setIsPip] = useState(false);
   const [drawer, setDrawer] = useState<PlayerDrawer>(null);
+  const [drawerOrigin, setDrawerOrigin] = useState<PopoverOrigin>("dock");
+  const [screenLocked, setScreenLocked] = useState(false);
   const [subtitleAppearance, setSubtitleAppearance] = useState(loadSubtitleAppearance);
   const [skipConfig, setSkipConfig] = useState<SkipIntroOutroConfig>(() => loadSkipConfig());
   const [chapterMatch, setChapterMatch] = useState<ChapterMatch | null>(null);
@@ -137,7 +139,7 @@ export function MobilePlayerView({
     const unsubPip = subscribePipChanged(({ active }) => {
       pipActive.current = active;
       setIsPip(active);
-      if (active) { clearNotice(); setDrawer(null); setVolumeOpen(false); }
+      if (active) { clearNotice(); setDrawer(null); setVolumeOpen(false); setScreenLocked(false); }
       else if (deferredRateFeedback.current) {
         showToast(deferredRateFeedback.current, true);
         deferredRateFeedback.current = "";
@@ -327,7 +329,7 @@ export function MobilePlayerView({
     clearNotice();
     setPlaying(false); setCurrentTime(0); setDuration(0); setNativeSeeking(false);
     setNativeResuming(false);
-    setChapterMatch(null); setVolumeOpen(false); setDraggingTime(null);
+    setChapterMatch(null); setVolumeOpen(false); setScreenLocked(false); setDraggingTime(null);
     restoredPosRef.current = false; endedHandledRef.current = false;
   }, [clearNotice, currentKey, current.file_name, downloadPreview]);
   useLayoutEffect(() => { if (drawer) stopOutro(true); }, [drawer, stopOutro]);
@@ -374,18 +376,55 @@ export function MobilePlayerView({
     setControlsVisible(true);
   }, [nativeResuming, playing, showToast, stopOutro]);
 
+  const toggleDrawer = useCallback((next: PlayerDrawer, origin: PopoverOrigin = "dock") => {
+    setVolumeOpen(false);
+    setControlsVisible(true);
+    setDrawer(cur => {
+      if (next && cur === next && drawerOrigin === origin) return null;
+      setDrawerOrigin(origin);
+      return next;
+    });
+  }, [drawerOrigin]);
+
+  const toggleScreenLock = useCallback(() => {
+    setScreenLocked(locked => {
+      const next = !locked;
+      if (next) {
+        setDrawer(null);
+        setVolumeOpen(false);
+        showToast(mediaText("player.screenLocked"));
+      } else {
+        showToast(mediaText("player.screenUnlocked"));
+      }
+      setControlsVisible(true);
+      return next;
+    });
+  }, [showToast]);
+
   const gestures = usePlayerStageGestures({
-    stageRef, disabled: mediaInfo?.kind === "audio" || Boolean(loadError),
+    stageRef, disabled: mediaInfo?.kind === "audio" || Boolean(loadError) || screenLocked,
     currentTime, duration, brightness, volumePct, muted,
     onDraggingTime: updateScrubbing, onCommitSeek: seekManually, onBrightnessChange: setBrightness,
     onVolumeChange: next => { setVolumePct(next); setMuted(next === 0); },
     onTogglePlay: togglePlay,
-    onToggleControls: () => { if (volumeOpen) setVolumeOpen(false); else setControlsVisible(v => !v); },
+    onToggleControls: () => {
+      if (screenLocked) {
+        setControlsVisible(v => {
+          const next = !v;
+          if (next) showToast(mediaText("player.screenLocked"));
+          return next;
+        });
+        return;
+      }
+      if (volumeOpen) setVolumeOpen(false);
+      else setControlsVisible(v => !v);
+    },
   });
 
   useEffect(() => {
     const previous = window.maobuBack;
     window.maobuBack = () => {
+      if (screenLocked) { toggleScreenLock(); return true; }
       if (volumeOpen) { setVolumeOpen(false); return true; }
       if (drawer) { setDrawer(null); return true; }
       if (isFullscreen) {
@@ -397,7 +436,7 @@ export function MobilePlayerView({
       return true;
     };
     return () => { window.maobuBack = previous; };
-  }, [drawer, volumeOpen, isFullscreen, handleExit]);
+  }, [screenLocked, toggleScreenLock, drawer, volumeOpen, isFullscreen, handleExit]);
 
   useEffect(() => {
     window.clearTimeout(hideTimer.current);
@@ -463,7 +502,7 @@ export function MobilePlayerView({
 
   const enterPip = useCallback(() => {
     clearNotice();
-    setDrawer(null); setVolumeOpen(false);
+    setDrawer(null); setVolumeOpen(false); setScreenLocked(false);
     void nativePlayerEnterPip().catch(err => showToast(err instanceof Error ? err.message : mediaText("player.pipUnavailable")));
   }, [clearNotice, showToast]);
 
@@ -492,16 +531,15 @@ export function MobilePlayerView({
   return (
     <div
       ref={rootRef}
-      className={`mpOverlay${isNative ? " native-player-active" : ""}${landscapeLayout ? " isLandscape" : ""}${isPip ? " isPip" : ""}${controlsVisible ? "" : " controlsHidden"}`}
+      className={`mpOverlay${isNative ? " native-player-active" : ""}${landscapeLayout ? " isLandscape" : ""}${isPip ? " isPip" : ""}${screenLocked ? " screenLocked" : ""}${controlsVisible ? "" : " controlsHidden"}`}
       role="dialog"
       aria-label={viewText("player.dialog")}
     >
       <PlayerTopBar
-        current={current} currentIndex={currentIndex} queueLength={queue.length} canOpenQueue={canOpenQueue}
-        hasActiveSub={!!activeSubId} skipEnabled={skipConfig.enabled}
-        isNativeHw={isNative} isLandscape={landscapeLayout} fit={fit}
-        onToggleFit={toggleFit} onEnterPip={isNative ? enterPip : undefined}
-        onBack={handleExit} onOpenDrawer={d => { setVolumeOpen(false); setDrawer(d); }}
+        current={current} currentIndex={currentIndex} queueLength={queue.length}
+        isNativeHw={isNative} activeDrawer={drawer}
+        onEnterPip={isNative ? enterPip : undefined}
+        onBack={handleExit} onOpenDrawer={toggleDrawer}
       />
 
       <PlayerStage
@@ -511,7 +549,7 @@ export function MobilePlayerView({
         toastAboveDock={Boolean(notice && toast?.priority)}
         gestureHud={gestures.gestureHud} loadError={loadError}
         activeCue={drawer === "subtitle" ? "" : activeCue} subtitleAppearance={subtitleAppearance}
-        onClick={gestures.onClick} onDoubleClick={togglePlay}
+        onClick={gestures.onClick} onDoubleClick={() => { if (!screenLocked) togglePlay(); }}
         onTouchStart={gestures.onTouchStart} onTouchMove={gestures.onTouchMove} onTouchEnd={gestures.onTouchEnd}
         onTouchCancel={gestures.onTouchCancel}
         onLoadedMetadata={handleLoadedMetadata}
@@ -534,22 +572,37 @@ export function MobilePlayerView({
         shownTime={shownTime} draggingTime={draggingTime} duration={duration}
         playing={playing} rate={rate} queueLength={queue.length} canOpenQueue={canOpenQueue}
         muted={muted} volumePct={volumePct} volumeOpen={volumeOpen}
-        isFullscreen={isFullscreen} isLandscape={landscapeLayout} isNativeHw={isNative}
+        isFullscreen={isFullscreen} isLandscape={landscapeLayout}
         hasActiveSub={!!activeSubId} skipEnabled={skipConfig.enabled} fit={fit}
-        onToggleFit={toggleFit} onEnterPip={isNative ? enterPip : undefined}
-        onOpenDrawer={d => { setVolumeOpen(false); setDrawer(d); }}
+        activeDrawer={drawer} drawerOrigin={drawerOrigin}
+        onToggleFit={toggleFit}
+        onOpenDrawer={toggleDrawer}
         onStartDrag={startScrubbing} onDragTime={updateScrubbing}
         onCommitTime={value => { seekManually(value); updateScrubbing(null); }}
         onCancelDrag={() => updateScrubbing(null)}
-        onOpenSpeed={() => { setVolumeOpen(false); setDrawer("speed"); }}
+        onOpenSpeed={() => toggleDrawer("speed", "dock")}
         onStep={stepPlaylist} onSeekBy={seekBy} onTogglePlay={togglePlay}
-        onToggleMute={() => setMuted(m => !m)} onToggleVolumeOpen={() => setVolumeOpen(open => !open)}
+        onToggleMute={() => setMuted(m => !m)}
+        onToggleVolumeOpen={() => { setDrawer(null); setVolumeOpen(open => !open); }}
         onToggleFullscreen={() => void toggleFullscreen()}
         onVolumeChange={next => { setVolumePct(next); setMuted(next === 0); }}
       />
 
+      {!isPip && !loadError && mediaInfo?.kind !== "audio" && (
+        <PlayerRightRail
+          hasActiveSub={!!activeSubId}
+          canOpenQueue={canOpenQueue}
+          activeDrawer={drawer}
+          drawerOrigin={drawerOrigin}
+          screenLocked={screenLocked}
+          onOpenDrawer={toggleDrawer}
+          onToggleLock={toggleScreenLock}
+        />
+      )}
+
       <PlayerDrawers
-        drawer={drawer} onSwitchDrawer={setDrawer} close={() => setDrawer(null)}
+        drawer={drawer} origin={drawerOrigin} isLandscape={landscapeLayout} overlayRef={rootRef}
+        close={() => setDrawer(null)}
         playlist={queue} currentKey={currentKey} playMode={playMode}
         onPickLocalVideos={canPickLocalVideos ? () => void addLocalVideos() : undefined} pickingLocalVideos={pickingLocalVideos}
         queueActions={canEditQueue ? {

@@ -37,36 +37,60 @@ export function ActionMenu({ title, subtitle, groups, close }: ActionMenuProps) 
   const text = useWorkspaceText();
   const nonEmpty = groups.filter(g => g.items.length > 0);
   return (
-    <Sheet title={title} subtitle={subtitle} close={close} className="mbActionSheet">
+    <Sheet variant="dialog" title={title} subtitle={subtitle} close={close} className="mbActionSheet">
       <div className="mbActionGroups">
-        {nonEmpty.map((group, gi) => (
-          <section key={group.title || gi} className="mbActionGroup" aria-label={group.title || text("quickActions")}>
-            {group.title && <h3 className="mbActionGroupTitle">{group.title}</h3>}
-            <div className="mbActionCard">
-              {group.items.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={item.disabled}
-                  className={"mbActionItem" + (item.danger ? " isDanger" : "")}
-                  onClick={() => {
-                    close();
-                    item.onSelect();
-                  }}
-                >
-                  <span className="mbActionItemMain">
-                    {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
-                    <span className="mbActionItemText">
+        {nonEmpty.map((group, gi) => {
+          const isQuickStrip = gi === 0 && group.items.length >= 2;
+          return (
+            <section key={group.title || gi} className="mbActionGroup" aria-label={group.title || text("quickActions")}>
+              {isQuickStrip ? (
+                <div className="mbActionQuickGrid">
+                  {group.items.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={item.disabled}
+                      className={"mbActionItem mbActionTile" + (item.danger ? " isDanger" : "")}
+                      onClick={() => {
+                        close();
+                        item.onSelect();
+                      }}
+                    >
+                      {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
                       <strong>{item.label}</strong>
-                      {item.hint && <small>{item.hint}</small>}
-                    </span>
-                  </span>
-                  <ChevronRight className="mbActionChevron" aria-hidden="true" />
-                </button>
-              ))}
-            </div>
-          </section>
-        ))}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {group.title && <h3 className="mbActionGroupTitle">{group.title}</h3>}
+                  <div className="mbActionCard">
+                    {group.items.map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={item.disabled}
+                        className={"mbActionItem" + (item.danger ? " isDanger" : "")}
+                        onClick={() => {
+                          close();
+                          item.onSelect();
+                        }}
+                      >
+                        <span className="mbActionItemMain">
+                          {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
+                          <span className="mbActionItemText">
+                            <strong>{item.label}</strong>
+                          </span>
+                        </span>
+                        <ChevronRight className="mbActionChevron" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+          );
+        })}
       </div>
     </Sheet>
   );

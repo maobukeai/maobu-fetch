@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ClipboardPaste, Inbox, ListChecks, MoreVertical, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ClipboardPaste, CopyCheck, Filter, Inbox, LayoutGrid, List, MoreVertical, Plus, Search, X } from "lucide-react";
 import icon from "../../src-tauri/icons/app-icon.svg";
 import {
   applyThemeMode, call, copyToClipboard, message, type BtFileEntry, type DownloadTask, type ExportResult, type Incoming,
@@ -34,6 +34,8 @@ import { singleTaskMediaFile, taskFileArgs, taskMediaFiles, taskMediaKey, type T
 import { LanDropSheet } from "./LanDropSheet";
 import { Sheet } from "./Sheet";
 import { MediaLibraryView } from "./library/MediaLibraryView";
+import type { MediaLayout } from "./library/library-model";
+import { useMediaText } from "./media-text";
 import { MobilePlayerView } from "./player/MobilePlayerView";
 import { isNativePlayerBridgeAvailable, type DownloadPreview } from "./player/native-player";
 import { pickLocalVideos, type PlayerItem } from "./player/local-videos";
@@ -56,8 +58,10 @@ type HistoryRedownloadRecord = Pick<DownloadTask, "id" | "status" | "completed_a
 function App() {
   const locale = useMobileLocale();
   const t = useWorkspaceText();
+  const mediaText = useMediaText();
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const [mainTab, setMainTab] = useState<MainTab>("tasks");
+  const [mediaLayout, setMediaLayout] = useState<MediaLayout>("grid");
   const [settingsSub, setSettingsSub] = useState<SettingsSubPage | null>(null);
   const [completedHistory, setCompletedHistory] = useState(loadCompletedHistoryPolicy);
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
@@ -131,7 +135,7 @@ function App() {
       const res = await call<AppUpdateCheckResult>("app_check_update");
       if (!res || typeof res !== "object") return null;
       setUpdateResult(res); setLastCheckedAt(res.checked_at || Date.now());
-      if (res.has_update) setUpdateBannerDismissed(false);
+      if (res.has_update && res.selected_apk) setUpdateBannerDismissed(false);
       else if (!silent && !res.error) notify(workspaceText("latest", { version: res.current_version || version }));
       return res;
     } catch (e) { if (!silent) throw e; return null; } finally { setCheckingUpdate(false); }
@@ -285,6 +289,10 @@ function App() {
     }
     return completed;
   }, [tasks]);
+  const mediaTotalBytes = useMemo(
+    () => completedMedia.reduce((sum, item) => sum + (item.total_bytes || item.downloaded_bytes || 0), 0),
+    [completedMedia]
+  );
   const playableQueue = useMemo(() => completedMedia.filter(t => { const k = previewKind(t.file_name); return k === "video" || k === "audio"; }), [completedMedia]);
   const imageGallery = useMemo(() => completedMedia.filter(t => previewKind(t.file_name) === "image"), [completedMedia]);
   const domains = useMemo(() => Array.from(new Set(tasks.map(taskDomain).filter(Boolean))).sort(), [tasks]);
@@ -356,7 +364,7 @@ function App() {
   const speed = activeTasks.reduce((sum, t) => sum + t.speed, 0);
   const meteredPaused = tasks.filter(t => t.status === "paused-by-metered").map(t => t.id);
   const activeFilterCount = countActiveFilters(filter);
-  const hasUpdate = Boolean(updateResult?.has_update && updateResult.latest);
+  const hasUpdate = Boolean(updateResult?.has_update && updateResult.latest && updateResult.selected_apk);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedTasks = selecting ? visible.filter(task => selectedSet.has(task.id)) : [];
   const selectedIds = selectedTasks.map(task => task.id);
@@ -641,16 +649,32 @@ function App() {
         {mainTab === "tasks" && activeTasks.length > 0 && <span className="speedPill num">
           <SpeedSpark speed={speed} active={activeTasks.length > 0} variant="inline" />{bytes(speed)}/s
         </span>}
+        {mainTab === "media" && completedMedia.length > 0 && <span className="mediaStatPill num">
+          {mediaTotalBytes > 0
+            ? mediaText("library.summary", { count: completedMedia.length, size: bytes(mediaTotalBytes) })
+            : mediaText("library.summaryCount", { count: completedMedia.length })}
+        </span>}
         {mainTab === "settings" && version && <small className="verPill">v{version}</small>}
       </div>
       {mainTab === "tasks" && <div className="iconGroup">
         <button className="icon" aria-label={t("searchButton")} aria-pressed={search} onClick={() => { setSearch(!search); setQuery(""); }}><Search /></button>
         <button className="icon badgeHost" aria-label={t("filterButton")} aria-pressed={activeFilterCount > 0} onClick={() => setFilterOpen(true)}>
-          <SlidersHorizontal />{activeFilterCount > 0 && <em className="dotBadge">{activeFilterCount}</em>}
+          <Filter />{activeFilterCount > 0 && <em className="dotBadge">{activeFilterCount}</em>}
         </button>
         <button className="icon" aria-label={t("multiSelect")} aria-pressed={selecting} disabled={working || (!selecting && !visible.length)}
-          onClick={() => selecting ? closeSelection() : setSelecting(true)}><ListChecks /></button>
+          onClick={() => selecting ? closeSelection() : setSelecting(true)}><CopyCheck /></button>
         <button className="icon" aria-label={t("batch")} disabled={!ready} onClick={() => setBatchMenu(true)}><MoreVertical /></button>
+      </div>}
+      {mainTab === "media" && <div className="iconGroup">
+        <button
+          type="button"
+          className="icon"
+          aria-label={mediaLayout === "grid" ? mediaText("library.listView") : mediaText("library.gridView")}
+          aria-pressed={mediaLayout === "list"}
+          onClick={() => setMediaLayout(current => (current === "grid" ? "list" : "grid"))}
+        >
+          {mediaLayout === "grid" ? <List /> : <LayoutGrid />}
+        </button>
       </div>}
     </header>}
 
@@ -667,7 +691,7 @@ function App() {
       {search && <div className="search"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
         {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
         {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
-      <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="underline" ariaLabel={t("taskCategories")}
+      <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="pill" size="sm" ariaLabel={t("taskCategories")}
         onChange={item => { setStatusTab(item); closeSelection(); }} />
       {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
         {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
@@ -703,11 +727,12 @@ function App() {
               {!tasks.length && <button className="paste" onClick={paste}><ClipboardPaste />{t("pasteLink")}</button>}
             </div>}
       </section>
-      {ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /></button>}
+      {ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /><span>{t("newDownloadShort")}</span></button>}
     </div>}
 
     {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel" aria-labelledby={tabId("media")}>
       <MediaLibraryView tasks={tasks}
+        layout={mediaLayout} onLayoutChange={setMediaLayout}
         onOpenPlayer={systemMediaOpen ? openExternalTask : openPlayerFor}
         onOpenViewer={systemMediaOpen ? openExternalTask : openViewerFor}
         onOpenLocalVideos={isNativePlayerBridgeAvailable() ? () => void openLocalPlayer() : undefined} pickingLocalVideos={pickingLibraryVideos}

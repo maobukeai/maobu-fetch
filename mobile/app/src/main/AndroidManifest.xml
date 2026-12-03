@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries>
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />
@@ -73,6 +75,9 @@
         </activity>
         <provider android:name=".DownloadProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true" />
+        <activity android:name=".LanDropScannerActivity" android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".media.ProbeService" android:exported="false" android:process=":extractor" />
         <service android:name=".media.PublicReaderService" android:exported="false" android:process=":publicreader" />

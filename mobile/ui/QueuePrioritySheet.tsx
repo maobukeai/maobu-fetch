@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowDownToLine, ArrowUp, ChevronsDown, ChevronsUp, Equal } from "lucide-react";
 import { TASK_PRIORITY_PRESETS } from "../../src/priority";
 import { Sheet } from "./Sheet";
 import { useWorkspaceText } from "./workspace-text";
@@ -5,13 +6,13 @@ import { useWorkspaceText } from "./workspace-text";
 export type QueuePriorityAction = { action: "raise" | "lower" | "tail" } | { action: "set"; priority: number };
 
 const priorityActions = [
-  { label: "raisePriority", value: { action: "raise" } },
-  { label: "lowerPriority", value: { action: "lower" } },
-  { label: "highPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.high } },
-  { label: "normalPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.normal } },
-  { label: "lowPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.low } },
-  { label: "moveToTail", value: { action: "tail" } },
-] as const satisfies ReadonlyArray<{ label: string; value: QueuePriorityAction }>;
+  { label: "raisePriority", value: { action: "raise" }, icon: ArrowUp },
+  { label: "lowerPriority", value: { action: "lower" }, icon: ArrowDown },
+  { label: "highPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.high }, icon: ChevronsUp },
+  { label: "normalPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.normal }, icon: Equal },
+  { label: "lowPriority", value: { action: "set", priority: TASK_PRIORITY_PRESETS.low }, icon: ChevronsDown },
+  { label: "moveToTail", value: { action: "tail" }, icon: ArrowDownToLine },
+] as const;
 
 export function QueuePrioritySheet({ count, working, close, onSelect }: {
   count: number;
@@ -20,8 +21,14 @@ export function QueuePrioritySheet({ count, working, close, onSelect }: {
   onSelect: (value: QueuePriorityAction) => void;
 }) {
   const t = useWorkspaceText();
-  return <Sheet title={t("batchPriority")} subtitle={t("selectedCount", { count })} close={close} dismissible={!working}>
-    {priorityActions.map(({ label, value }) => <button type="button" key={label} className="sortItem"
-      disabled={working} onClick={() => onSelect(value)}>{t(label)}</button>)}
+  return <Sheet variant="dialog" title={t("batchPriority")} subtitle={t("selectedCount", { count })} className="queuePrioritySheet" close={close} dismissible={!working}>
+    <div className="queuePriorityGrid">
+      {priorityActions.map(({ label, value, icon: Icon }) => (
+        <button type="button" key={label} className="queuePriorityTile" disabled={working} onClick={() => onSelect(value)}>
+          <Icon aria-hidden="true" />
+          <span>{t(label)}</span>
+        </button>
+      ))}
+    </div>
   </Sheet>;
 }

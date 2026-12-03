@@ -12,6 +12,7 @@ export interface SheetProps {
   footer?: ReactNode;
   dismissible?: boolean;
   className?: string;
+  variant?: "sheet" | "dialog";
 }
 
 const EXIT_MS = 160;
@@ -27,6 +28,7 @@ export function Sheet({
   footer,
   dismissible = true,
   className = "",
+  variant = "sheet",
 }: SheetProps) {
   const text = useMobileText();
   const id = useId();
@@ -92,18 +94,19 @@ export function Sheet({
     }
   }
 
+  const isDialog = variant === "dialog";
   const state = closing ? "closing" : entered ? "open" : "entering";
 
   return (
     <div
-      className="veil"
+      className={"veil" + (isDialog ? " veilDialog" : "")}
       data-state={state}
       onMouseDown={e => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <section
-        className={"sheet" + (dragging ? " isDragging" : "") + (className ? ` ${className}` : "")}
+        className={"sheet" + (isDialog ? " sheetDialog" : "") + (dragging ? " isDragging" : "") + (className ? ` ${className}` : "")}
         data-state={state}
-        style={dragY !== 0 ? { transform: `translate3d(0, ${Math.round(dragY)}px, 0)` } : undefined}
+        style={!isDialog && dragY !== 0 ? { transform: `translate3d(0, ${Math.round(dragY)}px, 0)` } : undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}
@@ -125,12 +128,12 @@ export function Sheet({
       >
         <div
           className="sheetHandleArea"
-          onPointerDown={onHandleDown}
-          onPointerMove={onHandleMove}
-          onPointerUp={onHandleUp}
-          onPointerCancel={onHandleUp}
+          onPointerDown={isDialog ? undefined : onHandleDown}
+          onPointerMove={isDialog ? undefined : onHandleMove}
+          onPointerUp={isDialog ? undefined : onHandleUp}
+          onPointerCancel={isDialog ? undefined : onHandleUp}
         >
-          <span className="sheetGrabber" aria-hidden="true" />
+          {!isDialog && <span className="sheetGrabber" aria-hidden="true" />}
           <header className="sheetHead">
             <div className="sheetTitles">
               <h2 id={id}>{title}</h2>

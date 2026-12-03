@@ -233,5 +233,13 @@
   "telegram.private": "Telegram · Open private or restricted messages in your Telegram app to share attachments you can access",
   "telegram.public": "Telegram · Public preview available as a guest",
   "telegram.searchDate": "Find by date",
-  "error.telegramDateRange": "Choose a valid start and end date"
+  "error.telegramDateRange": "Choose a valid start and end date",
+  "tabs.aria": "New download sections",
+  "tabs.basic": "Basic",
+  "tabs.advanced": "Advanced",
+  "summary.links": "{count} links",
+  "summary.hint": "HTTP / magnet / batch",
+  "summary.connections": "{count} conn",
+  "summary.defaultConnections": "Default conn",
+  "summary.selectedFiles": "{count} selected"
 }

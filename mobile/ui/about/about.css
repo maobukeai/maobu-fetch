@@ -327,3 +327,72 @@
   display: grid;
   gap: 8px;
 }
+
+/* P8 About & Update Dialog (Scheme B: Overview + Matrix Tabs & Centered Dialog) */
+.subPage.aboutPage {
+  background: var(--page);
+}
+.aboutPage .subBar {
+  background: var(--surface);
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  gap: 4px;
+}
+.aboutSegBar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px 7px;
+  flex-shrink: 0;
+}
+.aboutPage .subScroll {
+  padding: 10px 10px 24px;
+  gap: 10px;
+}
+.aboutPage .aboutCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+  padding: 11px 12px;
+  gap: 9px;
+  min-width: 0;
+}
+.aboutPage .aboutStatCell {
+  background: var(--soft);
+  border-color: transparent;
+}
+.aboutPage .compatItem {
+  padding: 7px 0;
+}
+.aboutPage .compatTag {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  background: var(--soft);
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.aboutPage .compatBody {
+  padding: 7px 9px;
+  margin-top: 4px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.updateDialog .updateNotesBox,
+.updateDialog .updateAssetBox,
+.updateDialog .updateProgressBox,
+.updateDialog .updateVerified {
+  background: var(--soft);
+  border-color: var(--line);
+  padding: 8px 10px;
+}
+.updateDialog .updateNotesBox {
+  max-height: 22vh;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+@media (max-width: 340px) {
+  .aboutPage .subScroll {
+    padding: 8px 8px 22px;
+  }
+}

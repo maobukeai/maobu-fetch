@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, ExternalLink, FlipHorizontal, Grid2X2, Share2,
-  Image as ImageIcon, Info, Maximize, Pause, Play, RotateCw, Sun, X, ZoomIn, ZoomOut,
+  ArrowLeft, ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FlipHorizontal, Grid2X2,
+  Image as ImageIcon, Info, Maximize, Pause, Play, RotateCw, Sun, ZoomIn, ZoomOut,
 } from "lucide-react";
-import { call, copyToClipboard, message, type PreviewInfo } from "../bridge";
+import { call, message, type PreviewInfo } from "../bridge";
 import { bytes } from "../model";
-import { useMobileLocale } from "../locale";
 import { mediaText, useMediaText } from "../media-text";
 import { taskFileArgs, taskMediaKey, type TaskMediaFile } from "../task-media-file";
-import { formatAspectRatio, nextFilterMode, type ViewerFilterMode } from "../../../src/components/viewer/image-viewer-model";
-import { formatSourceHost } from "./viewer-gestures";
+import { nextFilterMode, type ViewerFilterMode } from "../../../src/components/viewer/image-viewer-model";
 import { useMobileViewerTransform } from "./useMobileViewerTransform";
 import { isLocalImage, releaseLocalImages, type ViewerItem } from "./local-images";
+import { fetchViewerFileInfo, ViewerInfoDialog, type ImageFileInfo } from "./ViewerInfoDialog";
 import "./mobile-viewer.css";
 
 export interface MobileImageViewerProps {
@@ -32,14 +31,12 @@ const FILTER_LABELS = {
 } as const;
 const MAX_CACHE = 5;
 const SLIDESHOW_MS = 3000;
-type ImageFileInfo = { ext: string; mime: string; size_bytes: number; modified_ms: number };
 const fileKey = (image: ViewerItem) => isLocalImage(image) ? `local-image:${image.localImageToken}` : taskMediaKey(image.id, image.fileRelative);
 
 export function MobileImageViewer({
   image, images, onSelectImage, onClose, onOpenExternal, onExport, onInspectTask,
 }: MobileImageViewerProps) {
   const viewText = useMediaText();
-  const locale = useMobileLocale();
   const gallery = useMemo(() => images?.some(item => fileKey(item) === fileKey(image)) ? images : [image, ...(images ?? [])], [images, image]);
   const [current, setCurrent] = useState<ViewerItem>(image);
   const currentKey = fileKey(current);
@@ -119,7 +116,7 @@ export function MobileImageViewer({
     if (!infoOpen || !download) return;
     let active = true;
     setFileInfo(undefined);
-    void call<ImageFileInfo>("image_file_info", taskFileArgs(download))
+    void fetchViewerFileInfo(download)
       .then(info => { if (active) setFileInfo(info); })
       .catch(() => { /* File metadata can be absent if the file was moved. */ });
     return () => { active = false; };
@@ -245,24 +242,24 @@ export function MobileImageViewer({
           </small>
         </div>
         {slideshow && <button type="button" className="mvBtn" aria-label={viewText("viewer.pauseSlide")} onClick={toggleSlideshow}><Pause size={18} /></button>}
-        <button type="button" className="mvBtn" aria-label={viewText("viewer.info")} aria-pressed={infoOpen}
+        <button type="button" className={`mvBtn${infoOpen ? " isPopOpen" : ""}`} aria-label={viewText("viewer.info")} aria-pressed={infoOpen}
           onClick={() => { setToolsOpen(false); setInfoOpen(open => !open); }}>
           <Info size={18} />
         </button>
-        <button type="button" className="mvBtn" aria-label={viewText("viewer.more")} aria-expanded={toolsOpen}
+        <button type="button" className={`mvBtn${toolsOpen ? " isPopOpen" : ""}`} aria-label={viewText("viewer.more")} aria-expanded={toolsOpen}
           onClick={() => { setInfoOpen(false); setToolsOpen(open => !open); }}><Ellipsis size={20} /></button>
       </header>
 
-      {toolsOpen && <div className="mvExtraTools" role="group" aria-label={viewText("viewer.tools")}>
+      {toolsOpen && <div className="mvExtraTools" role="group" aria-label={viewText("viewer.tools")} onClick={event => event.stopPropagation()}>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={flipped}
-          onClick={() => setFlipped(value => !value)}><FlipHorizontal size={17} />{viewText("viewer.flip")}</button>
+          onClick={() => setFlipped(value => !value)}><FlipHorizontal size={16} />{viewText("viewer.flip")}</button>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={filter !== "none"}
-          onClick={cycleFilter}><Sun size={17} />{viewText("viewer.filter", { filter: viewText(FILTER_LABELS[filter]) })}</button>
+          onClick={cycleFilter}><Sun size={16} />{viewText("viewer.filter", { filter: viewText(FILTER_LABELS[filter]) })}</button>
         <button type="button" className="mvBtn" aria-pressed={checkerboard} onClick={() => setCheckerboard(value => !value)}>
-          <Grid2X2 size={17} />{viewText("viewer.checker")}
+          <Grid2X2 size={16} />{viewText("viewer.checker")}
         </button>
         {!slideshow && gallery.length > 1 && <button type="button" className="mvBtn" onClick={toggleSlideshow}>
-          <Play size={17} />{viewText("viewer.startSlide")}
+          <Play size={16} />{viewText("viewer.startSlide")}
         </button>}
       </div>}
 
@@ -272,6 +269,9 @@ export function MobileImageViewer({
         onTouchStart={transform.touchStart}
         onTouchMove={transform.touchMove}
         onTouchEnd={transform.touchEnd}
+        onClick={event => {
+          if (toolsOpen && !(event.target as Element).closest("button")) setToolsOpen(false);
+        }}
         onDoubleClick={event => { if (!(event.target as Element).closest("button")) transform.zoomAt(event.clientX, event.clientY); }}
       >
         {gallery.length > 1 && index > 0 && (
@@ -373,69 +373,23 @@ export function MobileImageViewer({
       {actionFeedback && <p className="mvFeedback" role={actionFeedback.error ? "alert" : "status"}>{actionFeedback.text}</p>}
 
       {infoOpen && (
-        <div className="mvInfoMask" role="dialog" aria-label={viewText("viewer.details")} onClick={() => setInfoOpen(false)}>
-          <div className="mvInfoDrawer" onClick={event => event.stopPropagation()}>
-            <div className="mvInfoHead">
-              <strong>{viewText("viewer.info")}</strong>
-              <button type="button" className="mvBtn" aria-label={viewText("viewer.closeInfo")} onClick={() => setInfoOpen(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div className="mvInfoBody">
-              <dl className="mvFacts">
-                <div><dt>{viewText("viewer.fileName")}</dt><dd>{current.file_name}</dd></div>
-                <div><dt>{viewText("viewer.resolution")}</dt><dd>{dims.w > 0 ? viewText("viewer.dimensions", { width: dims.w, height: dims.h, ratio: formatAspectRatio(dims.w, dims.h) }) : viewText("viewer.unknown")}</dd></div>
-                {dims.w > 0 && <div><dt>{viewText("viewer.zoomRatio")}</dt><dd>{Math.round(transform.renderedScale * 100)}%</dd></div>}
-                <div><dt>{viewText("viewer.imageFormat")}</dt><dd>{fileInfo?.ext?.toUpperCase() || activeInfo?.mime || viewText("viewer.unknown")}</dd></div>
-                <div><dt>{viewText("viewer.fileSize")}</dt><dd>{fileInfo?.size_bytes != null ? bytes(fileInfo.size_bytes) : sizeLabel}</dd></div>
-                {!!fileInfo?.modified_ms && <div><dt>{viewText("viewer.modified")}</dt><dd>{new Date(fileInfo.modified_ms).toLocaleString(locale)}</dd></div>}
-                <div><dt>{viewText("viewer.source")}</dt><dd>{download ? formatSourceHost(download.url, viewText) : viewText("viewer.localImage")}</dd></div>
-                {download && <div><dt>{viewText("viewer.completed")}</dt><dd>{new Date(download.completed_at || download.created_at).toLocaleString(locale)}</dd></div>}
-                {hash && (
-                  <div>
-                    <dt>SHA-256</dt>
-                    <dd className="mvHash">
-                      {hash}
-                      <button
-                        type="button"
-                        className="mvBtn"
-                        aria-label={viewText("viewer.copyHash")}
-                        onClick={() => void copyToClipboard("SHA-256", hash)
-                          .then(() => setActionFeedback({ text: viewText("viewer.copiedHash"), error: false }))
-                          .catch(e => setActionFeedback({ text: message(e), error: true }))}
-                      >
-                        <Copy size={14} />{viewText("viewer.copy")}
-                      </button>
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              {download && <div className="mvToolGroup mvFileActions">
-                <button type="button" className="mvBtn" disabled={actionBusy} onClick={() => void fileAction("image_copy")}>
-                  <Copy size={16} />{viewText("viewer.copyImage")}
-                </button>
-                <button type="button" className="mvBtn" disabled={actionBusy} onClick={() => void fileAction("share_file")}>
-                  <Share2 size={16} />{viewText("viewer.share")}
-                </button>
-                {onOpenExternal && (
-                  <button type="button" className="mvBtn" onClick={() => onOpenExternal(download)}>
-                    <ExternalLink size={16} />{viewText("viewer.openExternal")}
-                  </button>
-                )}
-                {onExport && (
-                  <button type="button" className="primary" onClick={() => onExport(download)}>
-                    <Download size={16} />{viewText("viewer.save")}
-                  </button>
-                )}
-                {onInspectTask && (
-                  <button type="button" className="mvBtn" onClick={() => { setInfoOpen(false); onClose(); onInspectTask(download); }}>
-                    {viewText("viewer.viewTask")}
-                  </button>
-                )}
-              </div>}
-            </div>
-          </div>
-        </div>
+        <ViewerInfoDialog
+          current={current}
+          download={download}
+          dims={dims}
+          renderedScale={transform.renderedScale}
+          activeInfo={activeInfo}
+          fileInfo={fileInfo}
+          sizeLabel={sizeLabel}
+          hash={hash}
+          actionBusy={actionBusy}
+          onClose={() => setInfoOpen(false)}
+          onFileAction={name => void fileAction(name)}
+          onFeedback={setActionFeedback}
+          onOpenExternal={onOpenExternal}
+          onExport={onExport}
+          onInspectTask={onInspectTask}
+        />
       )}
     </div>
   );

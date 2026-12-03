@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bookmark, Check, Plus, Trash2, X } from "lucide-react";
 import type { SavedFilterView, Tag } from "./bridge";
+import { SegmentedSlider } from "./components/SegmentedSlider";
 import { bytes } from "./model";
 import { Sheet } from "./Sheet";
 import { countActiveFilters, DATE_RANGES, EMPTY_FILTER, hasDateFilter, hasInvertedDateRange, MIB, normalizeSavedFilter, sameFilter, SORTS,
@@ -10,6 +11,7 @@ import { DATE_LABELS, DIRECTION_LABELS, SORT_LABELS, useWorkspaceText, workspace
 
 const directions = ["default", "asc", "desc"] as const;
 const dateFieldLabels = { created_at: "dateAdded", completed_at: "dateCompleted" } as const;
+type FilterTab = "basic" | "advanced";
 
 function megabytesToBytes(value: number): number | null {
   const valueBytes = value * MIB;
@@ -85,7 +87,7 @@ function TaskDateControls({ filter, dateField, onChange }: {
   onChange: (next: MobileFilter) => void;
 }) {
   const t = useWorkspaceText();
-  return <section className="filterSection">
+  return <section className="filterSection filterBlock">
     <h3>{t(dateFieldLabels[dateField])}</h3>
     <div className="chipWrap">
       {DATE_RANGES.map(key => <button key={key} type="button" className={"chipBtn" + (filter.date === key ? " active" : "")}
@@ -135,10 +137,14 @@ export function FilterSheet({
   const taskText = useTaskText();
   const [viewName, setViewName] = useState("");
   const [saving, setSaving] = useState(false);
-  const [advanced, setAdvanced] = useState(() => Boolean(filter.statuses.length || filter.sources.length
-    || filter.domain || filter.sizeMin !== null || filter.sizeMax !== null));
+  const hasAdvanced = Boolean(filter.statuses.length || filter.sources.length
+    || filter.domain || filter.sizeMin !== null || filter.sizeMax !== null);
+  const [tab, setTab] = useState<FilterTab>(() => (hasAdvanced ? "advanced" : "basic"));
   const invalidSizeRange = filter.sizeMin !== null && filter.sizeMax !== null && filter.sizeMin > filter.sizeMax;
   const invalidFilter = invalidSizeRange || hasInvertedDateRange(filter);
+
+  const advCount = filter.statuses.length + filter.sources.length + (filter.domain ? 1 : 0)
+    + (filter.sizeMin !== null || filter.sizeMax !== null ? 1 : 0);
 
   async function saveCurrentView() {
     const trimmed = viewName.trim();
@@ -150,59 +156,84 @@ export function FilterSheet({
     } finally { setSaving(false); }
   }
 
-  return <Sheet title={t("filterTitle")} close={close} className="taskFilterSheet">
-    <section className="filterSection">
-      <h3>{t("savedViews")}</h3>
-      {savedViews.length > 0 ? <div className="savedViewList">
-        {savedViews.map(v => {
-          const parsed = normalizeSavedFilter(v.filter);
-          const isCurrent = sameFilter(filter, parsed);
-          return <div key={v.id} className="savedViewItem">
-            <button type="button" className={"chipBtn" + (isCurrent ? " active" : "")}
-              aria-pressed={isCurrent} onClick={() => onChange(parsed)}>
-              <Bookmark />{v.name}{isCurrent && <Check />}
-            </button>
-            <button type="button" className="icon" aria-label={t("deleteView", { name: v.name })} disabled={saving}
-              onClick={() => void onDeleteView(v.id, v.name)}><Trash2 /></button>
-          </div>;
-        })}
-      </div> : <p className="mutedSmall">{t("savedViewsHint")}</p>}
-      <div className="tagCreateRow">
-        <input value={viewName} onChange={e => setViewName(e.target.value)} placeholder={t("viewNamePlaceholder")} aria-label={t("viewName")} />
-        <button type="button" disabled={saving || invalidFilter || !viewName.trim() || countActiveFilters(filter) === 0}
-          onClick={() => void saveCurrentView()}><Plus />{t("saveView")}</button>
-      </div>
-    </section>
+  return <Sheet
+    variant="dialog"
+    title={t("filterTitle")}
+    close={close}
+    className="taskFilterSheet"
+    footer={<div className="tools between">
+      <button type="button" disabled={countActiveFilters(filter) === 0} onClick={onClear}>{t("resetAll")}</button>
+      <button type="button" className="primary" disabled={invalidFilter} onClick={close}>{t("done")}</button>
+    </div>}
+  >
+    <SegmentedSlider
+      variant="pill"
+      size="sm"
+      ariaLabel={t("filterTitle")}
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "basic", label: t("filterTabBasic") },
+        { value: "advanced", label: t("filterTabAdvanced"), badge: advCount > 0 ? advCount : undefined },
+      ]}
+    />
 
-    <section className="filterSection">
-      <h3>{t("taskSort")}</h3>
-      <div className="sortGrid">
-        {SORTS.map(s => <button key={s} type="button" className={"chipBtn" + (filter.sort === s ? " active" : "")}
-          aria-pressed={filter.sort === s}
-          onClick={() => onChange({ ...filter, sort: s, sortDirection: s === "队列顺序" ? "default" : filter.sortDirection })}>{t(SORT_LABELS[s])}{filter.sort === s && <Check />}</button>)}
-      </div>
-      {filter.sort !== "队列顺序" && <div className="chipWrap" role="group" aria-label={t("sortDirection")}>
-        {directions.map(direction => <button key={direction} type="button" className={"chipBtn" + (filter.sortDirection === direction ? " active" : "")}
-          aria-pressed={filter.sortDirection === direction} onClick={() => onChange({ ...filter, sortDirection: direction })}>{t(DIRECTION_LABELS[direction])}</button>)}
-      </div>}
-    </section>
+    {tab === "basic" && <>
+      <section className="filterSection filterBlock">
+        <h3>{t("savedViews")}</h3>
+        {savedViews.length > 0 && <div className="savedViewList">
+          {savedViews.map(v => {
+            const parsed = normalizeSavedFilter(v.filter);
+            const isCurrent = sameFilter(filter, parsed);
+            return <div key={v.id} className="savedViewItem">
+              <button type="button" className={"chipBtn" + (isCurrent ? " active" : "")}
+                aria-pressed={isCurrent} onClick={() => onChange(parsed)}>
+                <Bookmark />{v.name}{isCurrent && <Check />}
+              </button>
+              <button type="button" className="icon" aria-label={t("deleteView", { name: v.name })} disabled={saving}
+                onClick={() => void onDeleteView(v.id, v.name)}><Trash2 /></button>
+            </div>;
+          })}
+        </div>}
+        <div className="tagCreateRow">
+          <input value={viewName} onChange={e => setViewName(e.target.value)} placeholder={t("viewNamePlaceholder")} aria-label={t("viewName")} />
+          <button type="button" disabled={saving || invalidFilter || !viewName.trim() || countActiveFilters(filter) === 0}
+            onClick={() => void saveCurrentView()}><Plus />{t("saveView")}</button>
+        </div>
+      </section>
 
-    <TaskDateControls filter={filter} dateField={dateField} onChange={onChange} />
+      <section className="filterSection filterBlock">
+        <h3>{t("taskSort")}</h3>
+        <div className="sortGrid">
+          {SORTS.map(s => <button key={s} type="button" className={"chipBtn" + (filter.sort === s ? " active" : "")}
+            aria-pressed={filter.sort === s}
+            onClick={() => onChange({ ...filter, sort: s, sortDirection: s === "队列顺序" ? "default" : filter.sortDirection })}>{t(SORT_LABELS[s])}{filter.sort === s && <Check />}</button>)}
+        </div>
+        {filter.sort !== "队列顺序" && <div className="chipWrap" role="group" aria-label={t("sortDirection")}>
+          {directions.map(direction => <button key={direction} type="button" className={"chipBtn" + (filter.sortDirection === direction ? " active" : "")}
+            aria-pressed={filter.sortDirection === direction} onClick={() => onChange({ ...filter, sortDirection: direction })}>{t(DIRECTION_LABELS[direction])}</button>)}
+        </div>}
+      </section>
 
-    {tags.length > 0 && <section className="filterSection">
-      <h3>{t("taskTags")}</h3>
-      <div className="chipWrap">
-        <button type="button" className={"chipBtn" + (!filter.tagIds.length ? " active" : "")}
-          aria-pressed={!filter.tagIds.length} onClick={() => onChange({ ...filter, tagIds: [] })}>{t("allTags")}</button>
-        {tags.map(tag => <button key={tag.id} type="button" className={"chipBtn" + (filter.tagIds.includes(tag.id) ? " active" : "")}
-          aria-pressed={filter.tagIds.includes(tag.id)}
-          onClick={() => onChange({ ...filter, tagIds: toggleFilterValue(filter.tagIds, tag.id) })}>
-          <i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}</button>)}
-      </div>
-    </section>}
+      <TaskDateControls filter={filter} dateField={dateField} onChange={onChange} />
 
-    <details className="taskFilterAdvanced" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}>
-      <summary>{t("advanced")}</summary>
+      {tags.length > 0 && <section className="filterSection filterBlock">
+        <h3>{t("taskTags")}</h3>
+        <div className="chipWrap">
+          <button type="button" className={"chipBtn" + (!filter.tagIds.length ? " active" : "")}
+            aria-pressed={!filter.tagIds.length} onClick={() => onChange({ ...filter, tagIds: [] })}>{t("allTags")}</button>
+          {tags.map(tag => <button key={tag.id} type="button" className={"chipBtn" + (filter.tagIds.includes(tag.id) ? " active" : "")}
+            aria-pressed={filter.tagIds.includes(tag.id)}
+            onClick={() => onChange({ ...filter, tagIds: toggleFilterValue(filter.tagIds, tag.id) })}>
+            <i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}</button>)}
+        </div>
+      </section>}
+    </>}
+
+    <details className="taskFilterAdvanced" open={tab === "advanced"}>
+      <summary onClick={e => { e.preventDefault(); setTab(prev => (prev === "advanced" ? "basic" : "advanced")); }}>
+        {t("advanced")}
+      </summary>
       <div className="filterSection">
         <h3>{t("taskStatus")}</h3>
         <div className="chipWrap">
@@ -244,10 +275,5 @@ export function FilterSheet({
         {invalidSizeRange && <p className="badText" role="status">{t("sizeInverted")}</p>}
       </section>
     </details>
-
-    <div className="tools between">
-      <button type="button" disabled={countActiveFilters(filter) === 0} onClick={onClear}>{t("resetAll")}</button>
-      <button type="button" className="primary" disabled={invalidFilter} onClick={close}>{t("done")}</button>
-    </div>
   </Sheet>;
 }

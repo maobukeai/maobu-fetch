@@ -38,7 +38,7 @@ export async function checkTaskLinkParity({ page, click }) {
   });
   await page.waitForSelector(".taskAuthContext", { hidden: true });
   await page.$eval('.taskDetailSheet .factAction button:last-child', button => button.click());
-  await page.waitForFunction(text => [...document.querySelectorAll(".lanFields ~ details textarea")].some(input => input.value === text), {}, original);
+  await page.waitForFunction(text => [...document.querySelectorAll(".lanDropDialog textarea, .lanFields ~ details textarea")].some(input => input.value === text), {}, original);
   await click("关闭");
 
   await click("更多操作 可分享的样本.bin");

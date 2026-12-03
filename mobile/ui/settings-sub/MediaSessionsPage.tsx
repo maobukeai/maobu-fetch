@@ -13,6 +13,26 @@ export interface MediaSessionsPageProps {
   onNotify: (msg: string) => void;
 }
 
+type SessionFilter = "all" | "signed" | "media" | "drive";
+
+const SITE_BADGES: Record<string, { mono: string; color: string }> = {
+  douyin: { mono: "抖", color: "#18181b" },
+  twitter: { mono: "X", color: "#0f172a" },
+  bilibili: { mono: "B", color: "#fb7299" },
+  youtube: { mono: "Y", color: "#dc2626" },
+  weibo: { mono: "微", color: "#e6162d" },
+  xiaohongshu: { mono: "红", color: "#ff2442" },
+  kuaishou: { mono: "快", color: "#ff5000" },
+  xigua: { mono: "瓜", color: "#d97706" },
+  baidupan: { mono: "百", color: "#0284c7" },
+  quark: { mono: "夸", color: "#2563eb" },
+  pikpak: { mono: "P", color: "#4f46e5" },
+};
+
+function siteBadge(key: string, name: string): { mono: string; color: string } {
+  return SITE_BADGES[key] ?? { mono: name.slice(0, 1) || "?", color: "#0866be" };
+}
+
 interface ClearReply {
   cleared?: boolean;
   sites?: SiteSession[];
@@ -24,6 +44,7 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState("");
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [filter, setFilter] = useState<SessionFilter>("all");
   const [error, setError] = useState("");
 
   const reload = useCallback(async (silent = false) => {
@@ -43,9 +64,15 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
     void reload();
   }, [reload]);
 
-  const mediaSites = useMemo(() => sites.filter(s => s.category !== "drive"), [sites]);
-  const driveSites = useMemo(() => sites.filter(s => s.category === "drive"), [sites]);
+  const mediaCount = useMemo(() => sites.filter(s => s.category !== "drive").length, [sites]);
+  const driveCount = useMemo(() => sites.filter(s => s.category === "drive").length, [sites]);
   const loggedInCount = useMemo(() => sites.filter(s => s.logged_in).length, [sites]);
+  const filteredSites = useMemo(() => sites.filter(site => {
+    if (filter === "signed") return site.logged_in;
+    if (filter === "media") return site.category !== "drive";
+    if (filter === "drive") return site.category === "drive";
+    return true;
+  }), [sites, filter]);
 
   async function openLogin(site: SiteSession) {
     if (busyKey) return;
@@ -102,48 +129,14 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
     }
   }
 
-  function renderGroup(title: string, items: SiteSession[]) {
-    if (!items.length) return null;
-    return <div className="subSectionCard">
-      <div className="between">
-        <h3>{title}</h3>
-        <small className="mutedSmall">{text("sessionGroupCount", { signed: items.filter(i => i.logged_in).length, total: items.length })}</small>
-      </div>
-      <div className="sessionList">
-        {items.map(site => {
-          const itemBusy = busyKey === site.key || busyKey === "__all__";
-          const siteName = settingsSiteLabel(site.key, site.name);
-          return <div className="sessionRow" key={site.key}>
-            <div className="sessionInfo">
-              <div className="sessionNameLine">
-                <strong>{siteName}</strong>
-                <span className={`sessionStatus ${site.logged_in ? "loggedIn" : "guest"}`}>
-                  {site.logged_in ? text("signedIn") : text("guest")}
-                </span>
-              </div>
-              <small className="mutedSmall">{site.host}</small>
-            </div>
-            <div className="sessionActions">
-              <button type="button" disabled={itemBusy} onClick={() => void openLogin(site)}>
-                <ExternalLink />{site.logged_in ? text("officialPage") : text("signIn")}
-              </button>
-              {site.logged_in && <button
-                type="button"
-                className="icon"
-                aria-label={text("clearSession", { name: siteName })}
-                disabled={itemBusy}
-                onClick={() => void clearSite(site)}
-              >
-                <Trash2 />
-              </button>}
-            </div>
-          </div>;
-        })}
-      </div>
-    </div>;
-  }
+  const filterTabs: Array<{ key: SessionFilter; label: string }> = [
+    { key: "all", label: text("sessionFilterAll", { count: sites.length }) },
+    { key: "signed", label: text("sessionFilterSigned", { count: loggedInCount }) },
+    { key: "media", label: text("sessionFilterMedia", { count: mediaCount }) },
+    { key: "drive", label: text("sessionFilterDrive", { count: driveCount }) },
+  ];
 
-  return <section className="subPage" aria-label={text("sessionsTitle")}>
+  return <section className="subPage sessPage" aria-label={text("sessionsTitle")}>
     <header className="subBar">
       <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
       <h2>{text("sessionsTitle")}</h2>
@@ -152,21 +145,26 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
       </button>
     </header>
     <div className="subScroll">
-      <div className="subSectionCard">
+      <div className="subSectionCard sessSummaryCard">
         <div className="between">
           <span>
             <strong>{text("sessionTotal", { count: loggedInCount })}</strong>
             <small className="subHint">{text("sessionsPrivacy")}</small>
           </span>
-        </div>
-        {!confirmClearAll ? (
-          <div className="tools">
-            <button type="button" disabled={busyKey !== "" || loggedInCount === 0} onClick={() => setConfirmClearAll(true)}>
-              <Trash2 />{text("clearAllSessions")}
+          {!confirmClearAll && (
+            <button
+              type="button"
+              className="sessClearBtn"
+              aria-label={text("clearAllSessions")}
+              disabled={busyKey !== "" || loggedInCount === 0}
+              onClick={() => setConfirmClearAll(true)}
+            >
+              <Trash2 /><span>{text("clearAllShort")}</span>
             </button>
-          </div>
-        ) : (
-          <div className="confirmStrip" role="region" aria-label={text("confirmClearSessions")}>
+          )}
+        </div>
+        {confirmClearAll && (
+          <div className="confirmStrip sessConfirmStrip" role="region" aria-label={text("confirmClearSessions")}>
             <span className="mutedSmall">{text("confirmClearSessionsHint")}</span>
             <div className="tools">
               <button type="button" disabled={busyKey !== ""} onClick={() => setConfirmClearAll(false)}>{text("cancel")}</button>
@@ -176,14 +174,69 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
             </div>
           </div>
         )}
+        <div className="sessFilterStrip" role="group" aria-label={text("sessionsTitle")}>
+          {filterTabs.map(item => (
+            <button
+              key={item.key}
+              type="button"
+              className={"sessFilterChip" + (filter === item.key ? " active" : "")}
+              aria-pressed={filter === item.key}
+              onClick={() => setFilter(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
-      {renderGroup(text("mediaSites"), mediaSites)}
-      {renderGroup(text("driveSites"), driveSites)}
+
+      {filteredSites.length === 0 ? (
+        <p className="mutedSmall sessEmpty">{text("sessionFilterEmpty")}</p>
+      ) : (
+        <div className="sessTileGrid">
+          {filteredSites.map(site => {
+            const itemBusy = busyKey === site.key || busyKey === "__all__";
+            const siteName = settingsSiteLabel(site.key, site.name);
+            const badge = siteBadge(site.key, siteName);
+            return <div className="sessionRow sessTile" key={site.key}>
+              <div className="sessTileTop">
+                <span className="sessMono" style={{ background: badge.color }}>
+                  {badge.mono}
+                  <i className={"sessDot" + (site.logged_in ? " on" : "")} aria-hidden="true" />
+                </span>
+                <div className="sessTileInfo">
+                  <strong>{siteName}</strong>
+                  <small className="sessHost">{site.host}</small>
+                </div>
+              </div>
+              <div className="sessTileFoot">
+                <span className={`sessionStatus ${site.logged_in ? "loggedIn" : "guest"}`}>
+                  {site.logged_in ? text("signedIn") : text("guest")}
+                </span>
+                <div className="sessionActions">
+                  <button type="button" className="sessActionBtn" disabled={itemBusy} onClick={() => void openLogin(site)}>
+                    <ExternalLink /><span>{site.logged_in ? text("officialPage") : text("signIn")}</span>
+                  </button>
+                  {site.logged_in && <button
+                    type="button"
+                    className="icon sessTrashBtn"
+                    aria-label={text("clearSession", { name: siteName })}
+                    disabled={itemBusy}
+                    onClick={() => void clearSite(site)}
+                  >
+                    <Trash2 />
+                  </button>}
+                </div>
+              </div>
+            </div>;
+          })}
+        </div>
+      )}
+
       <PlatformNamingSettings onNotify={onNotify} />
 
-      <p className="mutedSmall pair">
+      <p className="mutedSmall pair sessPrivacyFoot">
         <ShieldCheck />{text("officialSignInHint")}
       </p>
     </div>

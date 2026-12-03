@@ -26,6 +26,8 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     private boolean handledTelegramShare;
     private String themeMode = "system";
     private boolean immersiveMode;
+    static final int REQ_LAN_QR_SCAN = 4401;
+    private int pendingQrScanId = -1;
     private final PendingIncoming incoming = new PendingIncoming();
     DocumentActions documents;
     DownloadDirectories directories;
@@ -376,7 +378,47 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
             documents.result(request, result, data);
         } else if (request == DownloadDirectories.PICK_GLOBAL || request == DownloadDirectories.PICK_TASK) {
             directories.onResult(request, result, data);
-        } else if (request == TelegramAttachmentImports.PICK) telegramImports.result(result, data);
+        } else if (request == TelegramAttachmentImports.PICK) {
+            telegramImports.result(result, data);
+        } else if (request == REQ_LAN_QR_SCAN) {
+            finishLanDropQrScan(result, data);
+        }
+    }
+
+    void startLanDropQrScan(int id) {
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            fail(id, "当前设备未检测到可用相机，请改为粘贴二维码链接");
+            return;
+        }
+        if (pendingQrScanId >= 0) {
+            try { done(pendingQrScanId, NativeEngine.args("uri", "", "cancelled", true)); }
+            catch (Exception ignored) {}
+        }
+        pendingQrScanId = id;
+        startActivityForResult(new Intent(this, LanDropScannerActivity.class), REQ_LAN_QR_SCAN);
+    }
+
+    private void finishLanDropQrScan(int result, Intent data) {
+        int reqId = pendingQrScanId;
+        pendingQrScanId = -1;
+        if (reqId < 0) return;
+        try {
+            if (result == RESULT_OK && data != null) {
+                String uri = data.getStringExtra(LanDropScannerActivity.EXTRA_URI);
+                if (uri != null && !uri.trim().isEmpty()) {
+                    done(reqId, NativeEngine.args("uri", uri.trim(), "cancelled", false));
+                    return;
+                }
+            }
+            String err = data != null ? data.getStringExtra(LanDropScannerActivity.EXTRA_ERROR) : null;
+            if (err != null && !err.trim().isEmpty()) {
+                fail(reqId, err.trim());
+                return;
+            }
+            done(reqId, NativeEngine.args("uri", "", "cancelled", true));
+        } catch (Exception e) {
+            fail(reqId, "解析扫码结果失败，请重试");
+        }
     }
 
     private final class Bridge {

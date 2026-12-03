@@ -201,3 +201,860 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+
+/* P4 Category & Templates (Scheme A: Layered Floating Cards) */
+.subPage.catPage {
+  background: var(--page);
+}
+.catPage .subBar {
+  background: var(--surface);
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  gap: 4px;
+}
+.catBarAddBtn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.catBarAddBtn svg {
+  width: 14px;
+  height: 14px;
+}
+.catSegBar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px 7px;
+  flex-shrink: 0;
+}
+.catPage .subScroll {
+  padding: 10px 10px 24px;
+  gap: 10px;
+}
+.catPage .subSectionCard.catSection {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 8px;
+}
+.catSecHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+.catSecHead h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.catSecHead h3 svg {
+  width: 15px;
+  height: 15px;
+  color: var(--blue);
+}
+.catPage .domainTemplates .miniBtn.catMiniAdd {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: var(--card);
+  flex-shrink: 0;
+}
+.catFormCard {
+  background: var(--card);
+  border: 1px solid var(--blue);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+  padding: 11px 12px;
+  gap: 9px;
+}
+.catCardList {
+  display: grid;
+  gap: 7px;
+  border-top: 0;
+}
+.catRuleCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--cardShadow);
+  padding: 9px 10px;
+  gap: 9px;
+  align-items: center;
+}
+.catRuleCard:last-child {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 9px;
+}
+.catRuleIcon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.catRuleIcon svg {
+  width: 15px;
+  height: 15px;
+}
+.catRuleIcon.tileTone-blue { background: var(--blueSoft); color: var(--blue); }
+.catRuleIcon.tileTone-indigo { background: var(--indigoSoft); color: var(--indigo); }
+.catRuleIcon.tileTone-amber { background: var(--amberSoft); color: var(--amber); }
+.catRuleIcon.tileTone-ok { background: var(--okSoft); color: var(--ok); }
+.catRuleIcon.tileTone-bad { background: var(--badSoft); color: var(--bad); }
+.catDirPill {
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-weight: 600;
+}
+.catWarnPill {
+  background: var(--badSoft);
+  color: var(--bad);
+  font-weight: 600;
+}
+.catPage .ruleControls {
+  gap: 4px;
+}
+.catPage .ruleControls button.catActBtn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.catPage .ruleControls button.catActBtn svg {
+  width: 14px;
+  height: 14px;
+}
+.catPage .ruleControls button.catActBtn.catDelBtn:active {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.catTestCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--cardShadow);
+  padding: 10px 11px;
+  display: grid;
+  gap: 7px;
+}
+.catTestRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.catTestRow input {
+  flex: 1;
+  min-width: 0;
+}
+.catTestBtn {
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.catTestResult {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+}
+@media (max-width: 340px) {
+  .catPage .subScroll { padding: 8px 8px 22px; }
+  .catRuleCard { padding: 8px; gap: 7px; }
+  .catRuleIcon { width: 26px; height: 26px; }
+  .catTestRow { flex-wrap: wrap; }
+  .catTestBtn { width: 100%; }
+}
+
+/* P5 Media Sessions & Platform Naming (Scheme B: Two-Column Site Tiles) */
+.subPage.sessPage {
+  background: var(--page);
+}
+.sessPage .subBar {
+  background: var(--surface);
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  gap: 4px;
+}
+.sessPage .subScroll {
+  padding: 10px 10px 24px;
+  gap: 10px;
+}
+.sessSummaryCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+  padding: 10px 11px;
+  gap: 8px;
+}
+.sessClearBtn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 8px;
+  background: var(--badSoft);
+  color: var(--bad);
+  border-color: transparent;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.sessClearBtn svg {
+  width: 13px;
+  height: 13px;
+}
+.sessConfirmStrip {
+  margin-top: 2px;
+}
+.sessFilterStrip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sessFilterStrip::-webkit-scrollbar {
+  display: none;
+}
+.sessFilterChip {
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  background: var(--soft);
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sessFilterChip.active {
+  background: var(--blueSoft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.sessEmpty {
+  padding: 14px 4px;
+  text-align: center;
+}
+.sessTileGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.sessPage .sessionRow.sessTile {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--cardShadow);
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 0;
+}
+.sessPage .sessionRow.sessTile:last-child {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 9px;
+}
+.sessTileTop {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.sessMono {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+}
+.sessDot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--card);
+  background: var(--muted);
+}
+.sessDot.on {
+  background: var(--ok);
+}
+.sessTileInfo {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.sessTileInfo strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessHost {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessTileFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.sessPage .sessionActions {
+  gap: 4px;
+}
+.sessPage .sessionActions button.sessActionBtn {
+  min-height: 27px;
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 7px;
+  gap: 3px;
+  white-space: nowrap;
+}
+.sessPage .sessionActions button.sessActionBtn svg {
+  width: 12px;
+  height: 12px;
+}
+.sessPage .sessTrashBtn {
+  width: 27px;
+  height: 27px;
+  min-width: 27px;
+  min-height: 27px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.sessPage .sessTrashBtn svg {
+  width: 13px;
+  height: 13px;
+}
+.sessNamingFold {
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+  padding: 0 12px 10px;
+}
+.sessNamingForm {
+  background: var(--page);
+  border-color: var(--blue);
+  border-radius: 10px;
+  gap: 8px;
+}
+.sessVarChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.sessVarChip {
+  min-height: 24px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.sessPreviewOut {
+  display: block;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--okSoft);
+  color: var(--ok);
+  font-weight: 600;
+}
+.sessPrivacyFoot {
+  align-items: flex-start;
+  padding: 0 2px;
+}
+@media (max-width: 340px) {
+  .sessPage .subScroll { padding: 8px 8px 22px; }
+  .sessTileGrid { gap: 6px; }
+  .sessPage .sessionRow.sessTile { padding: 7px; gap: 6px; }
+  .sessPage .sessionActions button.sessActionBtn { padding: 2px 6px; font-size: 10.5px; }
+}
+
+/* P6 Cleanup Rules & Speed Presets (Hybrid Scheme A: Single-Row Speed + Workbench) */
+.subPage.rulesPage {
+  background: var(--page);
+}
+.rulesPage .subBar {
+  background: var(--surface);
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  gap: 4px;
+}
+.rulesPage .subScroll {
+  padding: 10px 10px 24px;
+  gap: 10px;
+}
+.rulesSpeedCard,
+.rulesCleanCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+}
+.rulesSpeedCard {
+  padding: 9px 11px;
+  gap: 7px;
+}
+.rulesCleanCard {
+  padding: 11px 12px;
+  gap: 9px;
+}
+.rulesSpeedCard h3,
+.rulesCleanCard h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.rulesSpeedCard h3 svg,
+.rulesCleanCard h3 svg {
+  width: 15px;
+  height: 15px;
+  color: var(--blue);
+}
+.rulesSpeedHeadRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.rulesCurrentPill {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--blue);
+  white-space: nowrap;
+}
+.rulesCustomBtn {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  gap: 3px;
+  background: var(--soft);
+  border-color: var(--line);
+}
+.rulesCustomBtn svg {
+  width: 13px;
+  height: 13px;
+}
+.rulesSpeedScroll {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+.rulesSpeedScroll::-webkit-scrollbar {
+  display: none;
+}
+.rulesPresetPill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.rulesPresetPill.active {
+  background: var(--blueSoft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.rulesPresetBtn {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rulesPresetDel {
+  min-height: 28px;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  opacity: .75;
+}
+.rulesPresetDel svg {
+  width: 12px;
+  height: 12px;
+}
+.rulesSpeedAddBtn {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rulesAddBtn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.rulesAddBtn svg {
+  width: 14px;
+  height: 14px;
+}
+.rulesFormCard {
+  background: var(--page);
+  border-color: var(--blue);
+  border-radius: 10px;
+  padding: 10px 11px;
+  gap: 8px;
+}
+.rulesSavedPill {
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--okSoft);
+  color: var(--ok);
+}
+.rulesPreviewOut {
+  background: var(--soft);
+  border-color: var(--line);
+  padding: 8px 10px;
+}
+.rulesPreviewOut strong {
+  color: var(--ok);
+  font-size: 13px;
+}
+.rulesCardList {
+  display: grid;
+  gap: 6px;
+  border-top: 0;
+}
+.rulesPage .ruleRow.rulesItemCard {
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  gap: 8px;
+}
+.rulesPage .ruleRow.rulesItemCard:last-child {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+.rulesCustomBadge {
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-weight: 600;
+}
+.rulesDelBtn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.rulesDelBtn svg {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 340px) {
+  .rulesPage .subScroll { padding: 8px 8px 22px; }
+  .rulesSpeedAddRow { flex-wrap: wrap; }
+  .rulesSpeedAddBtn { width: 100%; }
+}
+
+/* P7 Schedule & Stats (Scheme B: Timeline Schedule + Compact Analytics) */
+.subPage.schedPage {
+  background: var(--page);
+}
+.schedPage .subBar {
+  background: var(--surface);
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  gap: 4px;
+}
+.schedSegBar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px 7px;
+  flex-shrink: 0;
+}
+.schedPage .subScroll {
+  padding: 10px 10px 24px;
+  gap: 9px;
+}
+.schedPage .subSectionCard.schedSection {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 8px;
+}
+.schedSecHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+.schedSecHead h3 {
+  font-size: 13px;
+  font-weight: 700;
+}
+.schedTimeline {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding-left: 16px;
+  border-top: 0;
+}
+.schedTimeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: var(--line);
+}
+.schedTimelineItem {
+  position: relative;
+  min-width: 0;
+}
+.schedTimelineDot {
+  position: absolute;
+  left: -15px;
+  top: 14px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid var(--page);
+}
+.schedTimelineDot.isPaused {
+  background: var(--amber);
+}
+.schedPage .ruleRow.schedTimelineCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 9px 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--cardShadow);
+  min-width: 0;
+}
+.schedPage .ruleRow.schedTimelineCard:last-child {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 9px;
+}
+.schedCardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.schedClockTile {
+  width: 44px;
+  height: 40px;
+  border-radius: 9px;
+  background: var(--blueSoft);
+  color: var(--blue);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1.15;
+}
+.schedClockTile.isPaused {
+  background: var(--amberSoft);
+  color: var(--amber);
+}
+.schedClockHm {
+  font-size: 12.5px;
+  font-weight: 750;
+}
+.schedClockDay {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: .85;
+}
+.schedStatusPill {
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-weight: 600;
+}
+.schedStatusPill.isPaused {
+  background: var(--amberSoft);
+  color: var(--amber);
+}
+.schedCardActions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  margin-top: 0;
+  gap: 6px;
+}
+.schedPage .sessionActions button.schedActBtn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+  gap: 4px;
+}
+.schedEmptyCard {
+  background: var(--card);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 20px 14px;
+}
+.schedKpiStrip {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--cardShadow);
+  gap: 0;
+  padding: 8px 2px;
+}
+.schedKpiStrip .statCard {
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  text-align: center;
+  padding: 2px 6px;
+}
+.schedKpiStrip .statCard:last-child {
+  border-right: 0;
+}
+.schedCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--cardShadow);
+  padding: 10px 11px;
+  gap: 8px;
+}
+.schedDayTip {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--blueSoft);
+  color: var(--blue);
+  white-space: nowrap;
+}
+.schedBarHit {
+  cursor: pointer;
+}
+.schedStackBar {
+  display: flex;
+  gap: 1px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.schedTypeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.schedTypeCell {
+  background: var(--soft);
+  border-radius: 9px;
+  padding: 7px 8px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.schedTypeDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.schedTypeName {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.schedTypePct {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+@media (max-width: 340px) {
+  .schedPage .subScroll { padding: 8px 8px 22px; }
+  .schedTimeline { padding-left: 13px; }
+  .schedTimelineDot { left: -12px; }
+  .schedClockTile { width: 40px; height: 38px; }
+}

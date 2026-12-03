@@ -32,6 +32,7 @@ export function RulesAndPresetsPage({
   const [error, setError] = useState("");
   const [currentSpeed, setCurrentSpeed] = useState<number>(externalSpeedLimit ?? 0);
   const [customSpeeds, setCustomSpeeds] = useState<number[]>(() => loadCustomSpeedPresets());
+  const [customSpeedOpen, setCustomSpeedOpen] = useState(false);
   const [newSpeedInput, setNewSpeedInput] = useState("");
 
   const [addingRule, setAddingRule] = useState(false);
@@ -110,6 +111,7 @@ export function RulesAndPresetsPage({
       setCustomSpeeds(next);
     }
     setNewSpeedInput("");
+    setCustomSpeedOpen(false);
     void applySpeed(val);
   }
 
@@ -188,7 +190,9 @@ export function RulesAndPresetsPage({
     return previewCleanupFilename(sampleName, previewList);
   }, [sampleName, rules, addingRule, draftName, draftPattern, draftReplacement]);
 
-  return <section className="subPage" aria-label={text("rulesAndShortcuts")}>
+  const savedChars = Math.max(0, sampleName.length - (previewOutput || "").length);
+
+  return <section className="subPage rulesPage" aria-label={text("rulesAndShortcuts")}>
     <header className="subBar">
       <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
       <h2>{text("rulesTitle")}</h2>
@@ -199,17 +203,22 @@ export function RulesAndPresetsPage({
     <div className="subScroll">
       {error && <p className="error" role="alert">{error}</p>}
 
-      <div className="subSectionCard">
+      <div className="subSectionCard rulesSpeedCard">
         <div className="between">
           <h3><Gauge /> {text("speedPresets")}</h3>
-          <small className="mutedSmall">{text("currentSpeed", { limit: formatSpeedPresetLabel(currentSpeed) })}</small>
+          <div className="rulesSpeedHeadRight">
+            <span className="rulesCurrentPill">{text("currentSpeed", { limit: formatSpeedPresetLabel(currentSpeed) })}</span>
+            <button type="button" className="miniBtn rulesCustomBtn" onClick={() => setCustomSpeedOpen(v => !v)}>
+              {customSpeedOpen ? text("collapse") : <><Plus />{text("customSpeedToggle")}</>}
+            </button>
+          </div>
         </div>
-        <div className="chipWrap" role="group" aria-label={text("speedPresetsGroup")}>
+        <div className="rulesSpeedScroll" role="group" aria-label={text("speedPresetsGroup")}>
           {speedPresets.map(preset => (
-            <span className="presetChip" key={preset.kbps}>
+            <span className={`rulesPresetPill${currentSpeed === preset.kbps ? " active" : ""}`} key={preset.kbps}>
               <button
                 type="button"
-                className={`chipBtn${currentSpeed === preset.kbps ? " active" : ""}`}
+                className="rulesPresetBtn"
                 aria-pressed={currentSpeed === preset.kbps}
                 disabled={busy}
                 onClick={() => void applySpeed(preset.kbps)}
@@ -218,14 +227,14 @@ export function RulesAndPresetsPage({
               </button>
               {!preset.builtin && <button
                 type="button"
-                className="presetDelBtn"
+                className="rulesPresetDel"
                 aria-label={text("removeCustomSpeed", { limit: preset.label })}
                 onClick={() => removeCustomSpeed(preset.kbps)}
               ><X /></button>}
             </span>
           ))}
         </div>
-        <div className="presetAddRow">
+        {customSpeedOpen && <div className="presetAddRow rulesSpeedAddRow">
           <input
             type="number"
             min="1"
@@ -235,24 +244,24 @@ export function RulesAndPresetsPage({
             value={newSpeedInput}
             onChange={e => setNewSpeedInput(e.target.value)}
           />
-          <button type="button" disabled={busy || !newSpeedInput.trim()} onClick={addCustomSpeed}>
+          <button type="button" className="primary rulesSpeedAddBtn" disabled={busy || !newSpeedInput.trim()} onClick={addCustomSpeed}>
             <Plus />{text("addApply")}
           </button>
-        </div>
+        </div>}
       </div>
 
-      <div className="subSectionCard">
+      <div className="subSectionCard rulesCleanCard">
         <div className="between">
           <div>
             <h3><Sparkles /> {text("cleanupRules")}</h3>
             <small className="subHint">{text("cleanupRulesHint")}</small>
           </div>
-          <button type="button" className="miniBtn" onClick={() => setAddingRule(v => !v)}>
+          <button type="button" className="primary rulesAddBtn" onClick={() => setAddingRule(v => !v)}>
             {addingRule ? text("collapse") : <><Plus />{text("add")}</>}
           </button>
         </div>
 
-        {addingRule && <div className="ruleForm">
+        {addingRule && <div className="ruleForm rulesFormCard">
           <div className="chipWrap">
             {QUICK_RULE_TEMPLATES.map(tpl => (
               <button key={tpl.label} type="button" className="chipBtn" onClick={() => {
@@ -275,10 +284,14 @@ export function RulesAndPresetsPage({
           </div>
         </div>}
 
-        <label className="field">{text("cleanupPreview")}
+        <label className="field rulesPreviewLabel">
+          <span className="between">
+            <span>{text("cleanupPreview")}</span>
+            {savedChars > 0 && <span className="rulesSavedPill">{text("cleanupSavedChars", { count: savedChars })}</span>}
+          </span>
           <input value={sampleName} onChange={e => setSampleName(e.target.value)} aria-label={text("testFilename")} />
         </label>
-        <div className="rulePreviewBox">
+        <div className="rulePreviewBox rulesPreviewOut">
           <small className="mutedSmall">{text("cleanupResult")}</small>
           <strong>{previewOutput || "—"}</strong>
         </div>
@@ -286,15 +299,17 @@ export function RulesAndPresetsPage({
         {loading ? <p className="mutedSmall">{text("cleanupLoading")}</p> : rules.length === 0 ? (
           <p className="mutedSmall">{text("cleanupEmpty")}</p>
         ) : (
-          <div className="ruleList">
+          <div className="ruleList rulesCardList">
             {rules.map(rule => {
               const isBuiltin = BUILTIN_CLEANUP_RULE_IDS.has(rule.id);
               const name = cleanupRuleLabel(rule);
-              return <div className="ruleRow" key={rule.id}>
+              return <div className="ruleRow rulesItemCard" key={rule.id}>
                 <div className="ruleMeta">
                   <div className="ruleTitle">
                     <strong>{name}</strong>
-                    {isBuiltin && <span className="ruleBuiltin">{text("builtin")}</span>}
+                    <span className={"ruleBuiltin" + (isBuiltin ? "" : " rulesCustomBadge")}>
+                      {text(isBuiltin ? "builtin" : "customTag")}
+                    </span>
                   </div>
                   <span className="rulePattern" title={rule.pattern}>
                     /{rule.pattern}/ → {rule.replacement || text("removeMatch")}
@@ -309,7 +324,7 @@ export function RulesAndPresetsPage({
                   />
                   {!isBuiltin && <button
                     type="button"
-                    className="icon"
+                    className="icon rulesDelBtn"
                     aria-label={text("deleteRule", { name })}
                     disabled={busy}
                     onClick={() => void deleteRule(rule)}

@@ -17,10 +17,8 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 
-const RELEASES_LATEST_URL: &str =
-    "https://api.github.com/repos/maobukeai/maobu-fetch/releases/latest";
-const RELEASES_LATEST_WEB_URL: &str =
-    "https://github.com/maobukeai/maobu-fetch/releases/latest";
+const RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/maobukeai/maobu-fetch/releases?per_page=15";
 const RELEASES_PAGE: &str = "https://github.com/maobukeai/maobu-fetch/releases";
 const MAX_APK_BYTES: u64 = 200 * 1024 * 1024;
 const USER_AGENT: &str = concat!(
@@ -90,7 +88,7 @@ async fn build_update_client(
                 }
             }
             _ => {
-                if let Ok(sys) = crate::mobile_bridge::android_string("proxyFor", RELEASES_LATEST_URL) {
+                if let Ok(sys) = crate::mobile_bridge::android_string("proxyFor", RELEASES_LIST_URL) {
                     let trimmed = sys.trim();
                     if !trimmed.is_empty() {
                         if let Ok(proxy) = reqwest::Proxy::all(trimmed) {
@@ -134,79 +132,51 @@ fn parse_release_json(json: &Value) -> Option<UpdateInfo> {
     Some(UpdateInfo { version, release_date, download_url, sha256, release_notes, assets })
 }
 
-async fn fetch_redirect_with_proxy() -> Option<UpdateInfo> {
-    let client = build_update_client(reqwest::redirect::Policy::none(), Duration::from_secs(15)).await.ok()?;
-    let resp = client.get(RELEASES_LATEST_WEB_URL).send().await.ok()?;
-    if !resp.status().is_redirection() { return None; }
-    let location = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
-    let version = updater::extract_tag_from_location(location)?;
-    let download_url = if location.starts_with("http") { location.to_owned() } else { format!("https://github.com{location}") };
-    Some(UpdateInfo {
-        version,
-        release_date: String::new(),
-        download_url,
-        sha256: None,
-        release_notes: "通过 GitHub Web 重定向通道获取到最新版本，详细更新日志与安装包请前往发布页查看。".into(),
-        assets: Vec::new(),
-    })
-}
-
-async fn check_app_update_with_proxy(current: &str) -> UpdateCheckResult {
-    let client = match build_update_client(reqwest::redirect::Policy::limited(10), Duration::from_secs(20)).await {
-        Ok(c) => c,
-        Err(e) => return UpdateCheckResult { latest: None, has_update: false, current_version: current.into(), error: Some(e) },
-    };
-    let response = match client.get(RELEASES_LATEST_URL).send().await {
+async fn fetch_android_releases_with_proxy() -> Result<Vec<UpdateInfo>, String> {
+    let client = build_update_client(reqwest::redirect::Policy::limited(10), Duration::from_secs(20)).await?;
+    let response = match client.get(RELEASES_LIST_URL).send().await {
         Ok(r) => r,
         Err(_) => {
-            let fallback = match updater::fetch_fallback_update_info(&client).await {
-                Some(info) => Some(info),
-                None => fetch_redirect_with_proxy().await,
-            };
-            if let Some(info) = fallback {
-                return UpdateCheckResult { latest: Some(info), has_update: false, current_version: current.into(), error: None };
+            let fallback = updater::fetch_fallback_releases(&client).await;
+            if !fallback.is_empty() {
+                return Ok(fallback);
             }
-            return UpdateCheckResult {
-                latest: None, has_update: false, current_version: current.into(),
-                error: Some("无法连接 GitHub 更新服务器，请检查网络或代理设置".into()),
-            };
+            return Err("无法连接 GitHub 更新服务器，请检查网络或代理设置".into());
         }
     };
     let status = response.status();
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
         if status.as_u16() == 403 {
-            let fallback = match updater::fetch_fallback_update_info(&client).await {
-                Some(info) => Some(info),
-                None => fetch_redirect_with_proxy().await,
-            };
-            if let Some(info) = fallback {
-                return UpdateCheckResult { latest: Some(info), has_update: false, current_version: current.into(), error: None };
+            let fallback = updater::fetch_fallback_releases(&client).await;
+            if !fallback.is_empty() {
+                return Ok(fallback);
             }
-            return UpdateCheckResult {
-                latest: None, has_update: false, current_version: current.into(),
-                error: Some("GitHub 接口触发频率限制 (403)，请稍后重试或切换代理节点".into()),
-            };
+            return Err("GitHub 接口触发频率限制 (403)，请稍后重试或切换代理节点".into());
         }
         let msg = if status.as_u16() == 404 {
             "未找到已发布的 Release 版本 (404)".into()
         } else {
-            format!("更新服务器返回 HTTP {}（{}）", status.as_u16(), crate::manager::redact_sensitive(&body).chars().take(80).collect::<String>())
+            format!(
+                "更新服务器返回 HTTP {}（{}）",
+                status.as_u16(),
+                crate::manager::redact_sensitive(&body).chars().take(80).collect::<String>()
+            )
         };
-        return UpdateCheckResult { latest: None, has_update: false, current_version: current.into(), error: Some(msg) };
+        return Err(msg);
     }
-    let text = match response.text().await {
-        Ok(t) => t,
-        Err(_) => return UpdateCheckResult { latest: None, has_update: false, current_version: current.into(), error: Some("读取更新响应失败".into()) },
-    };
-    let parsed: Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(_) => return UpdateCheckResult { latest: None, has_update: false, current_version: current.into(), error: Some("解析更新信息失败".into()) },
-    };
-    let Some(info) = parse_release_json(&parsed) else {
-        return UpdateCheckResult { latest: None, has_update: false, current_version: current.into(), error: Some("更新响应缺少版本信息".into()) };
-    };
-    UpdateCheckResult { latest: Some(info), has_update: false, current_version: current.into(), error: None }
+    let text = response.text().await.map_err(|_| "读取更新响应失败".to_owned())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|_| "解析更新信息失败".to_owned())?;
+    let items = parsed.as_array().ok_or_else(|| "更新响应缺少版本列表".to_owned())?;
+    let releases: Vec<UpdateInfo> = items
+        .iter()
+        .filter(|entry| {
+            entry.get("draft").and_then(Value::as_bool) != Some(true)
+                && entry.get("prerelease").and_then(Value::as_bool) != Some(true)
+        })
+        .filter_map(parse_release_json)
+        .collect();
+    Ok(releases)
 }
 
 fn validate_release_url(raw: &str) -> Result<String, String> {
@@ -247,32 +217,36 @@ fn now_unix_ms() -> u64 {
 async fn check_update(params: &Value) -> Result<Value, String> {
     let current = params["current_version"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(updater::APP_VERSION);
     let abi = params["abi"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("arm64-v8a");
-    let result = check_app_update_with_proxy(current).await;
     let checked_at = crate::now_iso8601_utc();
     let checked_at_ms = now_unix_ms();
-    let (mut selected_apk_val, mut latest_val, mut has_update) = (Value::Null, Value::Null, false);
-    if let Some(info) = result.latest {
-        let selected = android::select_android_apk(&info.assets, abi).cloned();
-        let effective_version = android::effective_android_version(&info, selected.as_ref());
-        has_update = android::compare_android_version(&effective_version, current) == Ordering::Greater;
-        if let Some(apk) = selected {
-            if let Ok(mut guard) = LAST_APK.lock() { *guard = Some((effective_version.clone(), apk.clone())); }
-            let apk_abi = android::detect_apk_abi(&apk.name).unwrap_or("universal");
-            selected_apk_val = json!({
-                "name": apk.name, "url": apk.url, "download_url": apk.url,
-                "size": apk.size, "size_bytes": apk.size, "sha256": apk.sha256, "abi": apk_abi,
-            });
+    let (mut selected_apk_val, mut latest_val, mut has_update, mut error_val) = (Value::Null, Value::Null, false, Value::Null);
+    match fetch_android_releases_with_proxy().await {
+        Ok(releases) => {
+            if let Some((info, apk, effective_version)) = android::select_latest_android_release(&releases, abi) {
+                has_update = android::compare_android_version(&effective_version, current) == Ordering::Greater;
+                if let Ok(mut guard) = LAST_APK.lock() {
+                    *guard = Some((effective_version.clone(), apk.clone()));
+                }
+                let apk_abi = android::detect_apk_abi(&apk.name).unwrap_or("universal");
+                selected_apk_val = json!({
+                    "name": apk.name, "url": apk.url, "download_url": apk.url,
+                    "size": apk.size, "size_bytes": apk.size, "sha256": apk.sha256, "abi": apk_abi,
+                });
+                latest_val = json!({
+                    "version": effective_version, "tag_version": info.version, "release_date": info.release_date,
+                    "download_url": info.download_url, "html_url": info.download_url,
+                    "sha256": info.sha256, "release_notes": info.release_notes, "assets": info.assets,
+                });
+            }
         }
-        latest_val = json!({
-            "version": effective_version, "tag_version": info.version, "release_date": info.release_date,
-            "download_url": info.download_url, "html_url": info.download_url,
-            "sha256": info.sha256, "release_notes": info.release_notes, "assets": info.assets,
-        });
+        Err(err) => {
+            error_val = Value::String(err);
+        }
     }
     Ok(json!({
         "current_version": current, "has_update": has_update, "latest": latest_val,
         "selected_apk": selected_apk_val, "abi": abi, "checked_at": checked_at,
-        "checked_at_ms": checked_at_ms, "error": result.error,
+        "checked_at_ms": checked_at_ms, "error": error_val,
     }))
 }
 

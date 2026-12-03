@@ -1,7 +1,176 @@
+/* Scheme B · 居中弹窗 + 紧凑监控合一卡 + 2×2 规格网格 + 底栏图标快捷坞 */
+.taskDetailSheet.sheetDialog {
+  max-height: min(88dvh, 720px);
+}
+
+.taskDetailSheet .sheetBody {
+  overflow-x: hidden;
+}
+
 .taskDetailSheet .sheetBody,
 .taskDetailSheet .detailPane,
-.taskDetailSheet .facts {
+.taskDetailSheet .facts,
+.taskDetailSheet .detailFactsCard {
   grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.taskDetailSheet .detailPane {
+  display: grid;
+  gap: 10px;
+}
+
+/* Status Dashboard Card */
+.taskDetailSheet .statusSummary {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: grid;
+  gap: 8px;
+}
+
+.detailStatusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.detailStatusPill.isActive {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.detailPctText {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.detailMetricsStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.detailMetricCell {
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 7px;
+  text-align: center;
+  display: grid;
+  gap: 2px;
+}
+
+.detailMetricCell small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailMetricCell strong {
+  font-size: 11.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Merged Speed + Segment Telemetry Card */
+.detailTelemetryCard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+
+.detailTelemetryCard .sparkPanel,
+.detailTelemetryCard .segBox {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+}
+
+.detailTelemetrySep {
+  height: 1px;
+  background: var(--line);
+}
+
+/* Info Tab: 2-Column KPI Strip + Cardized Facts & Accordions */
+.detailKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.detailKpiCard {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 2px;
+}
+
+.detailKpiCard small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailKpiCard strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailFactsCard,
+.taskDetailSheet .btFilesSection,
+.taskDetailSheet .diagBox,
+.taskDetailSheet .detailPane > details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 11px;
+  min-width: 0;
+}
+
+.taskDetailSheet .detailPane > details {
+  border-top: 1px solid var(--line);
+}
+
+.detailFactsCard .facts {
+  margin: 0;
+}
+
+.taskDetailSheet .facts div {
+  min-width: 0;
+}
+
+.taskDetailSheet .facts dd {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .taskDetailSheet .factAction > span {
@@ -14,13 +183,79 @@
   word-break: break-all;
 }
 
+/* Pinned Scheme B Footer Action Bar (sticky inside sheetBody) */
+.detailFooterWrap {
+  position: sticky;
+  bottom: -13px;
+  z-index: 2;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 2px;
+  padding: 9px 0 11px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.detailFooterWrap .error,
+.detailFooterWrap .notice {
+  margin: 0;
+}
+
+.detailFooterTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.detailPrimaryActions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detailPrimaryActions button {
+  min-height: 38px;
+  white-space: nowrap;
+}
+
+.detailIconActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.detailIconBtn {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.detailIconBtn.dangerBtn {
+  color: var(--bad, #dc2626);
+  border-color: color-mix(in srgb, var(--bad, #dc2626) 35%, var(--line));
+  background: color-mix(in srgb, var(--bad, #dc2626) 8%, transparent);
+}
+
 .taskAuthContext {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 8px;
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--soft);
   font-size: 13px;
 }
@@ -60,4 +295,15 @@
   align-items: center;
   min-height: 40px;
   font-size: 13px;
+}
+
+@media (max-width: 340px) {
+  .detailMetricsStrip { gap: 4px; }
+  .detailMetricCell { padding: 5px 4px; }
+  .detailMetricCell strong { font-size: 11px; }
+  .detailKpiGrid,
+  .taskRefreshHeaderGrid,
+  .taskNetworkGrid { grid-template-columns: minmax(0, 1fr); }
+  .detailIconBtn { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+  .detailPrimaryActions button { min-height: 34px; padding: 0 10px; }
 }

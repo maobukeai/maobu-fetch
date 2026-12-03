@@ -174,19 +174,11 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
     subtitle={subtitleText}
     closeLabel={t("common.close")}
     dismissible={!locked}
+    variant="dialog"
+    className="updateDialog"
     footer={footerActions}
     close={() => { if (!locked) onClose(); }}
   >
-    <div className="updateHeaderCard">
-      <div className="updateVersionMeta">
-        <strong>{t("update.brandVersion", { version: targetVersion || result.current_version })}</strong>
-        <small className="mutedSmall">{subtitleText}</small>
-      </div>
-      <button type="button" className="miniBtn" onClick={() => void openReleasePage()}>
-        <ExternalLink />{t("update.releasePage")}
-      </button>
-    </div>
-
     {noteLines.length > 0 && <div className="filterSection">
       <h3>{t("update.releaseNotes")}</h3>
       <div className="updateNotesBox" role="region" aria-label={t("update.releaseNotes")}>

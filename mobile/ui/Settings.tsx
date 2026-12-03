@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import {
-  CalendarClock, ChevronRight, FolderCog, FolderOpen, Info, KeyRound, Layers,
-  QrCode, RotateCcw, SlidersHorizontal, Wifi,
+  CalendarClock, FolderCog, FolderOpen, Info, KeyRound, Layers,
+  QrCode, RotateCcw, Save, SlidersHorizontal, Wifi,
 } from "lucide-react";
 import {
   applyThemeMode, call, message,
@@ -26,6 +26,7 @@ import { NotificationSettings } from "./settings-sub/NotificationSettings";
 import { TagSettings } from "./settings-sub/TagSettings";
 import { DownloadCacheSettings } from "./settings-sub/DownloadCacheSettings";
 import { setMobileLocale, useMobileLocale, type MobileLocale } from "./locale";
+import { countSettingsChanges, type SettingsDraftSnapshot } from "./settings-dirty";
 import { settingsText, useSettingsText } from "./settings-text";
 
 export type SettingsSubPage = "about" | "categories" | "sessions" | "rules" | "schedule";
@@ -71,6 +72,7 @@ export function Settings({
   const [clearProxyPwd, setClearProxyPwd] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
   const [updatingTrackers, setUpdatingTrackers] = useState(false);
+  const [baseline, setBaseline] = useState<SettingsDraftSnapshot | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -82,11 +84,21 @@ export function Settings({
       call<ExtractorStatus>("extractor_status").catch(() => null),
       call<StorageInfo>("storage_info").catch(() => null),
     ]).then(([settings, enabled, q, prefs, dirCfg, ext, store]) => {
+      const nextCompletion = prefs ? normalizeMobileCompletionAction(prefs.default_completion_action) : undefined;
       setValue(settings); setClipboard(enabled); setQuality(q);
-      if (prefs) setDefaultCompletion(normalizeMobileCompletionAction(prefs.default_completion_action));
+      if (prefs) setDefaultCompletion(nextCompletion);
       if (dirCfg && typeof dirCfg.label === "string") setDir(dirCfg);
       if (ext && typeof ext.installed === "boolean") setExtractor(ext);
       if (store && typeof store.available_bytes === "number") setStorage(store);
+      setBaseline({
+        settings,
+        clipboard: enabled,
+        quality: q,
+        defaultCompletion: nextCompletion,
+        completedHistory,
+        proxyPasswordInput: "",
+        clearProxyPwd: false,
+      });
     }).catch(e => setError(message(e)));
   }, []);
 
@@ -155,16 +167,32 @@ export function Settings({
     onNotify(text("folderRestored"));
   });
   async function refreshAfterRestore(settingsApplied: boolean, tagsImported: boolean, workspaceApplied: boolean, prefs?: PortableMobilePrefs) {
+    let nextQuality = quality;
+    let nextCompletion = defaultCompletion;
+    let nextClipboard = clipboard;
+    let nextSettings = value;
     if (prefs?.theme_mode !== undefined) { applyThemeMode(prefs.theme_mode); onThemeChange(prefs.theme_mode); }
-    if (prefs?.media_quality_max !== undefined) setQuality(await loadQualityPreference());
-    if (prefs?.default_completion_action !== undefined) setDefaultCompletion(prefs.default_completion_action);
+    if (prefs?.media_quality_max !== undefined) { nextQuality = await loadQualityPreference(); setQuality(nextQuality); }
+    if (prefs?.default_completion_action !== undefined) { nextCompletion = prefs.default_completion_action; setDefaultCompletion(nextCompletion); }
     if (prefs?.clipboard_enabled !== undefined) {
-      setClipboard(prefs.clipboard_enabled);
-      if (!prefs.clipboard_enabled) discardClipboard();
+      nextClipboard = prefs.clipboard_enabled;
+      setClipboard(nextClipboard);
+      if (!nextClipboard) discardClipboard();
     }
-    if (settingsApplied) setValue(await call<MobileAppSettings>("settings_get"));
+    if (settingsApplied) { nextSettings = await call<MobileAppSettings>("settings_get"); setValue(nextSettings); }
     if (tagsImported) await onTagsReload();
     if (workspaceApplied) await onSavedViewsReload?.();
+    if (nextSettings) {
+      setBaseline(prev => ({
+        settings: nextSettings!,
+        clipboard: nextClipboard,
+        quality: nextQuality,
+        defaultCompletion: nextCompletion,
+        completedHistory: prev?.completedHistory ?? historyDraft,
+        proxyPasswordInput: "",
+        clearProxyPwd: false,
+      }));
+    }
   }
   const clearExtractor = () => void runBusy(async () => {
     const res = await call<{ cleared_bytes?: number }>("extractor_clear");
@@ -175,6 +203,11 @@ export function Settings({
     if (!value) return;
     void runBusy(async () => {
       await call("settings_save", buildSettingsSavePayload(value, proxyPasswordInput, clearProxyPwd));
+      const savedSettings: MobileAppSettings = proxyPasswordInput
+        ? { ...value, proxy_has_password: true }
+        : clearProxyPwd
+          ? { ...value, proxy_has_password: false }
+          : value;
       if (proxyPasswordInput) { patch("proxy_has_password", true); setProxyPasswordInput(""); setClearProxyPwd(false); }
       else if (clearProxyPwd) { patch("proxy_has_password", false); setClearProxyPwd(false); }
       await call("clipboard_enabled", { value: clipboard });
@@ -184,6 +217,15 @@ export function Settings({
         await call("mobile_prefs_set", { default_completion_action: defaultCompletion });
       }
       onCompletedHistorySave(historyDraft);
+      setBaseline({
+        settings: savedSettings,
+        clipboard,
+        quality,
+        defaultCompletion,
+        completedHistory: historyDraft,
+        proxyPasswordInput: "",
+        clearProxyPwd: false,
+      });
       onNotify(text("saved"));
     });
   };
@@ -191,60 +233,78 @@ export function Settings({
   const completedTotal = appInfo?.completed_tasks ?? 0;
   const downloadedTotal = appInfo?.total_downloaded_bytes ?? 0;
   const availBytes = storage?.available_bytes ?? appInfo?.available_bytes ?? 0;
+  const totalStorageBytes = storage ? storage.used_bytes + storage.available_bytes : 0;
+  const usedStoragePct = totalStorageBytes > 0
+    ? Math.min(100, Math.max(0, Math.round((storage!.used_bytes / totalStorageBytes) * 100)))
+    : 0;
   const hasUpdate = Boolean(updateResult?.has_update && updateResult.latest);
+  const unsavedCount = value ? countSettingsChanges(baseline, {
+    settings: value,
+    clipboard,
+    quality,
+    defaultCompletion,
+    completedHistory: historyDraft,
+    proxyPasswordInput,
+    clearProxyPwd,
+  }) : 0;
   const navRows = [
-    { key: "about", icon: <Info />, title: text("about"), hint: text("aboutHint"),
-      meta: hasUpdate ? <span className="updateTag">v{updateResult!.latest!.version}</span> : version ? <small>v{version}</small> : null,
+    { key: "about", tone: "tileTone-blue", icon: <Info />, title: text("about"), hint: text("aboutHint"),
+      meta: hasUpdate ? <span className="updateTag">v{updateResult!.latest!.version}</span> : version ? `v${version}` : null,
       onClick: () => onOpenSubPage("about") },
-    { key: "categories", icon: <Layers />, title: text("categories"), hint: text("categoriesHint"),
+    { key: "categories", tone: "tileTone-indigo", icon: <Layers />, title: text("categories"), hint: text("categoriesHint"),
       meta: null, onClick: () => onOpenSubPage("categories") },
-    { key: "sessions", icon: <KeyRound />, title: text("sessions"), hint: text("sessionsHint"),
+    { key: "sessions", tone: "tileTone-amber", icon: <KeyRound />, title: text("sessions"), hint: text("sessionsHint"),
       meta: null, onClick: () => onOpenSubPage("sessions") },
-    { key: "rules", icon: <SlidersHorizontal />, title: text("rules"), hint: text("rulesHint"),
+    { key: "rules", tone: "tileTone-ok", icon: <SlidersHorizontal />, title: text("rules"), hint: text("rulesHint"),
       meta: null, onClick: () => onOpenSubPage("rules") },
-    { key: "schedule", icon: <CalendarClock />, title: text("schedule"), hint: text("scheduleHint"),
+    { key: "schedule", tone: "tileTone-soft", icon: <CalendarClock />, title: text("schedule"), hint: text("scheduleHint"),
       meta: null, onClick: () => onOpenSubPage("schedule") },
-    ...(onOpenLanDrop ? [{ key: "lan", icon: <QrCode />, title: text("lan"), hint: text("lanHint"),
+    ...(onOpenLanDrop ? [{ key: "lan", tone: "tileTone-blue", icon: <QrCode />, title: text("lan"), hint: text("lanHint"),
       meta: null, onClick: onOpenLanDrop }] : []),
   ];
 
   return <section className="settingsPage" aria-label={text("settings")}>
-    {hasUpdate && updateResult && <div className="aboutUpdateBanner" role="status">
-      <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>
-      <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{text("viewUpdate")}</button>
-    </div>}
+    <div className="settingsBody">
+      {hasUpdate && updateResult && <div className="aboutUpdateBanner" role="status">
+        <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>
+        <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{text("viewUpdate")}</button>
+      </div>}
 
-    <div className="settingsCard" aria-label={text("saveFolder")}>
-      <div className="between">
-        <div className="dirCardHead"><span className="settingsNavIcon"><FolderCog /></span>
-          <div><h3>{text("saveFolder")}</h3><small className="subHint">{text(DIR_MODE_LABELS[dir.mode] ?? "dirPlatform")}</small></div></div>
-        <span className="aboutPill aboutPillAccent">{text(dir.mode === "saf_tree" ? "custom" : "default")}</span>
+      <div className="settingsCard settingsDashCard" aria-label={text("saveFolder")}>
+        <div className="between">
+          <div className="dirCardHead"><span className="settingsNavIcon tileTone-blue"><FolderCog /></span>
+            <div><h3>{text("saveFolder")}</h3><small className="subHint">{text(DIR_MODE_LABELS[dir.mode] ?? "dirPlatform")}</small></div></div>
+          <span className="aboutPill aboutPillAccent">{text(dir.mode === "saf_tree" ? "custom" : "default")}</span>
+        </div>
+        <div className="dirPathBox"><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
+        {storage && totalStorageBytes > 0 && <div className="settingsStorageBar" aria-hidden="true">
+          <i style={{ width: `${usedStoragePct}%` }} />
+        </div>}
+        {(appInfo || storage) && <div className="statsSummary" aria-label={text("stats")}>
+          <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("completedCount", { count: completedTotal })}</strong></div>
+          <div className="statCard"><small>{text("downloadedTotal")}</small><strong className="num">{bytes(downloadedTotal)}</strong></div>
+          <div className="statCard"><small>{text("available")}</small><strong className="num">{availBytes > 0 ? bytes(availBytes) : "—"}</strong></div>
+        </div>}
+        <div className="tools">
+          <button type="button" className="primary compactPrimary" disabled={busy} onClick={pickDownloadDir}><FolderOpen />{text("changeFolder")}</button>
+          <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}>{text("openFolder")}</button>
+          {dir.mode !== "default_downloads" && <button type="button" disabled={busy} onClick={resetDownloadDir}><RotateCcw />{text("resetFolder")}</button>}
+        </div>
+        <ToggleSwitch checked={dir.autoSaveOnComplete} disabled={busy} label={text("autoSave")}
+          hint={text("autoSaveHint")} onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
+        <ToggleSwitch checked={dir.autoCategorySubfolder} disabled={busy || !dir.autoSaveOnComplete} label={text("autoCategory")}
+          hint={text("autoCategoryHint")} onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
       </div>
-      <div className="dirPathBox"><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
-      <div className="tools">
-        <button type="button" className="primary compactPrimary" disabled={busy} onClick={pickDownloadDir}><FolderOpen />{text("changeFolder")}</button>
-        <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}>{text("openFolder")}</button>
-        {dir.mode !== "default_downloads" && <button type="button" disabled={busy} onClick={resetDownloadDir}><RotateCcw />{text("resetFolder")}</button>}
+
+      <div className="settingsNavList settingsTileGrid" aria-label={text("tools")}>
+        {navRows.map(row => <button key={row.key} type="button" className="settingsNavRow settingsToolTile" onClick={row.onClick}>
+          <span className={`settingsNavIcon ${row.tone}`}>{row.icon}</span>
+          <span className="settingsNavText">
+            <strong>{row.title}</strong>
+            <small className="subHint">{row.meta ?? row.hint}</small>
+          </span>
+        </button>)}
       </div>
-      <ToggleSwitch checked={dir.autoSaveOnComplete} disabled={busy} label={text("autoSave")}
-        hint={text("autoSaveHint")} onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
-      <ToggleSwitch checked={dir.autoCategorySubfolder} disabled={busy || !dir.autoSaveOnComplete} label={text("autoCategory")}
-        hint={text("autoCategoryHint")} onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
-    </div>
-
-    <div className="settingsNavList" aria-label={text("tools")}>
-      {navRows.map(row => <button key={row.key} type="button" className="settingsNavRow" onClick={row.onClick}>
-        <span className="settingsNavMain"><span className="settingsNavIcon">{row.icon}</span>
-          <span className="settingsNavText"><strong>{row.title}</strong><small className="subHint">{row.hint}</small></span></span>
-        <span className="settingsNavMeta">{row.meta}<ChevronRight /></span>
-      </button>)}
-    </div>
-
-    {(appInfo || storage) && <div className="statsSummary" aria-label={text("stats")}>
-      <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("completedCount", { count: completedTotal })}</strong></div>
-      <div className="statCard"><small>{text("downloadedTotal")}</small><strong className="num">{bytes(downloadedTotal)}</strong></div>
-      <div className="statCard"><small>{text("available")}</small><strong className="num">{availBytes > 0 ? bytes(availBytes) : "—"}</strong></div>
-    </div>}
 
     {value ? <>
       <div className="settingsCard">
@@ -349,9 +409,18 @@ export function Settings({
         {storage && <p className="storageMeta">{text("storageSummary", { used: bytes(storage.used_bytes), files: storage.file_count, available: bytes(storage.available_bytes) })}</p>}
         <DownloadCacheSettings disabled={busy} onNotify={onNotify} onReview={onReview}
           onCleared={() => { void call<StorageInfo>("storage_info").then(setStorage).catch(e => setError(message(e))); }} />
-        <button disabled={busy} className="primary full" onClick={save}>{text("save")}</button>
       </div>
     </> : !error && <p className="empty">{text("loading")}</p>}
     {error && <p className="error" role="alert">{error}</p>}
+    </div>
+    {value && <div className="settingsSaveBar" role="region" aria-label={text("save")}>
+      <span className={"settingsSaveStatus" + (unsavedCount > 0 ? " isDirty" : "")}>
+        {unsavedCount > 0 && <i className="settingsDirtyDot" aria-hidden="true" />}
+        <span>{unsavedCount > 0 ? text("unsavedCount", { count: unsavedCount }) : text("settingsSynced")}</span>
+      </span>
+      <button type="button" disabled={busy} className={"settingsSaveBtn" + (unsavedCount > 0 ? " primary isDirty" : "")} onClick={save}>
+        <Save /><span>{text("save")}</span>
+      </button>
+    </div>}
   </section>;
 }

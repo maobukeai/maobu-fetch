@@ -310,7 +310,7 @@ export function TaskDetail({
     else onOpenPlayer(file);
   }}>{mediaKind === "image" ? <><Eye />{detailText("detail.viewImage")}</> : <><Play />{detailText("detail.play")}</>}</button>;
 
-  if (restart) return <Sheet key="restart" title={detailText("detail.restartConfirm")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy}>
+  if (restart) return <Sheet key="restart" variant="dialog" title={detailText("detail.restartConfirm")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy}>
     <p>{bt ? detailText("detail.restartBt") : detailText("detail.restartHttp")}</p>
     <div className="tools wrap">
       <button type="button" disabled={busy} onClick={safeClose}>{detailText("detail.backToDetail")}</button>
@@ -321,9 +321,51 @@ export function TaskDetail({
     {error && <p role="alert" className="error">{error}</p>}
   </Sheet>;
 
-  return <Sheet key="details" className="taskDetailSheet" title={detailText("detail.title")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy}>
+  const showSpark = working && !fetchingMeta;
+  const showSegments = !bt && Boolean(t.segments && t.segments.length > 0);
+  const statusBadgeText = t.media?.is_live && working
+    ? detailText("detail.recording")
+    : fetchingMeta
+      ? detailText("detail.fetchingMagnet")
+      : taskStatusLabel(t.status, taskText);
+
+  const detailFooter = (
+    <div className="detailFooterWrap">
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="notice">{notice}</p>}
+      <div className="tools detailFooterTools">
+        <div className="detailPrimaryActions">
+          {(done || hasRetainedFile) && (
+            systemMediaOpen ? <>{systemOpen}{builtInOpen}</> : <>{builtInOpen}{systemOpen}</>
+          )}
+          {control && <button className={hasRetainedFile ? "" : "primary"} disabled={busy}
+            onClick={() => control.action === "redownload" ? setRestart(true) : void act("task_action", { action: control.action })}>
+            {control.action === "pause" ? <Pause /> : control.action === "resume" ? <Play /> : <RotateCw />}
+            {taskControlLabel(t, control.action, taskText)}
+          </button>}
+          {canFinishLive && <button disabled={busy} onClick={() => act("task_action", { action: "finish" }, detailText("detail.savingRecording"))}><CircleStop />{detailText("detail.finishRecording")}</button>}
+          {done && bt && <button disabled={busy} onClick={() => act("bt_request_seeding", { requested: !t.bt_runtime?.seeding })}>{t.bt_runtime?.seeding ? detailText("detail.stopSeeding") : detailText("detail.startSeeding")}</button>}
+        </div>
+        <div className="detailIconActions">
+          {(done || hasRetainedFile) && <>
+            <button type="button" className="detailIconBtn" disabled={busy || !readyFile}
+              aria-label={detailText("detail.shareFile")} title={detailText("detail.shareFile")}
+              onClick={() => act("share_file", { relative }, detailText("detail.sharingOpened"))}><Share2 size={16} /></button>
+            <button type="button" className="detailIconBtn" disabled={busy || !readyFile}
+              aria-label={detailText("detail.saveCopy")} title={detailText("detail.saveCopy")}
+              onClick={() => act("export", { relative }, detailText("detail.savedCopy"))}><FolderOutput size={16} /></button>
+          </>}
+          <button type="button" className="detailIconBtn dangerBtn" disabled={busy}
+            aria-label={detailText("detail.remove")} title={detailText("detail.remove")}
+            onClick={remove}><Trash2 size={16} /></button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return <Sheet key="details" variant="dialog" className="taskDetailSheet" title={detailText("detail.title")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy}>
     <SegmentedSlider options={DETAIL_TABS.map(option => ({ ...option, label: detailText(option.label), disabled: busy }))}
-      value={tab} onChange={setTab} variant="pill" role="tablist" ariaLabel={detailText("detail.views")} />
+      value={tab} onChange={setTab} variant="pill" size="sm" role="tablist" ariaLabel={detailText("detail.views")} />
     <TaskWaitReason task={t} queueKey={queueKey} />
     {t.has_temporary_headers && <aside className="taskAuthContext" aria-label={detailText("detail.tempAuthTitle")}>
       <ShieldCheck size={17} aria-hidden="true" />
@@ -333,15 +375,25 @@ export function TaskDetail({
     {tab === "progress" && <div className="detailPane">
       <div className="statusSummary">
         <div className="between">
-          <strong>{t.media?.is_live && working ? detailText("detail.recording") : fetchingMeta ? detailText("detail.fetchingMagnet") : taskStatusLabel(t.status, taskText)}</strong>
-          <span className="num">{fetchingMeta ? detailText("detail.searchingPeers") : percent !== null ? `${percent}%` : bytes(t.downloaded_bytes)}</span>
+          <span className={`detailStatusPill${working ? " isActive" : ""}`}>{statusBadgeText}</span>
+          <strong className="num detailPctText">{fetchingMeta ? detailText("detail.searchingPeers") : percent !== null ? `${percent}%` : bytes(t.downloaded_bytes)}</strong>
         </div>
         {!done && percent !== null && <span className="progress"><i style={{ width: percent + "%" }} /></span>}
-        <div className="between mutedSmall num">
-          <span>{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</span>
-          <span>{working && !fetchingMeta ? transferRate : t.created_at ? new Date(t.created_at).toLocaleDateString(locale) : ""}</span>
+        <div className="detailMetricsStrip num">
+          <div className="detailMetricCell">
+            <small>{detailText("detail.size")}</small>
+            <strong>{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</strong>
+          </div>
+          <div className="detailMetricCell">
+            <small>{working && !fetchingMeta ? (eta || detailText("detail.progress")) : detailText("detail.status")}</small>
+            <strong>{working && !fetchingMeta ? transferRate : t.created_at ? new Date(t.created_at).toLocaleDateString(locale) : statusBadgeText}</strong>
+          </div>
+          <div className="detailMetricCell">
+            <small>{detailText("detail.connections")}</small>
+            <strong>{bt && t.bt_runtime ? `${t.bt_runtime.num_peers} peers` : (t.active_connections > 0 ? `${t.active_connections}/${t.connection_count || t.active_connections}` : `${t.connection_count || 1}`)}</strong>
+          </div>
         </div>
-        {fetchingMeta && <p className="mutedSmall" role="status" style={{ display: "flex", alignItems: "flex-start", gap: 6, margin: "6px 0 0" }}>
+        {fetchingMeta && <p className="mutedSmall" role="status" style={{ display: "flex", alignItems: "flex-start", gap: 6, margin: "4px 0 0" }}>
           <LoaderCircle size={14} className="spin" aria-hidden="true" style={{ width: 14, height: 14, flexShrink: 0, marginTop: 2 }} />
           <span>{detailText("detail.metadataHint")}</span>
         </p>}
@@ -352,13 +404,18 @@ export function TaskDetail({
         )}
       </div>
 
-      {working && !fetchingMeta && <SpeedSpark speed={t.speed} active={working} variant="panel" />}
-      {!bt && t.segments && t.segments.length > 0 && <SegmentBar task={t} />}
+      {(showSpark || showSegments) && (
+        <section className="detailTelemetryCard">
+          {showSpark && <SpeedSpark speed={t.speed} active={working} variant="panel" />}
+          {showSpark && showSegments && <div className="detailTelemetrySep" aria-hidden="true" />}
+          {showSegments && <SegmentBar task={t} />}
+        </section>
+      )}
       {httpPreviewReady && onOpenHttpPreview && <div className="tools">
         <button type="button" disabled={busy} onClick={() => onOpenHttpPreview(t)}><Play size={16} />{detailText("detail.playWhileDownloading")}</button>
       </div>}
 
-      {bt && t.bt_runtime && <dl className="facts">
+      {bt && t.bt_runtime && <div className="detailFactsCard"><dl className="facts">
         <div><dt>{detailText("detail.btPeers")}</dt><dd className="num">{t.bt_runtime.num_peers} / {t.bt_runtime.seeds_known ? t.bt_runtime.num_seeds : detailText("detail.unknown")}</dd></div>
         <div><dt>{detailText("detail.connectionDiagnosis")}</dt><dd className="num">{detailText("detail.btConnections", {
           nodes: t.bt_runtime.dht_nodes ?? 0,
@@ -368,7 +425,7 @@ export function TaskDetail({
           trackers: t.bt_runtime.tracker_count ?? 0,
         })}</dd></div>
         {t.bt_runtime.upload_speed > 0 && <div><dt>{detailText("detail.uploadSpeed")}</dt><dd className="num">{bytes(t.bt_runtime.upload_speed)}/s</dd></div>}
-      </dl>}
+      </dl></div>}
 
       {btFilesReady && !done && <details ref={btFilesPanel} className="btFilesSection" open={btFilesOpen}>
         <summary onClick={event => { event.preventDefault(); setBtFilesOpen(open => !open); }}>
@@ -424,7 +481,25 @@ export function TaskDetail({
     </div>}
 
     {tab === "info" && <div className="detailPane">
-      <dl className="facts">
+      <div className="detailKpiGrid">
+        <div className="detailKpiCard">
+          <small>{detailText("detail.size")}</small>
+          <strong className="num">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</strong>
+        </div>
+        <div className="detailKpiCard">
+          <small>{!bt && (t.active_connections > 0 || t.connection_count > 0) ? detailText("detail.connections") : detailText("detail.status")}</small>
+          <strong className="num">
+            {!bt && (t.active_connections > 0 || t.connection_count > 0)
+              ? (t.active_connections > 0
+                  ? detailText("detail.activeConnections", { active: t.active_connections, total: t.connection_count || t.active_connections })
+                  : detailText("detail.connectionCount", { count: t.connection_count }))
+              : (fetchingMeta ? detailText("detail.metadataStatus") : taskStatusLabel(t.status, taskText))}
+          </strong>
+        </div>
+      </div>
+
+      <div className="detailFactsCard">
+        <dl className="facts">
         <div><dt>{detailText("detail.status")}</dt><dd>{fetchingMeta ? detailText("detail.metadataStatus") : taskStatusLabel(t.status, taskText)}</dd></div>
         <div><dt>{detailText("detail.size")}</dt><dd className="num">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</dd></div>
         {savedLocation && <div><dt>{detailText("detail.savedLocation")}</dt><dd className="hash">{savedLocation}</dd></div>}
@@ -442,7 +517,8 @@ export function TaskDetail({
         {bt && <BtTaskFacts task={t} onCopyHash={(label, hash, success) => void copy(label, hash, success)} />}
         <TaskIntegrityRow task={t} busy={busy} onVerify={() => void act("task_verify", {}, detailText("detail.verified"))}
           onCopy={(label, digest) => void copy(label, digest, detailText("detail.copiedNamed", { label }))} />
-      </dl>
+        </dl>
+      </div>
 
       {hasRespMeta && <details><summary>{detailText("detail.responseMetadata")}</summary>
         <dl className="facts metaFacts">
@@ -542,23 +618,6 @@ export function TaskDetail({
         <small role="status">{btFileText("failed")}</small>
         <button type="button" disabled={busy} onClick={btFileReading.refresh}>{btFileText("retry")}</button>
       </div> : <p className="mutedSmall" role="status">{filesLoaded ? detailText("detail.noSelectedFiles") : detailText("detail.readingBtFiles")}</p>)}
-
-    <div className="tools wrap">
-      {(done || hasRetainedFile) && <>
-        {systemMediaOpen ? <>{systemOpen}{builtInOpen}</> : <>{builtInOpen}{systemOpen}</>}
-        <button disabled={busy || !readyFile} onClick={() => act("share_file", { relative }, detailText("detail.sharingOpened"))}><Share2 />{detailText("detail.shareFile")}</button>
-        <button disabled={busy || !readyFile} onClick={() => act("export", { relative }, detailText("detail.savedCopy"))}><FolderOutput />{detailText("detail.saveCopy")}</button>
-      </>}
-      {control && <button className={hasRetainedFile ? "" : "primary"} disabled={busy}
-        onClick={() => control.action === "redownload" ? setRestart(true) : void act("task_action", { action: control.action })}>
-        {control.action === "pause" ? <Pause /> : control.action === "resume" ? <Play /> : <RotateCw />}
-        {taskControlLabel(t, control.action, taskText)}
-      </button>}
-      {canFinishLive && <button disabled={busy} onClick={() => act("task_action", { action: "finish" }, detailText("detail.savingRecording"))}><CircleStop />{detailText("detail.finishRecording")}</button>}
-      {done && bt && <button disabled={busy} onClick={() => act("bt_request_seeding", { requested: !t.bt_runtime?.seeding })}>{t.bt_runtime?.seeding ? detailText("detail.stopSeeding") : detailText("detail.startSeeding")}</button>}
-      <button disabled={busy} onClick={remove}><Trash2 />{detailText("detail.remove")}</button>
-    </div>
-    {error && <p role="alert" className="error">{error}</p>}
-    {notice && <p role="status" className="notice">{notice}</p>}
+    {detailFooter}
   </Sheet>;
 }

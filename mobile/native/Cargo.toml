@@ -1,6 +1,6 @@
 [package]
 name = "maobu-mobile"
-version = "0.10.29"
+version = "0.10.31"
 edition = "2021"
 license = "MIT"
 publish = false

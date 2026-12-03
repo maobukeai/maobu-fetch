@@ -264,5 +264,7 @@
   "noTags": "还没有自定义标签，创建后可在任务详情中快速分类。",
   "tagColors": "标签颜色",
   "color": "颜色 {color}",
-  "customTagColor": "自定义标签颜色"
+  "customTagColor": "自定义标签颜色",
+  "unsavedCount": "有 {count} 项未保存更改",
+  "settingsSynced": "当前配置已同步"
 }

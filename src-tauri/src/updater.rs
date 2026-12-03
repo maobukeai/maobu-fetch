@@ -347,18 +347,27 @@ pub fn safe_subslice(s: &str, start: usize, max_len: usize) -> &str {
 /// 2. 备选尝试 Releases Latest Web 页面 302 重定向：直接从 `Location` 头提取最新版本 tag。
 pub async fn fetch_fallback_update_info(client: &Client) -> Option<UpdateInfo> {
     // 降级策略 1：读取 releases.atom 订阅源（走普通 Web 静态路由，不受 GitHub REST API 60次/小时 限流）
-    if let Ok(resp) = client.get(RELEASES_ATOM_URL).send().await {
-        if resp.status().is_success() {
-            if let Ok(xml_text) = resp.text().await {
-                if let Some(info) = parse_atom_feed(&xml_text) {
-                    return Some(info);
-                }
-            }
-        }
+    if let Some(first) = fetch_fallback_releases(client).await.into_iter().next() {
+        return Some(first);
     }
 
     // 降级策略 2：通过 302 重定向探针读取 Location 头
     fetch_redirect_fallback_info().await
+}
+
+/// 读取 Releases Atom 订阅源并解析最近多个版本条目（供移动端的跨版本 Android APK 检索使用）。
+pub async fn fetch_fallback_releases(client: &Client) -> Vec<UpdateInfo> {
+    if let Ok(resp) = client.get(RELEASES_ATOM_URL).send().await {
+        if resp.status().is_success() {
+            if let Ok(xml_text) = resp.text().await {
+                let entries = parse_atom_feed_entries(&xml_text);
+                if !entries.is_empty() {
+                    return entries;
+                }
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// 降级策略 2：通过不跟随重定向的 HTTP 客户端请求 releases/latest 网页，读取 302 Location。
@@ -651,11 +660,33 @@ pub fn parse_assets_from_feed_content(
     assets
 }
 
+/// 从 GitHub Releases Atom XML 中解析所有 `<entry>` 版本条目（最多 20 条）。
+pub fn parse_atom_feed_entries(xml: &str) -> Vec<UpdateInfo> {
+    let mut entries = Vec::new();
+    let mut cursor = 0usize;
+    while entries.len() < 20 {
+        let Some(rel_start) = xml[cursor..].find("<entry>") else {
+            break;
+        };
+        let entry_start = cursor + rel_start;
+        let Some(rel_end) = xml[entry_start..].find("</entry>") else {
+            break;
+        };
+        let entry_end = entry_start + rel_end;
+        if let Some(info) = parse_atom_entry(&xml[entry_start..entry_end]) {
+            entries.push(info);
+        }
+        cursor = entry_end + "</entry>".len();
+    }
+    entries
+}
+
 /// 从 GitHub Releases Atom XML 中解析最新版本信息。
 pub fn parse_atom_feed(xml: &str) -> Option<UpdateInfo> {
-    let entry_start = xml.find("<entry>")?;
-    let entry_end = xml[entry_start..].find("</entry>")?;
-    let entry = &xml[entry_start..entry_start + entry_end];
+    parse_atom_feed_entries(xml).into_iter().next()
+}
+
+fn parse_atom_entry(entry: &str) -> Option<UpdateInfo> {
 
     let mut version = String::new();
     let mut download_url = RELEASES_PAGE.to_string();

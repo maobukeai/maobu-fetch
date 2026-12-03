@@ -1,11 +1,10 @@
 import { useMediaText } from "../media-text";
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Camera, Copy, Download, ExternalLink, FolderOpen, Minus, Repeat, Repeat1, Shuffle, Upload, X } from "lucide-react";
 import type { PlayerItem } from "./local-videos";
 import { mediaFileFolder, taskMediaKey } from "../task-media-file";
 import { bytes } from "../model";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { SegmentedSlider } from "../components/SegmentedSlider";
 import { PLAYBACK_RATES, type PlaylistSortType, type PlayMode } from "../../../src/components/player/player-ui-model";
 import type { SubtitleStyleConfig } from "../../../src/types";
 import type { ResolvedSkipSettings, SkipIntroOutroConfig } from "../../../src/components/player/skip/SkipTypes";
@@ -13,14 +12,31 @@ import {
   filterPlayerQueue, groupNativeTracks, hasSwitchableNativeTracks,
   playModeLabel, type MobileSubtitleTrack, type NativeMediaTrack,
 } from "./player-storage";
+import type { PopoverOrigin } from "./PlayerControls";
 import { SubtitleAppearance } from "./SubtitleAppearance";
 
 export type PlayerDrawer = "playlist" | "subtitle" | "skip" | "speed" | "actions" | null;
 type ActiveDrawer = Exclude<PlayerDrawer, null>;
 
+interface PopPlacement {
+  style: CSSProperties;
+  caretLeft?: number;
+  fromRail: boolean;
+}
+
+const POP_CLASS: Record<ActiveDrawer, string> = {
+  speed: "mpPopSpeed",
+  subtitle: "mpPopSubtitle",
+  skip: "mpPopSkip",
+  playlist: "mpPopPlaylist",
+  actions: "mpPopActions",
+};
+
 export function PlayerDrawers({
   drawer,
-  onSwitchDrawer,
+  origin = "dock",
+  isLandscape = false,
+  overlayRef,
   close,
   playlist,
   currentKey,
@@ -53,6 +69,9 @@ export function PlayerDrawers({
   onOpenExternal,
 }: {
   drawer: PlayerDrawer;
+  origin?: PopoverOrigin;
+  isLandscape?: boolean;
+  overlayRef?: RefObject<HTMLDivElement | null>;
   onSwitchDrawer?: (next: ActiveDrawer) => void;
   close: () => void;
   playlist: PlayerItem[];
@@ -89,6 +108,62 @@ export function PlayerDrawers({
   const [queueSearch, setQueueSearch] = useState("");
   const [queueSort, setQueueSort] = useState<PlaylistSortType>("default");
   const visibleQueue = useMemo(() => filterPlayerQueue(playlist, queueSearch, queueSort), [playlist, queueSearch, queueSort]);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<PopPlacement>({ style: {}, fromRail: false });
+
+  const updatePlacement = useCallback(() => {
+    if (!drawer) return;
+    const overlay = overlayRef?.current;
+    const pop = popRef.current;
+    if (!overlay || !pop) return;
+    const oRect = overlay.getBoundingClientRect();
+    if (!oRect.width) return;
+
+    if (drawer === "actions") {
+      setPlacement({ style: { top: 48, right: 10, bottom: "auto", left: "auto" }, fromRail: false });
+      return;
+    }
+
+    if (origin === "rail" && oRect.width >= 460) {
+      setPlacement({
+        style: { right: 56, left: "auto", bottom: isLandscape ? 88 : 124 },
+        fromRail: true,
+      });
+      return;
+    }
+
+    const dock = overlay.querySelector(".mpDock");
+    const dockBottom = dock
+      ? Math.max(72, Math.round(oRect.bottom - dock.getBoundingClientRect().top + 8))
+      : (isLandscape ? 88 : 124);
+    const popW = pop.offsetWidth || Math.min(340, oRect.width - 16);
+    const rightMargin = oRect.width >= 460 ? 58 : 8;
+    const trigger = overlay.querySelector<HTMLElement>(`[data-mp-trigger="${drawer}"]`);
+    if (trigger) {
+      const tRect = trigger.getBoundingClientRect();
+      const btnCenterX = tRect.left - oRect.left + tRect.width / 2;
+      const maxLeft = Math.max(8, oRect.width - popW - rightMargin);
+      const popLeft = Math.round(Math.max(8, Math.min(maxLeft, btnCenterX - popW / 2)));
+      const caretLeft = Math.round(Math.max(14, Math.min(popW - 14, btnCenterX - popLeft)));
+      setPlacement({
+        style: { left: popLeft, right: "auto", bottom: dockBottom },
+        caretLeft,
+        fromRail: false,
+      });
+      return;
+    }
+
+    const fallbackLeft = Math.round(Math.max(8, (oRect.width - popW) / 2));
+    setPlacement({ style: { left: fallbackLeft, right: "auto", bottom: dockBottom }, fromRail: false });
+  }, [drawer, isLandscape, origin, overlayRef]);
+
+  useLayoutEffect(() => {
+    if (!drawer) return;
+    updatePlacement();
+    window.addEventListener("resize", updatePlacement);
+    return () => window.removeEventListener("resize", updatePlacement);
+  }, [drawer, updatePlacement, playlist.length]);
+
   if (!drawer) return null;
 
   const titles: Record<ActiveDrawer, string> = {
@@ -98,13 +173,6 @@ export function PlayerDrawers({
     speed: viewText("player.speed"),
     actions: viewText("drawer.actions"),
   };
-
-  const tabOptions: Array<{ value: ActiveDrawer; label: string; badge?: number }> = [
-    { value: "speed", label: viewText("drawer.speedTab") },
-    { value: "subtitle", label: viewText("player.subs") },
-    { value: "skip", label: viewText("drawer.skipTab") },
-    ...(playlist.length > 1 || queueActions || onPickLocalVideos ? [{ value: "playlist" as const, label: viewText("drawer.playlistTab"), badge: playlist.length }] : []),
-  ];
 
   function updateSeriesSkip(introSeconds: number, outroSeconds: number) {
     const safeIntro = Math.max(0, Math.min(600, Math.round(introSeconds || 0)));
@@ -122,26 +190,15 @@ export function PlayerDrawers({
     });
   }
 
+  const drawerCls = `mpDrawer ${POP_CLASS[drawer]}${placement.fromRail ? " mpPopFromRail" : ""}`;
+
   return (
     <div className="mpDrawerMask" role="dialog" aria-label={titles[drawer]} onClick={close}>
-      <div className="mpDrawer" onClick={event => event.stopPropagation()}>
-        <div className="mpDrawerGrabber" aria-hidden="true" />
+      <div ref={popRef} className={drawerCls} style={placement.style} onClick={event => event.stopPropagation()}>
         <div className="mpDrawerHead">
           <strong>{titles[drawer]}</strong>
-          <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={18} /></button>
+          <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={16} /></button>
         </div>
-        {onSwitchDrawer && drawer !== "actions" && (
-          <div className="mpDrawerTabs">
-            <SegmentedSlider
-              options={tabOptions}
-              value={drawer}
-              onChange={onSwitchDrawer}
-              variant="pill"
-              size="sm"
-              ariaLabel={viewText("drawer.switch")}
-            />
-          </div>
-        )}
 
         <div className="mpDrawerBody">
           {drawer === "actions" && <div className="mpActionList">
@@ -335,6 +392,13 @@ export function PlayerDrawers({
             />
           </>}
         </div>
+        {drawer !== "actions" && (placement.fromRail || placement.caretLeft !== undefined) && (
+          <span
+            className="mpPopCaret"
+            aria-hidden="true"
+            style={placement.fromRail ? undefined : { left: `${placement.caretLeft}px` }}
+          />
+        )}
       </div>
     </div>
   );

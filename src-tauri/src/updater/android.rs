@@ -95,22 +95,51 @@ pub fn select_android_apk<'a>(
     best.map(|(_, asset)| asset)
 }
 
-/// 计算面向 Android 端的有效目标版本号：若选中的 APK 包含同主版本的 4 段 revision，
-/// 优先采用 4 段版本号以支持 Android 修订号更新（如 `0.10.29.2` → `0.10.29.3`）。
+/// 计算面向 Android 端的有效目标版本号：只要选中的 APK 文件名携带明确版本号，
+/// 始终以 APK 自身版本号为准（避免复用高版本桌面端 Tag 导致手机端误报更新）；
+/// 仅当 APK 文件名未含版本号时回退到 Release Tag。
 pub fn effective_android_version(
     latest: &UpdateInfo,
     selected_apk: Option<&UpdateAssetInfo>,
 ) -> String {
     if let Some(apk) = selected_apk {
         if let Some(apk_ver) = extract_apk_version(&apk.name) {
-            let lp = parse_android_version_parts(&latest.version);
-            let ap = parse_android_version_parts(&apk_ver);
-            if ap[..3] == lp[..3] && ap[3] > 0 {
-                return apk_ver;
-            }
+            return apk_ver;
         }
     }
     latest.version.clone()
+}
+
+/// 从多条 Release 中筛选出包含兼容当前设备 ABI 的 Android APK 的最新版本记录，
+/// 自动跳过仅包含桌面端安装包的 Release；当所有 Release 均无兼容 APK 时返回 `None`。
+pub fn select_latest_android_release<'a>(
+    releases: &'a [UpdateInfo],
+    abi: &str,
+) -> Option<(&'a UpdateInfo, &'a UpdateAssetInfo, String)> {
+    let mut best: Option<(&'a UpdateInfo, &'a UpdateAssetInfo, String)> = None;
+    for release in releases {
+        let Some(apk) = select_android_apk(&release.assets, abi) else {
+            continue;
+        };
+        let version = effective_android_version(release, Some(apk));
+        let replace = match &best {
+            None => true,
+            Some((_, _, best_ver)) => {
+                compare_android_version(&version, best_ver) == Ordering::Greater
+            }
+        };
+        if replace {
+            best = Some((release, apk, version));
+        }
+    }
+    best
+}
+
+/// 基于多条 Release 判断 Android 端是否真正存在更高版本的可用 APK 更新。
+pub fn has_android_update(current: &str, releases: &[UpdateInfo], abi: &str) -> bool {
+    select_latest_android_release(releases, abi).is_some_and(|(_, _, effective)| {
+        compare_android_version(&effective, current) == Ordering::Greater
+    })
 }
 
 /// 若 GitHub API 资产未带 `digest` 字段，从发布说明校验表补齐对应文件的 64 位 SHA-256。
@@ -278,5 +307,83 @@ mod tests {
         let x64 = select_android_apk(&info.assets, "x86_64").expect("应识别 x86_64 APK");
         assert_eq!(x64.sha256.as_deref(), Some(x64_sha));
         assert!(!info.assets.iter().any(|a| a.name == "fake.apk"));
+    }
+
+    #[test]
+    fn desktop_only_newer_release_does_not_trigger_mobile_update() {
+        let desktop_only = UpdateInfo {
+            version: "0.10.30".into(),
+            release_date: "2026-12-03T10:00:00Z".into(),
+            download_url: "https://github.com/maobukeai/maobu-fetch/releases/tag/v0.10.30".into(),
+            sha256: None,
+            release_notes: "Desktop hotfix".into(),
+            assets: vec![
+                UpdateAssetInfo {
+                    name: "Maobu.Fetch_0.10.30_x64-setup.exe".into(),
+                    url: "https://github.com/maobukeai/maobu-fetch/releases/download/v0.10.30/setup.exe".into(),
+                    size: 18_000_000,
+                    sha256: Some("1".repeat(64)),
+                },
+                UpdateAssetInfo {
+                    name: "extension.zip".into(),
+                    url: "https://github.com/maobukeai/maobu-fetch/releases/download/v0.10.30/extension.zip".into(),
+                    size: 120_000,
+                    sha256: Some("2".repeat(64)),
+                },
+            ],
+        };
+        let android_release = UpdateInfo {
+            version: "0.10.29".into(),
+            release_date: "2026-11-29T07:00:00Z".into(),
+            download_url: "https://github.com/maobukeai/maobu-fetch/releases/tag/v0.10.29".into(),
+            sha256: None,
+            release_notes: "Android build".into(),
+            assets: vec![UpdateAssetInfo {
+                name: "maobu-fetch-android-v0.10.29.2-arm64-v8a.apk".into(),
+                url: "https://github.com/maobukeai/maobu-fetch/releases/download/v0.10.29/app.apk".into(),
+                size: 38_000_000,
+                sha256: Some("3".repeat(64)),
+            }],
+        };
+        let releases = [desktop_only, android_release];
+
+        let (picked_rel, picked_apk, ver) =
+            select_latest_android_release(&releases, "arm64-v8a").expect("应回落匹配含 APK 的版本");
+        assert_eq!(picked_rel.version, "0.10.29");
+        assert_eq!(picked_apk.name, "maobu-fetch-android-v0.10.29.2-arm64-v8a.apk");
+        assert_eq!(ver, "0.10.29.2");
+        assert!(!has_android_update("0.10.29.2", &releases, "arm64-v8a"));
+        assert!(has_android_update("0.10.28.1", &releases, "arm64-v8a"));
+        assert!(!has_android_update("0.10.29.2", &releases, "x86_64"));
+    }
+
+    #[test]
+    fn atom_feed_multi_entry_skips_desktop_only_latest_and_picks_android_release() {
+        let arm_sha = "30da553eaf26fe1fb4017a0050dbddc90c96b59d79d99df799e2f0e9c306eedd";
+        let xml = format!(
+            r#"<feed>
+            <entry>
+              <link rel="alternate" href="https://github.com/maobukeai/maobu-fetch/releases/tag/v0.10.30"/>
+              <updated>2026-12-03T10:00:00Z</updated>
+              <content type="html">&lt;p&gt;仅桌面端发布&lt;/p&gt;
+              &lt;p&gt;Maobu.Fetch_0.10.30_x64-setup.exe&lt;/p&gt;</content>
+            </entry>
+            <entry>
+              <link rel="alternate" href="https://github.com/maobukeai/maobu-fetch/releases/tag/v0.10.29"/>
+              <updated>2026-11-29T07:00:00Z</updated>
+              <content type="html">&lt;table&gt;
+              &lt;tr&gt;&lt;td&gt;&lt;code&gt;maobu-fetch-android-v0.10.29.2-arm64-v8a.apk&lt;/code&gt;&lt;/td&gt;&lt;td&gt;&lt;code&gt;{arm_sha}&lt;/code&gt;&lt;/td&gt;&lt;/tr&gt;
+              &lt;/table&gt;</content>
+            </entry>
+            </feed>"#
+        );
+        let entries = super::super::parse_atom_feed_entries(&xml);
+        assert_eq!(entries.len(), 2);
+        let (rel, apk, ver) = select_latest_android_release(&entries, "arm64-v8a")
+            .expect("Atom 降级通道应跳过仅桌面端版本并选出含 Android APK 的条目");
+        assert_eq!(rel.version, "0.10.29");
+        assert_eq!(apk.sha256.as_deref(), Some(arm_sha));
+        assert_eq!(ver, "0.10.29.2");
+        assert!(!has_android_update("0.10.29.2", &entries, "arm64-v8a"));
     }
 }

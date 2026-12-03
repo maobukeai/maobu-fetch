@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Download, FileAudio, Film, FolderOpen, Image as ImageIcon, Info,
+  Download, FileAudio, Film, Folder, FolderOpen, Image as ImageIcon, Info,
   LayoutGrid, List, Play, Search, X,
 } from "lucide-react";
 import { call, type DownloadTask, type PreviewInfo } from "../bridge";
@@ -39,6 +39,8 @@ export interface MediaLibraryViewProps {
   pickingLocalVideos?: boolean;
   onOpenLocalImages?: () => void;
   pickingLocalImages?: boolean;
+  layout?: MediaLayout;
+  onLayoutChange?: (layout: MediaLayout) => void;
 }
 
 const MEDIA_FILTERS = ["all", "video", "image", "audio"] as const;
@@ -48,11 +50,14 @@ const itemKey = ({ task }: MediaLibraryItem) => taskMediaKey(task.id, task.fileR
 export function MediaLibraryView({
   tasks, onOpenPlayer, onOpenViewer, onExport, onInspectTask, onGoTasks,
   onOpenLocalVideos, pickingLocalVideos, onOpenLocalImages, pickingLocalImages,
+  layout: controlledLayout, onLayoutChange,
 }: MediaLibraryViewProps) {
   const viewText = useMediaText();
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [query, setQuery] = useState("");
-  const [layout, setLayout] = useState<MediaLayout>("grid");
+  const [innerLayout, setInnerLayout] = useState<MediaLayout>("grid");
+  const layout = controlledLayout ?? innerLayout;
+  const setLayout = onLayoutChange ?? setInnerLayout;
   const [thumbs, setThumbs] = useState<Record<string, ThumbMeta>>({});
   const tokensRef = useRef<Map<string, string>>(new Map());
   const pendingRef = useRef<Set<string>>(new Set());
@@ -155,7 +160,7 @@ export function MediaLibraryView({
   return <section className="mlRoot" aria-label={viewText("library.title")}>
     <div className="mlBar">
       <div className="mlSearch">
-        <Search size={16} />
+        <Search size={15} />
         <input
           value={query}
           onChange={event => setQuery(event.target.value)}
@@ -164,27 +169,26 @@ export function MediaLibraryView({
         />
         {query && (
           <button type="button" className="icon searchClear" aria-label={viewText("library.clearSearch")} onClick={() => setQuery("")}>
-            <X size={15} />
+            <X size={14} />
           </button>
         )}
       </div>
-      <button
+      {(onOpenLocalVideos || onOpenLocalImages) && <div className="mlLocalActions">
+        {onOpenLocalVideos && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickVideo")}
+          disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalVideos}><FolderOpen size={14} /><span>{viewText("library.localVideoShort")}</span></button>}
+        {onOpenLocalImages && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickImage")}
+          disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalImages}><ImageIcon size={14} /><span>{viewText("library.localImageShort")}</span></button>}
+      </div>}
+      {!onLayoutChange && <button
         type="button"
         className="icon"
         aria-label={layout === "grid" ? viewText("library.listView") : viewText("library.gridView")}
         aria-pressed={layout === "list"}
-        onClick={() => setLayout(current => (current === "grid" ? "list" : "grid"))}
+        onClick={() => setLayout(layout === "grid" ? "list" : "grid")}
       >
         {layout === "grid" ? <List size={18} /> : <LayoutGrid size={18} />}
-      </button>
+      </button>}
     </div>
-
-    {(onOpenLocalVideos || onOpenLocalImages) && <div className="mlLocalActions">
-      {onOpenLocalVideos && <button type="button" className="compactBtn" aria-label={viewText("library.pickVideo")}
-        disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalVideos}><FolderOpen size={16} />{viewText("library.localVideo")}</button>}
-      {onOpenLocalImages && <button type="button" className="compactBtn" aria-label={viewText("library.pickImage")}
-        disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalImages}><ImageIcon size={16} />{viewText("library.localImage")}</button>}
-    </div>}
 
     <div className="mlFilters">
       <SegmentedSlider
@@ -246,7 +250,7 @@ export function MediaLibraryView({
                 </button>
                 <div className="mlCardInfo">
                   <span className="mlCardTitle" title={item.task.fileRelative || item.task.file_name}>{item.task.file_name}</span>
-                  {folder && <small className="mlCardFolder" title={folder}>{folder}</small>}
+                  {folder && <small className="mlFolderChip" title={folder}><Folder size={10} aria-hidden="true" /><span>{folder}</span></small>}
                   <div className="mlCardMeta">
                     {size > 0 && <span>{bytes(size)}</span>}
                     <div className="mlCardActions">
@@ -301,11 +305,15 @@ export function MediaLibraryView({
                     ) : (
                       renderIcon(item.kind)
                     )}
+                    {duration && <span className="mlListDur num">{duration}</span>}
                   </span>
                   <span className="mlListText">
                     <strong title={item.task.fileRelative || item.task.file_name}>{item.task.file_name}</strong>
                     <small>
-                      {[folder, viewText(`library.${item.kind}`), badge, duration, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}
+                      {folder && <span className="mlFolderChip" title={folder}><Folder size={10} aria-hidden="true" /><span>{folder}</span></span>}
+                      <span className="mlListMetaText">
+                        {[viewText(`library.${item.kind}`), badge, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}
+                      </span>
                     </small>
                   </span>
                 </button>

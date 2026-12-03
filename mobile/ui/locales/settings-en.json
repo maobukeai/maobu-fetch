@@ -264,5 +264,7 @@
   "noTags": "Create a tag to organize downloads from task details.",
   "tagColors": "Tag colors",
   "color": "Color {color}",
-  "customTagColor": "Custom tag color"
+  "customTagColor": "Custom tag color",
+  "unsavedCount": "{count} unsaved changes",
+  "settingsSynced": "All settings saved"
 }

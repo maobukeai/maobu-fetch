@@ -245,5 +245,14 @@
   "builtinStripHashtag": "Remove hashtags",
   "builtinStripCopySuffix": "Remove copy suffixes",
   "builtinCollapseSpaces": "Collapse spaces and underscores",
-  "builtinStripTrailingSpaces": "Remove spaces before dots"
+  "builtinStripTrailingSpaces": "Remove spaces before dots",
+  "sessionFilterAll": "All {count}",
+  "sessionFilterSigned": "Signed in {count}",
+  "sessionFilterMedia": "Media {count}",
+  "sessionFilterDrive": "Drives {count}",
+  "sessionFilterEmpty": "No sites match this filter.",
+  "clearAllShort": "Clear all",
+  "customSpeedToggle": "Custom",
+  "customTag": "Custom",
+  "cleanupSavedChars": "-{count} chars"
 }

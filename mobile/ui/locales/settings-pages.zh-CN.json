@@ -245,5 +245,14 @@
   "builtinStripHashtag": "去除 #话题 标记",
   "builtinStripCopySuffix": "去除副本重名标记",
   "builtinCollapseSpaces": "合并空格与下划线",
-  "builtinStripTrailingSpaces": "去除点前面的空格"
+  "builtinStripTrailingSpaces": "去除点前面的空格",
+  "sessionFilterAll": "全部 {count}",
+  "sessionFilterSigned": "已登录 {count}",
+  "sessionFilterMedia": "视频社交 {count}",
+  "sessionFilterDrive": "网盘 {count}",
+  "sessionFilterEmpty": "当前筛选下暂无站点。",
+  "clearAllShort": "清除全部",
+  "customSpeedToggle": "自定义",
+  "customTag": "自定义",
+  "cleanupSavedChars": "精简 {count} 字符"
 }

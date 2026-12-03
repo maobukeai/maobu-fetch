@@ -10,6 +10,7 @@ import {
 } from "./bridge";
 import { bytes, drives, isMagnetUrl, links, platform } from "./model";
 import { Sheet } from "./Sheet";
+import { SegmentedSlider } from "./components/SegmentedSlider";
 import { ToggleSwitch } from "./components/ToggleSwitch";
 import { MediaPicker } from "./MediaPicker";
 import { TelegramBatch } from "./TelegramBatch";
@@ -76,6 +77,8 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const [loadedDomainDefaults, setLoadedDomainDefaults] = useState<{ url: string; value: DomainDefaults }>();
   const [templates, setTemplates] = useState<MobileTaskTemplate[]>([]);
   const [activeTpl, setActiveTpl] = useState("");
+  const [activeTab, setActiveTab] = useState<"basic" | "adv">("basic");
+  const [advOpen, setAdvOpen] = useState(false);
   const [sel, setSel] = useState<Selection>();
   const [pageLinks, setPageLinks] = useState<PageFileLinks>();
   const [exactLinks, setExactLinks] = useState<string[]>();
@@ -109,6 +112,15 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     && !enterpriseBaiduPage && mode !== "page" && (!isDrive || !!sel);
   const canPrecheck = !sel && urls.length === 1 && !telegramFlow && !isDrive && !allBt && !enterpriseBaiduPage && !provider
     && /^https?:\/\//i.test(urls[0]) && (mode === "auto" || mode === "file");
+
+  useEffect(() => {
+    if (sel || allBt || telegramFlow) setActiveTab("basic");
+  }, [sel, allBt, telegramFlow]);
+
+  function switchTab(next: "basic" | "adv") {
+    setActiveTab(next);
+    setAdvOpen(next === "adv");
+  }
   const precheckConflicts = canPrecheck && precheck?.conflicts?.length ? precheck.conflicts : null;
   const conflicts = canPrecheck ? precheckConflicts ?? localConflicts : null;
   const confirmingConflict = !!conflicts?.length && pendingConflictConfirmation === conflicts;
@@ -425,6 +437,16 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   </div>;
   const btControls = <ComposerBtOptions limit={limit} collision={collision} paused={btPaused} streaming={btStreaming}
     busy={busy} onLimit={setLimit} onCollision={setCollision} onPaused={setBtPaused} onStreaming={setBtStreaming} />;
+  const footerSummary = sel
+    ? tr("summary.selectedFiles", { count: indices.length })
+    : displayDir;
+  const footerDetail = allBt
+    ? (btPaused ? tr("addPaused") : tr("bt.options"))
+    : [
+        connections ? tr("summary.connections", { count: connections }) : tr("summary.defaultConnections"),
+        limit ? `${limit} KB/s` : "",
+      ].filter(Boolean).join(" · ");
+
   const footerAction = confirmingDisk && diskShortage ? (
     <div className="composerConfirmation">
       <p role="status">{tr("diskConfirm", {
@@ -444,24 +466,45 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       </div>
     </div>
   ) : (sel || !telegramFlow) ? (
-    <button className="primary full" disabled={busy || prechecking || waitingForCompletionDefault || (sel ? !indices.length : !text.trim()) ||
-      (!!media.view && (!media.episodes.length || (!media.view.formats.length && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || "")))))}
-      onClick={() => submit()}>
-      {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}
-      {busy ? media.stage || tr("working") : tr(
-        allBt && btPaused && (sel || urls.some(isMagnetUrl)) ? "addPaused" :
-          sel ? (allBt || !schedule ? "downloadSelected" : "scheduleDownload") :
-          enterpriseBaiduPage ? "openShare" : isDrive ? "viewShare" :
-          !allBt && schedule ? "scheduleDownload" :
-          media.view?.formats.some(f => f.live) ? "record" : "download"
-      )}
-    </button>
+    <div className="composerFooterRow">
+      <div className="composerFooterMeta">
+        <strong title={footerSummary}>{footerSummary}</strong>
+        <small>{footerDetail}</small>
+      </div>
+      <button className="primary composerSubmitBtn" disabled={busy || prechecking || waitingForCompletionDefault || (sel ? !indices.length : !text.trim()) ||
+        (!!media.view && (!media.episodes.length || (!media.view.formats.length && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || "")))))}
+        onClick={() => submit()}>
+        {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}
+        {busy ? media.stage || tr("working") : tr(
+          allBt && btPaused && (sel || urls.some(isMagnetUrl)) ? "addPaused" :
+            sel ? (allBt || !schedule ? "downloadSelected" : "scheduleDownload") :
+            enterpriseBaiduPage ? "openShare" : isDrive ? "viewShare" :
+            !allBt && schedule ? "scheduleDownload" :
+            media.view?.formats.some(f => f.live) ? "record" : "download"
+        )}
+      </button>
+    </div>
   ) : undefined;
 
-  return <Sheet title={tr(sel ? "files" : "new")} close={safeClose} closeLabel={tr("close")} dismissible={!busy || cancellable} footer={footerAction}>
+  return <Sheet title={tr(sel ? "files" : "new")} close={safeClose} closeLabel={tr("close")} dismissible={!busy || cancellable} footer={footerAction} variant="dialog" className="composerDialog">
     {waitingShares > 0 && <p className="mutedSmall" role="status">
       {tr("waitingShares", { count: waitingShares })}
     </p>}
+    {!sel && !allBt && !telegramFlow && (
+      <div className="composerSegBar">
+        <SegmentedSlider
+          options={[
+            { value: "basic", label: tr("tabs.basic") },
+            { value: "adv", label: tr("tabs.advanced") },
+          ]}
+          value={activeTab}
+          onChange={switchTab}
+          variant="pill"
+          size="sm"
+          ariaLabel={tr("tabs.aria")}
+        />
+      </div>
+    )}
     {sel ? <>
       {!!sel.omitted && <p role="status" className="mutedSmall">
         {tr("quarkOmitted", { count: sel.omitted })}
@@ -477,61 +520,73 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       )}
       <button className="textBtn" disabled={busy} onClick={() => { setSel(undefined); setQuarkSaveSelection(undefined); setError(""); }}>{tr("backToLinks")}</button>
     </> : <>
-      <label className="field">{tr("input")}<textarea autoCapitalize="none" spellCheck={false} value={text} disabled={busy}
-        onChange={e => changeText(e.target.value)} placeholder={tr("placeholder")} rows={media.view ? 2 : 3} /></label>
-      <div className="tools">
-        <button disabled={busy} onClick={() => void work(async () => {
-          const value = await call<string>("clipboard"); if (!value) throw new ComposerError("error.emptyClipboard");
-          changeText(value);
-        })}><ClipboardPaste />{tr("paste")}</button>
-        <button disabled={busy} onClick={pick}><FileUp />{tr("pickTorrent")}</button>
-        {!exactLinks && urls.length === 1 && !isDrive && canReadPageLinks(urls[0]) &&
-          <button type="button" disabled={busy} onClick={() => void work(extractFromPage)}><Link2 />{tr("extractLinks")}</button>}
-        {canPrecheck && <button type="button" disabled={busy || prechecking} onClick={() => void runPrecheck()}>
-          {prechecking ? <LoaderCircle className="spin" /> : <SearchCheck />}{tr(prechecking ? "prechecking" : "precheck")}</button>}
+      <div className={"composerBasicPane" + (activeTab === "adv" ? " isTabHidden" : "")}>
+        <section className="composerInputCard">
+          <div className="composerCardHead">
+            <label htmlFor="composer-url-input" className="composerCardLabel">{tr("input")}</label>
+            <span className="composerCountBadge">
+              {urls.length ? tr("summary.links", { count: urls.length }) : tr("summary.hint")}
+            </span>
+          </div>
+          <textarea id="composer-url-input" aria-label={tr("input")} autoCapitalize="none" spellCheck={false} value={text} disabled={busy}
+            onChange={e => changeText(e.target.value)} placeholder={tr("placeholder")} rows={media.view ? 2 : 3} />
+          <div className="tools composerQuickTools">
+            <button disabled={busy} onClick={() => void work(async () => {
+              const value = await call<string>("clipboard"); if (!value) throw new ComposerError("error.emptyClipboard");
+              changeText(value);
+            })}><ClipboardPaste />{tr("paste")}</button>
+            <button disabled={busy} onClick={pick}><FileUp />{tr("pickTorrent")}</button>
+            {!exactLinks && urls.length === 1 && !isDrive && canReadPageLinks(urls[0]) &&
+              <button type="button" disabled={busy} onClick={() => void work(extractFromPage)}><Link2 />{tr("extractLinks")}</button>}
+            {canPrecheck && <button type="button" disabled={busy || prechecking} onClick={() => void runPrecheck()}>
+              {prechecking ? <LoaderCircle className="spin" /> : <SearchCheck />}{tr(prechecking ? "prechecking" : "precheck")}</button>}
+          </div>
+        </section>
+
+        <ComposerHistory disabled={busy} onChoose={changeText} />
+        {directoryPicker}
+        {!taskDir && !useGlobalDirectory && batchUsesDomainFolders && <small className="mutedSmall">{tr("useDomainFolder")}</small>}
+        {!taskDir && domainDirectory && domainDefaults?.directory_authorized === false && <small className="badText">{tr("reauthorizeFolder")}</small>}
+        {domainAction && <small className="mutedSmall">{tr("templateAction", { action: tr(`completion.${domainAction.value}`) })}</small>}
+
+        {!allBt && templates.length > 0 && <div className="tplStrip" role="group" aria-label={tr("applyTemplate")}>
+          <span className="savedViewsLabel"><Layers />{tr("templates")}</span>
+          {templates.map(tpl => <button key={tpl.id} type="button" disabled={busy}
+            className={"savedViewPill" + (activeTpl === tpl.id ? " active" : "")}
+            aria-pressed={activeTpl === tpl.id} onClick={() => applyTemplate(tpl)}>{tpl.name}</button>)}
+        </div>}
+        {!allBt && schedule && <small className="mutedSmall" role="status">{tr("scheduledAt", { time: schedule.replace("T", " ") })}</small>}
+
+        {precheck && <section className="precheckBox" aria-label={tr("precheckResult")}>
+          <div className="between">
+            <strong className="precheckName">{precheck.file_name || tr("unknownFile")}</strong>
+            <small className="num">{precheck.file_size ? bytes(precheck.file_size) : tr("unknownSize")}</small>
+          </div>
+          <small className="mutedSmall">
+            {precheck.accepts_ranges ? tr("rangeSupport", { count: precheck.suggested_connections || 8 }) : tr("singleConnection")}
+            {precheck.available_disk_bytes > 0 ? ` · ${tr("available", { size: bytes(precheck.available_disk_bytes) })}` : ""}
+          </small>
+          {diskShortage && <small className="badText">{tr("diskHint")}</small>}
+          {precheckConflicts && <ComposerConflicts conflicts={precheckConflicts} fromPrecheck busy={busy} locate={onLocateTask} />}
+          {precheck.warnings?.map((w, i) => <small key={i} className="warnText">{w}</small>)}
+        </section>}
+        {!precheckConflicts && !!conflicts?.length && <section className="precheckBox" aria-label={tr("localDuplicate")}>
+          <ComposerConflicts conflicts={conflicts} fromPrecheck={false} busy={busy} locate={onLocateTask} />
+        </section>}
+        {showMedia && !media.view && <div className="between"><small>
+          {provider === "X / Twitter" && mode === "auto" ? `${tr("fxembed")} · ` : ""}
+          {qualityLimit() ? tr("qualityPreference", { height: qualityLimit() }) : tr("bestQuality")}</small>
+          <button className="textBtn" disabled={busy} onClick={() => void work(() => chooseMedia())}>{tr("mediaOptions")}</button></div>}
+        {media.view && <MediaPicker media={media.view} picks={media.picks} choose={media.setPicks}
+          ids={media.episodes} select={media.setEpisodes} busy={busy}
+          isX={provider === "X / Twitter"} resume={resumeAfterLogin.current} authorize={() => void work(confirmAccess)}
+          preview={id => void work(() => chooseMedia(id))} />}
+        {isDrive && <label className="field">{tr("passcode")}<input value={code} onChange={e => setCode(e.target.value)} placeholder={tr("passcodeHint")} /></label>}
+        {allBt && btControls}
       </div>
-
-      <ComposerHistory disabled={busy} onChoose={changeText} />
-      {directoryPicker}
-      {!taskDir && !useGlobalDirectory && batchUsesDomainFolders && <small className="mutedSmall">{tr("useDomainFolder")}</small>}
-      {!taskDir && domainDirectory && domainDefaults?.directory_authorized === false && <small className="badText">{tr("reauthorizeFolder")}</small>}
-      {domainAction && <small className="mutedSmall">{tr("templateAction", { action: tr(`completion.${domainAction.value}`) })}</small>}
-
-      {!allBt && templates.length > 0 && <div className="tplStrip" role="group" aria-label={tr("applyTemplate")}>
-        <span className="savedViewsLabel"><Layers />{tr("templates")}</span>
-        {templates.map(tpl => <button key={tpl.id} type="button" disabled={busy}
-          className={"savedViewPill" + (activeTpl === tpl.id ? " active" : "")}
-          aria-pressed={activeTpl === tpl.id} onClick={() => applyTemplate(tpl)}>{tpl.name}</button>)}
-      </div>}
-      {!allBt && schedule && <small className="mutedSmall" role="status">{tr("scheduledAt", { time: schedule.replace("T", " ") })}</small>}
-
-      {precheck && <section className="precheckBox" aria-label={tr("precheckResult")}>
-        <div className="between">
-          <strong className="precheckName">{precheck.file_name || tr("unknownFile")}</strong>
-          <small className="num">{precheck.file_size ? bytes(precheck.file_size) : tr("unknownSize")}</small>
-        </div>
-        <small className="mutedSmall">
-          {precheck.accepts_ranges ? tr("rangeSupport", { count: precheck.suggested_connections || 8 }) : tr("singleConnection")}
-          {precheck.available_disk_bytes > 0 ? ` · ${tr("available", { size: bytes(precheck.available_disk_bytes) })}` : ""}
-        </small>
-        {diskShortage && <small className="badText">{tr("diskHint")}</small>}
-        {precheckConflicts && <ComposerConflicts conflicts={precheckConflicts} fromPrecheck busy={busy} locate={onLocateTask} />}
-        {precheck.warnings?.map((w, i) => <small key={i} className="warnText">{w}</small>)}
-      </section>}
-      {!precheckConflicts && !!conflicts?.length && <section className="precheckBox" aria-label={tr("localDuplicate")}>
-        <ComposerConflicts conflicts={conflicts} fromPrecheck={false} busy={busy} locate={onLocateTask} />
-      </section>}
-      {showMedia && !media.view && <div className="between"><small>
-        {provider === "X / Twitter" && mode === "auto" ? `${tr("fxembed")} · ` : ""}
-        {qualityLimit() ? tr("qualityPreference", { height: qualityLimit() }) : tr("bestQuality")}</small>
-        <button className="textBtn" disabled={busy} onClick={() => void work(() => chooseMedia())}>{tr("mediaOptions")}</button></div>}
-      {media.view && <MediaPicker media={media.view} picks={media.picks} choose={media.setPicks}
-        ids={media.episodes} select={media.setEpisodes} busy={busy}
-        isX={provider === "X / Twitter"} resume={resumeAfterLogin.current} authorize={() => void work(confirmAccess)}
-        preview={id => void work(() => chooseMedia(id))} />}
-      {isDrive && <label className="field">{tr("passcode")}<input value={code} onChange={e => setCode(e.target.value)} placeholder={tr("passcodeHint")} /></label>}
-      {allBt && btControls}
-      {!allBt && <details><summary><SlidersHorizontal size={15} /> {tr("advanced")}</summary>
+      {!allBt && <details className={"composerAdvFold" + (activeTab === "adv" ? " isTabMode" : "")} open={advOpen}
+        onToggle={e => setAdvOpen(e.currentTarget.open)}>
+        <summary><SlidersHorizontal size={15} /> {tr("advanced")}</summary>
         <fieldset className="composer-options" disabled={busy}>
         <label className="field">{tr("linkType")}<select value={mode} onChange={e => { media.reset(); invalidatePrecheck(); setMode(e.target.value); }}>
           {(["auto", "page", "enhanced", "hls", "dash", "file"] as const).map(id => (
@@ -563,8 +618,8 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
           <small>{tr("startTimeHint")}</small></label>
         </fieldset>
       </details>}
-      {isDrive && <button className="textBtn" disabled={busy || !urls.length} onClick={() => void work(openSourcePage)}>{tr("chooseFromShare")}</button>}
-      {showMedia && !telegram && provider !== "X / Twitter" && (error || media.view?.access && !media.view.formats.length) &&
+      {activeTab === "basic" && isDrive && <button className="textBtn" disabled={busy || !urls.length} onClick={() => void work(openSourcePage)}>{tr("chooseFromShare")}</button>}
+      {activeTab === "basic" && showMedia && !telegram && provider !== "X / Twitter" && (error || media.view?.access && !media.view.formats.length) &&
         <button className="textBtn" disabled={busy} onClick={() => void work(openSourcePage)}>{tr("chooseFromSource")}</button>}
     </>}
     {error && <p role="alert" className="error">{error instanceof ComposerError ? error.localized(tr) : error}</p>}

@@ -21,6 +21,22 @@ type TypeBucketKey = Exclude<FileTypeTab, "全部"> | "其他";
 const TYPE_ORDER: TypeBucketKey[] = ["视频", "图片", "音频", "压缩包", "BT", "其他"];
 const TYPE_LABELS = { "视频": "typeVideo", "图片": "typeImage", "音频": "typeAudio", "压缩包": "typeArchive",
   "BT": "typeBt", "其他": "typeOther" } as const satisfies Record<TypeBucketKey, string>;
+const TYPE_COLORS: Record<TypeBucketKey, string> = {
+  "视频": "var(--blue)",
+  "图片": "var(--ok)",
+  "音频": "#0f766e",
+  "压缩包": "var(--amber)",
+  "BT": "var(--indigo)",
+  "其他": "var(--muted)",
+};
+
+function formatClockParts(ts: number): { hm: string; day: string } {
+  if (ts <= 0) return { hm: "--:--", day: "" };
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return { hm: `${hh}:${mm}`, day: `${d.getMonth() + 1}/${d.getDate()}` };
+}
 
 function classifyTaskType(t: DownloadTask): TypeBucketKey {
   if (t.task_kind === "bt") return "BT";
@@ -65,6 +81,7 @@ export function ScheduleAndStatsPage({
 }) {
   const text = useSettingsPageText();
   const [tab, setTab] = useState<TabKey>("schedule");
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const locale = useMobileLocale();
@@ -142,54 +159,92 @@ export function ScheduleAndStatsPage({
     }
   }
 
+  const activeDayIdx = useMemo(() => {
+    if (selectedDay !== null && selectedDay >= 0 && selectedDay < stats.days.length) return selectedDay;
+    let bestIdx = 6;
+    let bestVal = -1;
+    stats.days.forEach((d, idx) => {
+      const val = stats.useCountScale ? d.count : d.bytes;
+      if (val > bestVal) { bestVal = val; bestIdx = idx; }
+    });
+    return bestVal > 0 ? bestIdx : 6;
+  }, [selectedDay, stats]);
+  const activeDay = stats.days[activeDayIdx] ?? stats.days[6];
+
   return (
-    <section className="subPage" aria-label={text("scheduleTitle")}>
+    <section className="subPage schedPage" aria-label={text("scheduleTitle")}>
       <header className="subBar">
         <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
         <h2>{text("scheduleTitle")}</h2>
       </header>
+      <div className="schedSegBar">
+        <SegmentedSlider
+          options={TABS.map(item => ({
+            ...item,
+            label: text(item.label),
+            badge: item.value === "schedule" ? scheduledTasks.length : undefined,
+          }))}
+          value={tab}
+          onChange={setTab}
+          variant="pill"
+          size="sm"
+          role="tablist"
+          ariaLabel={text("scheduleViews")}
+        />
+      </div>
 
       <div className="subScroll">
-        <SegmentedSlider options={TABS.map(item => ({ ...item, label: text(item.label) }))} value={tab} onChange={setTab} variant="pill" role="tablist" ariaLabel={text("scheduleViews")} />
         {error && <p className="error" role="alert">{error}</p>}
 
         {tab === "schedule" && (
-          <div className="subSectionCard" aria-label={text("scheduleQueue")}>
-            <div className="between">
+          <div className="subSectionCard schedSection" aria-label={text("scheduleQueue")}>
+            <div className="schedSecHead">
               <h3>{text("scheduleTasks")}</h3>
               <small className="subHint num">{text("scheduleCount", { count: scheduledTasks.length })}</small>
             </div>
             {scheduledTasks.length > 0 ? (
-              <div className="ruleList">
+              <div className="ruleList schedTimeline">
                 {scheduledTasks.map(t => {
                   const target = t.scheduled_at || 0;
                   const busy = busyId === t.id;
                   const paused = t.status === "paused";
+                  const clock = formatClockParts(target);
                   return (
-                    <div key={t.id} className="ruleRow scheduledTaskRow">
-                      <div className="ruleMeta">
-                        <div className="ruleTitle">
-                          <strong>{taskName(t)}</strong>
-                          {target > 0 && <span className="ruleBuiltin num">{paused ? text("schedulePaused") : formatCountdown(target, now, text)}</span>}
+                    <div key={t.id} className="schedTimelineItem">
+                      <span className={"schedTimelineDot" + (paused ? " isPaused" : "")} aria-hidden="true" />
+                      <div className="ruleRow scheduledTaskRow schedTimelineCard">
+                        <div className="schedCardTop">
+                          <div className={"schedClockTile" + (paused ? " isPaused" : "")}>
+                            <span className="schedClockHm num">{clock.hm}</span>
+                            {clock.day && <span className="schedClockDay num">{clock.day}</span>}
+                          </div>
+                          <div className="ruleMeta">
+                            <div className="ruleTitle">
+                              <strong>{taskName(t)}</strong>
+                              {target > 0 && <span className={"ruleBuiltin num schedStatusPill" + (paused ? " isPaused" : "")}>
+                                {paused ? text("schedulePaused") : formatCountdown(target, now, text)}
+                              </span>}
+                            </div>
+                            <small className="subHint num">
+                              {target > 0 ? text("scheduledAt", { time: new Date(target).toLocaleString(locale) }) : text("scheduleWaiting")}
+                            </small>
+                          </div>
                         </div>
-                        <small className="subHint num">
-                          {target > 0 ? text("scheduledAt", { time: new Date(target).toLocaleString(locale) }) : text("scheduleWaiting")}
-                        </small>
-                      </div>
-                      <div className="sessionActions">
-                        <button type="button" disabled={!!busyId} onClick={() => void runAction(t.id, "start")}>
-                          <Play size={13} />{busy ? text("scheduleBusy") : text("startNow")}
-                        </button>
-                        <button type="button" disabled={!!busyId} onClick={() => void runAction(t.id, paused ? "resume" : "pause")}>
-                          {paused ? <Play size={13} /> : <Pause size={13} />}{paused ? text("resumeSchedule") : text("pauseSchedule")}
-                        </button>
+                        <div className="sessionActions schedCardActions">
+                          <button type="button" className="primary schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, "start")}>
+                            <Play size={13} />{busy ? text("scheduleBusy") : text("startNow")}
+                          </button>
+                          <button type="button" className="schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, paused ? "resume" : "pause")}>
+                            {paused ? <Play size={13} /> : <Pause size={13} />}{paused ? text("resumeSchedule") : text("pauseSchedule")}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="empty" style={{ paddingBlock: 18 }}>
+              <div className="empty schedEmptyCard">
                 <span className="emptyIcon"><CalendarClock strokeWidth={1.4} /></span>
                 <h2>{text("noScheduled")}</h2>
                 <p>{text("scheduleHint")}</p>
@@ -200,63 +255,91 @@ export function ScheduleAndStatsPage({
 
         {tab === "stats" && (
           <>
-            <div className="statsSummary" aria-label={text("weeklySummary")}>
+            <div className="statsSummary schedKpiStrip" aria-label={text("weeklySummary")}>
               <div className="statCard"><small>{text("completedWeek")}</small><strong className="num">{text("statCount", { count: stats.weekCount })}</strong></div>
               <div className="statCard"><small>{text("trafficWeek")}</small><strong className="num">{bytes(stats.weekBytes)}</strong></div>
               <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("statCount", { count: stats.totalCount })}</strong></div>
             </div>
 
-            <div className="subSectionCard" aria-label={text("weeklyTrend")}>
+            <div className="subSectionCard schedCard" aria-label={text("weeklyTrend")}>
               <div className="between">
                 <h3>{text("weeklyTrend")}</h3>
-                <small className="subHint">{text("localCompletionRecords")}</small>
+                {stats.weekCount > 0 ? (
+                  <span className="schedDayTip num">
+                    {activeDay.label} · {text("statCount", { count: activeDay.count })} · {bytes(activeDay.bytes)}
+                  </span>
+                ) : (
+                  <small className="subHint">{text("localCompletionRecords")}</small>
+                )}
               </div>
-              <svg className="schedChartSvg" viewBox="0 0 280 116" role="img" aria-label={text("downloadChart")}>
-                <line x1="8" y1="88" x2="272" y2="88" stroke="var(--line)" strokeWidth="1" />
+              <svg className="schedChartSvg" viewBox="0 0 280 106" role="img" aria-label={text("downloadChart")}>
+                <line x1="8" y1="24" x2="272" y2="24" stroke="var(--line)" strokeWidth="0.7" strokeDasharray="3 3" />
+                <line x1="8" y1="52" x2="272" y2="52" stroke="var(--line)" strokeWidth="0.7" strokeDasharray="3 3" />
+                <line x1="8" y1="80" x2="272" y2="80" stroke="var(--line)" strokeWidth="1" />
                 {stats.days.map((d, i) => {
                   const x = 14 + i * 38;
                   const ratio = stats.useCountScale ? d.count / stats.maxDayCount : d.bytes / stats.maxDayBytes;
-                  const h = d.count > 0 ? Math.max(6, Math.round(ratio * 58)) : 2;
-                  const y = 88 - h;
+                  const h = d.count > 0 ? Math.max(6, Math.round(ratio * 54)) : 2;
+                  const y = 80 - h;
+                  const isSel = i === activeDayIdx && stats.weekCount > 0;
                   return (
-                    <g key={d.start}>
+                    <g key={d.start} className="schedBarHit" onClick={() => setSelectedDay(i)}>
                       <rect x={x} y={y} width="24" height={h} rx="4"
-                        fill={d.count > 0 ? "var(--blue)" : "var(--soft)"} />
+                        fill={d.count > 0 ? "var(--blue)" : "var(--soft)"}
+                        opacity={stats.weekCount > 0 && d.count > 0 && !isSel ? 0.52 : 1} />
                       {d.count > 0 && (
                         <text x={x + 12} y={Math.max(12, y - 4)} textAnchor="middle"
-                          fontSize="9.5" fill="var(--muted)">{d.count}</text>
+                          fontSize="9.5" fontWeight={isSel ? "700" : "500"}
+                          fill={isSel ? "var(--blue)" : "var(--muted)"}>{d.count}</text>
                       )}
-                      <text x={x + 12} y="104" textAnchor="middle" fontSize="9.5" fill="var(--muted)">{d.label}</text>
+                      <text x={x + 12} y="96" textAnchor="middle" fontSize="9.5"
+                        fontWeight={isSel ? "700" : "500"}
+                        fill={isSel ? "var(--ink)" : "var(--muted)"}>{d.label}</text>
                     </g>
                   );
                 })}
               </svg>
             </div>
 
-            <div className="subSectionCard" aria-label={text("fileShare")}>
+            <div className="subSectionCard schedCard" aria-label={text("fileShare")}>
               <div className="between">
                 <h3>{text("fileTypeDistribution")}</h3>
                 <small className="subHint num">{stats.totalBytes > 0 ? bytes(stats.totalBytes) : "0 B"}</small>
               </div>
               {stats.typeRows.length > 0 ? (
-                <div className="schedBarList">
-                  {stats.typeRows.map(row => {
-                    const exactPct = stats.totalBytes > 0
-                      ? (row.bytes * 100) / stats.totalBytes
-                      : (row.count * 100) / Math.max(1, stats.totalCount);
-                    const pctLabel = exactPct > 0 && exactPct < 1 ? "<1%" : `${Math.round(exactPct)}%`;
-                    const barWidth = Math.min(100, Math.max(2, Math.round(exactPct)));
-                    return (
-                      <div key={row.key} className="schedBarRow">
-                        <div className="between">
-                          <strong>{text(TYPE_LABELS[row.key])}</strong>
+                <>
+                  <div className="schedStackBar" aria-hidden="true">
+                    {stats.typeRows.map(row => {
+                      const pct = stats.totalBytes > 0
+                        ? (row.bytes * 100) / stats.totalBytes
+                        : (row.count * 100) / Math.max(1, stats.totalCount);
+                      return <span key={row.key} style={{ width: `${Math.max(2, pct)}%`, background: TYPE_COLORS[row.key] }} />;
+                    })}
+                  </div>
+                  <div className="schedTypeGrid">
+                    {stats.typeRows.map(row => {
+                      const exactPct = stats.totalBytes > 0
+                        ? (row.bytes * 100) / stats.totalBytes
+                        : (row.count * 100) / Math.max(1, stats.totalCount);
+                      const pctLabel = exactPct > 0 && exactPct < 1 ? "<1%" : `${Math.round(exactPct)}%`;
+                      const barWidth = Math.min(100, Math.max(2, Math.round(exactPct)));
+                      const color = TYPE_COLORS[row.key];
+                      return (
+                        <div key={row.key} className="schedTypeCell">
+                          <div className="between">
+                            <strong className="schedTypeName">
+                              <i className="schedTypeDot" style={{ background: color }} aria-hidden="true" />
+                              {text(TYPE_LABELS[row.key])}
+                            </strong>
+                            <span className="schedTypePct num">{pctLabel}</span>
+                          </div>
                           <small className="subHint num">{text("fileTypeRow", { count: row.count, size: bytes(row.bytes), percent: pctLabel })}</small>
+                          <span className="schedBarTrack"><i className="schedBarFill" style={{ width: `${barWidth}%`, background: color }} /></span>
                         </div>
-                        <span className="schedBarTrack"><i className="schedBarFill" style={{ width: `${barWidth}%` }} /></span>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <p className="muted">{text("noCompletedStats")}</p>
               )}

@@ -50,6 +50,7 @@ final class MobileCommands {
             case "telegram_open": activity.runOnUiThread(() -> telegram.open(id, args)); return;
             case "telegram_pick_saved": activity.runOnUiThread(() -> activity.telegramImports.pick(id, args.optString("message"))); return;
             case "telegram_cancel_import": activity.runOnUiThread(() -> activity.telegramImports.cancel(id, args.optString("message"))); return;
+            case "lan_drop_scan_qr": activity.runOnUiThread(() -> activity.startLanDropQrScan(id)); return;
             case "clipboard_enabled": activity.runOnUiThread(() -> {
                 if (args.has("value")) activity.clipLinks.setEnabled(args.optBoolean("value"));
                 activity.done(id, activity.clipLinks.enabled());

@@ -741,6 +741,10 @@ try {
           const parsed = new URL(a.uri);
           ok({ addr: parsed.searchParams.get("addr") || "", key: parsed.searchParams.get("k") || "" }); return;
         }
+        if (name === "lan_drop_scan_qr") {
+          window.lanDropScanCalls = (window.lanDropScanCalls || 0) + 1;
+          ok({ uri: window.mockLanScanUri || "", cancelled: !window.mockLanScanUri }); return;
+        }
         if (name === "lan_drop_pull") {
           window.lanDropCalls = [...(window.lanDropCalls || []), { name, ...a }];
           ok({ device: "桌面工作站", links: ["https://mirror.example.org/from-desktop.iso", "https://example.org/notes.pdf"], expires_at: Date.now() + 300000 }); return;
@@ -2315,8 +2319,7 @@ try {
   await page.evaluate(() => {
     Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("关于与检查更新")).click();
   });
-  await has("猫步下载器 · Maobu Fetch"); await has("arm64-v8a"); await has("启动时自动检查更新");
-  await has("平台支持与兼容矩阵"); await has("哔哩哔哩"); await has("已验证"); await has("解析已验证"); await has("MIT 开源协议");
+  await has("猫步下载器 · Maobu Fetch"); await has("arm64-v8a"); await has("启动时自动检查更新"); await has("MIT 开源协议");
   const diagnostics = '[aria-labelledby="about-diagnostics-heading"]';
   const diagnosticsButton = `${diagnostics} button`;
   const diagnosticCalls = () => page.evaluate(() => window.phase4Calls.filter(call => call.name === "diagnostics_export_recent"));
@@ -2353,6 +2356,8 @@ try {
   await has("诊断日志已保存");
   assert.equal((await diagnosticCalls()).length, 3);
   await page.evaluate(() => document.querySelector(".toast")?.click());
+  await click("平台支持矩阵");
+  await has("平台支持与兼容矩阵"); await has("哔哩哔哩"); await has("已验证"); await has("解析已验证");
   await page.$eval(".subScroll", scroller => scroller.scrollTop = 0);
   await click("网盘直链"); await has("百度网盘"); await has("未验证");
   // Verify on-demand single-platform check flips Quark from 未验证 -> 已验证 live
@@ -2372,6 +2377,7 @@ try {
   }
 
   // Open UpdateModal -> verify checksum failure handling -> retry -> progress -> verified -> install handoff
+  await click("应用与更新");
   await click("查看更新");
   await has("发现新版本 v0.10.30"); await has("maobu-fetch-android-v0.10.30-arm64-v8a.apk");
   await page.evaluate(() => { window.failUpdateChecksum = true; });
@@ -2489,6 +2495,18 @@ try {
   await page.type('.sheet input[placeholder="扫码自动填入或粘贴电脑端临时口令"]', validLanKey);
   await click("发送到电脑");
   await has("已发送 1 条链接至电脑「桌面工作站」");
+  await click("关闭");
+
+  // QR scanner button in LanDropSheet ("扫码连接电脑")
+  await page.evaluate(uri => { window.mockLanScanUri = uri; }, validLanUri);
+  await click("批量操作"); await click("局域网扫码传链接");
+  const scanPullsBefore = await page.evaluate(() => (window.lanDropCalls || []).length);
+  await click("扫码连接电脑");
+  await has("来自「桌面工作站」· 2 条");
+  assert.equal(await page.evaluate(() => window.lanDropScanCalls), 1);
+  assert.equal(await page.evaluate(() => (window.lanDropCalls || []).length), scanPullsBefore + 1);
+  await click("带入新建下载");
+  await page.waitForFunction(() => document.querySelector(".sheet textarea")?.value.includes("from-desktop.iso"));
   await click("关闭");
 
   // 6b. Wave 5: Download Save Directory, Category & Templates, ToggleSwitch, SegmentedSlider, Composer Templates/Headers, ActionMenu & Export Links
@@ -2756,7 +2774,10 @@ try {
   await click("任务列表");
   await click("新建下载");
   await page.waitForSelector('.sheet[data-state="open"]');
-  assert(await page.$(".sheetGrabber") !== null, "Expected elastic Sheet grabber");
+  assert(await page.$(".sheet.sheetDialog") !== null, "Expected centered dialog Composer");
+  await click("高级参数");
+  await page.waitForSelector('.sheet details:has(.composer-options)[open]');
+  await click("基础下载");
   await page.click(".composer-history summary");
   await click("https://example.org/file.zip");
   assert.equal(await page.$eval(".sheet textarea", node => node.value), "https://example.org/file.zip");

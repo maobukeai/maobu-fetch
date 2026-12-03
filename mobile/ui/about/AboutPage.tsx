@@ -56,6 +56,7 @@ export function AboutPage({
   const [localChecking, setLocalChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
   const [compat, setCompat] = useState<PlatformCompatibility[]>([]);
+  const [aboutTab, setAboutTab] = useState<"overview" | "matrix">("overview");
   const [category, setCategory] = useState<PlatformCategory>("all");
   const [expandedKey, setExpandedKey] = useState("");
   const [verifyingKey, setVerifyingKey] = useState("");
@@ -121,7 +122,7 @@ export function AboutPage({
       try {
         const res = await onCheckUpdate();
         if (res?.error) setCheckError(res.error);
-        else if (res && res.has_update) onOpenUpdateModal(res);
+        else if (res && res.has_update && res.selected_apk) onOpenUpdateModal(res);
       } catch (e) {
         setCheckError(message(e));
       }
@@ -133,7 +134,7 @@ export function AboutPage({
       setLocalUpdate(res);
       setLocalCheckedAt(res.checked_at || new Date().toISOString());
       if (res.error) setCheckError(res.error);
-      else if (res.has_update) onOpenUpdateModal(res);
+      else if (res.has_update && res.selected_apk) onOpenUpdateModal(res);
       else onNotify(mobileText("about.latestToast", { version: res.current_version || version }));
     } catch (e) {
       setCheckError(message(e));
@@ -201,169 +202,185 @@ export function AboutPage({
   const abiLabel = info?.abi || updateResult?.abi || "arm64-v8a";
   const completed = info?.completed_tasks ?? 0;
 
-  return <section className="subPage" aria-label={t("about.ariaLabel")}>
+  return <section className="subPage aboutPage" aria-label={t("about.ariaLabel")}>
     <header className="subBar">
       <button type="button" className="icon" aria-label={t("about.back")} onClick={onBack}><ArrowLeft /></button>
       <h2>{t("about.title")}</h2>
     </header>
+    <div className="aboutSegBar">
+      <SegmentedSlider
+        options={[
+          { value: "overview" as const, label: t("about.tabOverview") },
+          { value: "matrix" as const, label: t("about.tabMatrix"), badge: effectiveCompat.length },
+        ]}
+        value={aboutTab}
+        onChange={setAboutTab}
+        variant="pill"
+        size="sm"
+        role="tablist"
+        ariaLabel={t("about.tabs")}
+      />
+    </div>
     <div className="subScroll">
-      <div className="aboutCard">
-        <div className="aboutHero">
-          <img className="aboutLogo" src={icon} alt="" aria-hidden="true" />
-          <div className="aboutHeroText">
-            <div className="aboutHeroTitle">
-              <strong>{t("about.brand")}</strong>
-            </div>
-            <div className="aboutBadges">
-              <span className="aboutPill aboutPillAccent">v{displayVersion}</span>
-              <span className="aboutPill">{abiLabel}</span>
-              {info?.version_code ? <span className="aboutPill">{t("about.build", { code: info.version_code })}</span> : null}
-            </div>
-          </div>
-        </div>
-        <p className="aboutEngine">{formatEngineSummary(info)}</p>
-        {(info?.completed_tasks != null || info?.available_bytes != null) && <div className="aboutStats">
-          <div className="aboutStatCell">
-            <small>{t("about.completed")}</small>
-            <strong>
-              {t(completed === 1 ? "about.oneTask" : "about.taskCount", { count: completed })}
-              {info?.total_downloaded_bytes ? ` · ${bytes(info.total_downloaded_bytes)}` : ""}
-            </strong>
-          </div>
-          <div className="aboutStatCell">
-            <small>{t("about.storage")}</small>
-            <strong>
-              {info?.available_bytes != null
-                ? t("about.available", { size: bytes(info.available_bytes) })
-                : t("about.localDirectory")}
-            </strong>
-          </div>
-        </div>}
-      </div>
-
-      <div className="aboutCard">
-        <div className="aboutUpdateRow">
-          <div>
-            <h3>{t("about.update")}</h3>
-            <small className="subHint">{t("about.lastChecked", { time: formatCheckedTime(checkedAt) })}</small>
-          </div>
-          <button type="button" className="primary" disabled={checking} onClick={() => void handleCheckUpdate()}>
-            <RefreshCw className={checking ? "spin" : ""} />{t(checking ? "about.checking" : "about.check")}
-          </button>
-        </div>
-
-        <ToggleSwitch
-          label={t("about.autoCheck")}
-          hint={t("about.autoCheckHint")}
-          checked={autoCheck}
-          onChange={next => void handleToggleAuto(next)}
-        />
-
-        {updateResult?.has_update && updateResult.latest && <div className="aboutUpdateBanner">
-          <div className="aboutUpdateBannerText">
-            <strong><Sparkles /> {t("update.newVersion", { version: updateResult.latest.version })}</strong>
-            <small>{updateResult.selected_apk?.name || t("about.verifiedDownloadHint")}</small>
-          </div>
-          <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{t("about.viewUpdate")}</button>
-        </div>}
-
-        {updateResult && !updateResult.has_update && !updateResult.error && !checkError && (
-          <p className="notice">{t("about.latest", { version: displayVersion })}</p>
-        )}
-        {(checkError || updateResult?.error) && (
-          <p className="error" role="alert">
-            {t("about.checkFailed", { detail: checkError || updateResult?.error || "" })}
-          </p>
-        )}
-      </div>
-
-      <section className="aboutCard" aria-labelledby="about-diagnostics-heading">
-        <h3 id="about-diagnostics-heading">{t("about.diagnostics")}</h3>
-        <p className="mutedSmall">{t("about.diagnosticsHint")}</p>
-        <div className="tools">
-          <button type="button" disabled={exportingDiagnostics} onClick={() => void exportDiagnostics()}>
-            <FileDown />{t(exportingDiagnostics ? "about.diagnosticsSaving" : "about.diagnosticsExport")}
-          </button>
-        </div>
-      </section>
-
-      <div className="aboutCard">
-        <div className="between">
-          <h3>{t("about.platforms")}</h3>
-          <small className="mutedSmall">{t("about.platformCount", { count: visibleCompat.length })}</small>
-        </div>
-        <SegmentedSlider
-          options={CATEGORY_TABS.map(([value, key]) => ({ value, label: t(key, { count: FALLBACK_PLATFORMS.length }) }))}
-          value={category}
-          onChange={setCategory}
-          variant="pill"
-          size="sm"
-          ariaLabel={t("about.platformCategory")}
-        />
-        <p className="mutedSmall">{t("about.platformHint")}</p>
-        <div className="compatList">
-          {visibleCompat.map(item => {
-            const key = String(item.platform).trim().toLowerCase();
-            const label = platformLabel(key);
-            const badge = mobileCompatibilityBadge(item, displayVersion);
-            const rec = item.verification;
-            const expanded = expandedKey === key;
-            const busyThis = verifyingKey === key;
-            return <div className="compatItem" key={key}>
-              <div className="compatRow">
-                <button
-                  type="button"
-                  className="compatToggle"
-                  aria-expanded={expanded}
-                  onClick={() => setExpandedKey(expanded ? "" : key)}
-                >
-                  <span className="compatName">{label}</span>
-                  <span className="compatTag" style={{ borderLeftColor: badge.color }}>{badge.label}</span>
-                </button>
-                <button
-                  type="button"
-                  className="miniBtn compatVerifyBtn"
-                  aria-label={t("about.verifyAria", { platform: label })}
-                  disabled={Boolean(verifyingKey)}
-                  onClick={() => void handleVerifyPlatform(key)}
-                >
-                  <CheckCircle2 />{t(busyThis ? "about.verifying" : "about.verify")}
-                </button>
+      {aboutTab === "overview" ? <>
+        <div className="aboutCard">
+          <div className="aboutHero">
+            <img className="aboutLogo" src={icon} alt="" aria-hidden="true" />
+            <div className="aboutHeroText">
+              <div className="aboutHeroTitle">
+                <strong>{t("about.brand")}</strong>
               </div>
-              {expanded && <div className="compatBody">
-                <p>{platformNotes(item)}</p>
-                {item.known_issues && item.known_issues.length > 0 && <ul className="compatIssues">
-                  {item.known_issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
-                </ul>}
-                {rec && <div className="compatEvidence">
-                  <span>{t("about.platformScope", {
-                    scope: platformScopeLabel(rec.scope), date: item.last_tested_at || t("about.platformDateMissing"),
-                  })}</span>
-                  <span>{t("about.platformVersions", { app: rec.app_version || "—", tool: rec.tool_version || "—" })}</span>
-                  {rec.sample && <span>{t("about.platformSample", { sample: rec.sample })}</span>}
-                </div>}
-              </div>}
-            </div>;
-          })}
+              <div className="aboutBadges">
+                <span className="aboutPill aboutPillAccent">v{displayVersion}</span>
+                <span className="aboutPill">{abiLabel}</span>
+                {info?.version_code ? <span className="aboutPill">{t("about.build", { code: info.version_code })}</span> : null}
+              </div>
+            </div>
+          </div>
+          <p className="aboutEngine">{formatEngineSummary(info)}</p>
+          {(info?.completed_tasks != null || info?.available_bytes != null) && <div className="aboutStats">
+            <div className="aboutStatCell">
+              <small>{t("about.completed")}</small>
+              <strong>
+                {t(completed === 1 ? "about.oneTask" : "about.taskCount", { count: completed })}
+                {info?.total_downloaded_bytes ? ` · ${bytes(info.total_downloaded_bytes)}` : ""}
+              </strong>
+            </div>
+            <div className="aboutStatCell">
+              <small>{t("about.storage")}</small>
+              <strong>
+                {info?.available_bytes != null
+                  ? t("about.available", { size: bytes(info.available_bytes) })
+                  : t("about.localDirectory")}
+              </strong>
+            </div>
+          </div>}
         </div>
-      </div>
 
-      <div className="aboutCard">
-        <h3><ShieldCheck /> {t("about.licensePrivacy")}</h3>
-        <div className="aboutLegalList">
-          <p><strong>{t("about.licenseLabel")}</strong>{t("about.licenseText")}</p>
-          <p><strong>{t("about.btPrivacyLabel")}</strong>{t("about.btPrivacyText")}</p>
-          <p><strong>{t("about.telegramLabel")}</strong>{t("about.telegramText")}</p>
+        <div className="aboutCard">
+          <div className="aboutUpdateRow">
+            <div>
+              <h3>{t("about.update")}</h3>
+              <small className="subHint">{t("about.lastChecked", { time: formatCheckedTime(checkedAt) })}</small>
+            </div>
+            <button type="button" className="primary" disabled={checking} onClick={() => void handleCheckUpdate()}>
+              <RefreshCw className={checking ? "spin" : ""} />{t(checking ? "about.checking" : "about.check")}
+            </button>
+          </div>
+
+          <ToggleSwitch
+            label={t("about.autoCheck")}
+            hint={t("about.autoCheckHint")}
+            checked={autoCheck}
+            onChange={next => void handleToggleAuto(next)}
+          />
+
+          {updateResult?.has_update && updateResult.latest && updateResult.selected_apk && <div className="aboutUpdateBanner">
+            <div className="aboutUpdateBannerText">
+              <strong><Sparkles /> {t("update.newVersion", { version: updateResult.latest.version })}</strong>
+              <small>{updateResult.selected_apk?.name || t("about.verifiedDownloadHint")}</small>
+            </div>
+            <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{t("about.viewUpdate")}</button>
+          </div>}
+
+          {updateResult && (!updateResult.has_update || !updateResult.selected_apk) && !updateResult.error && !checkError && (
+            <p className="notice">{t("about.latest", { version: displayVersion })}</p>
+          )}
+          {(checkError || updateResult?.error) && (
+            <p className="error" role="alert">
+              {t("about.checkFailed", { detail: checkError || updateResult?.error || "" })}
+            </p>
+          )}
         </div>
-        <div className="pair">
-          <button type="button" onClick={() => void openExternal(RELEASES_PAGE_URL)}>
-            <ExternalLink />{t("about.githubReleases")}
-          </button>
-          <button type="button" onClick={() => void openExternal(REPO_PAGE_URL)}>
-            <ExternalLink />{t("about.repository")}
-          </button>
+
+        <section className="aboutCard" aria-labelledby="about-diagnostics-heading">
+          <h3 id="about-diagnostics-heading">{t("about.diagnostics")}</h3>
+          <p className="mutedSmall">{t("about.diagnosticsHint")}</p>
+          <div className="tools">
+            <button type="button" disabled={exportingDiagnostics} onClick={() => void exportDiagnostics()}>
+              <FileDown />{t(exportingDiagnostics ? "about.diagnosticsSaving" : "about.diagnosticsExport")}
+            </button>
+          </div>
+        </section>
+
+        <div className="aboutCard">
+          <h3><ShieldCheck /> {t("about.licensePrivacy")}</h3>
+          <div className="aboutLegalList">
+            <p><strong>{t("about.licenseLabel")}</strong>{t("about.licenseText")}</p>
+            <p><strong>{t("about.btPrivacyLabel")}</strong>{t("about.btPrivacyText")}</p>
+            <p><strong>{t("about.telegramLabel")}</strong>{t("about.telegramText")}</p>
+          </div>
+          <div className="pair">
+            <button type="button" onClick={() => void openExternal(RELEASES_PAGE_URL)}>
+              <ExternalLink />{t("about.githubReleases")}
+            </button>
+            <button type="button" onClick={() => void openExternal(REPO_PAGE_URL)}>
+              <ExternalLink />{t("about.repository")}
+            </button>
+          </div>
         </div>
-      </div>
+      </> : (
+        <div className="aboutCard">
+          <div className="between">
+            <h3>{t("about.platforms")}</h3>
+            <small className="mutedSmall">{t("about.platformCount", { count: visibleCompat.length })}</small>
+          </div>
+          <SegmentedSlider
+            options={CATEGORY_TABS.map(([value, key]) => ({ value, label: t(key, { count: FALLBACK_PLATFORMS.length }) }))}
+            value={category}
+            onChange={setCategory}
+            variant="pill"
+            size="sm"
+            ariaLabel={t("about.platformCategory")}
+          />
+          <p className="mutedSmall">{t("about.platformHint")}</p>
+          <div className="compatList">
+            {visibleCompat.map(item => {
+              const key = String(item.platform).trim().toLowerCase();
+              const label = platformLabel(key);
+              const badge = mobileCompatibilityBadge(item, displayVersion);
+              const rec = item.verification;
+              const expanded = expandedKey === key;
+              const busyThis = verifyingKey === key;
+              return <div className="compatItem" key={key}>
+                <div className="compatRow">
+                  <button
+                    type="button"
+                    className="compatToggle"
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedKey(expanded ? "" : key)}
+                  >
+                    <span className="compatName">{label}</span>
+                    <span className="compatTag" style={{ borderLeftColor: badge.color }}>{badge.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="miniBtn compatVerifyBtn"
+                    aria-label={t("about.verifyAria", { platform: label })}
+                    disabled={Boolean(verifyingKey)}
+                    onClick={() => void handleVerifyPlatform(key)}
+                  >
+                    <CheckCircle2 />{t(busyThis ? "about.verifying" : "about.verify")}
+                  </button>
+                </div>
+                {expanded && <div className="compatBody">
+                  <p>{platformNotes(item)}</p>
+                  {item.known_issues && item.known_issues.length > 0 && <ul className="compatIssues">
+                    {item.known_issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+                  </ul>}
+                  {rec && <div className="compatEvidence">
+                    <span>{t("about.platformScope", {
+                      scope: platformScopeLabel(rec.scope), date: item.last_tested_at || t("about.platformDateMissing"),
+                    })}</span>
+                    <span>{t("about.platformVersions", { app: rec.app_version || "—", tool: rec.tool_version || "—" })}</span>
+                    {rec.sample && <span>{t("about.platformSample", { sample: rec.sample })}</span>}
+                  </div>}
+                </div>}
+              </div>;
+            })}
+          </div>
+        </div>
+      )}
     </div>
   </section>;
 }

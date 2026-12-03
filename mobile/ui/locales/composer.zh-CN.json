@@ -233,5 +233,13 @@
   "telegram.private": "Telegram · 私有/受限消息需在客户端打开后分享导入",
   "telegram.public": "Telegram · 公开预览可免登录",
   "telegram.searchDate": "按日期查找",
-  "error.telegramDateRange": "请选择有效的开始及结束日期"
+  "error.telegramDateRange": "请选择有效的开始及结束日期",
+  "tabs.aria": "新建下载分区",
+  "tabs.basic": "基础下载",
+  "tabs.advanced": "高级参数",
+  "summary.links": "{count} 条链接",
+  "summary.hint": "支持 HTTP / 磁力 / 批量",
+  "summary.connections": "{count} 线程",
+  "summary.defaultConnections": "默认线程",
+  "summary.selectedFiles": "已选 {count} 项"
 }

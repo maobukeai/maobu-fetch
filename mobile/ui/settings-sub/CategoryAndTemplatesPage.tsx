@@ -1,6 +1,9 @@
 import { useSettingsPageText, type SettingsPageMessage } from "./settings-sub-text";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, FolderOpen, Layers, Pencil, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
+import {
+  ArrowLeft, FileText, FolderOpen, Globe2, Layers, Pencil, Plus,
+  RefreshCw, SlidersHorizontal, Trash2, Zap,
+} from "lucide-react";
 import { call, message } from "../bridge";
 import { SegmentedSlider } from "../components/SegmentedSlider";
 import { ToggleSwitch } from "../components/ToggleSwitch";
@@ -25,6 +28,13 @@ const COLLISION_LABELS = { rename: "rename", overwrite: "overwriteMatching", ski
 const RULE_TYPE_LABELS = new Map<string, SettingsPageMessage>([
   ["ext", "extension"], ["domain", "domain"], ["mime", "mimeType"], ["regex", "filenameRegex"],
 ]);
+
+function ruleVisual(ruleType?: string) {
+  if (ruleType === "domain") return { icon: <Globe2 />, tone: "tileTone-indigo" };
+  if (ruleType === "mime") return { icon: <FileText />, tone: "tileTone-amber" };
+  if (ruleType === "regex") return { icon: <SlidersHorizontal />, tone: "tileTone-ok" };
+  return { icon: <Layers />, tone: "tileTone-blue" };
+}
 
 export function CategoryAndTemplatesPage({
   onBack,
@@ -202,15 +212,30 @@ export function CategoryAndTemplatesPage({
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
-  return <section className="subPage" aria-label={text("archiveTitle")}>
+  const activeFormOpen = tab === "categories" ? ruleFormOpen : tplFormOpen;
+  const toggleActiveForm = () => {
+    if (tab === "categories") {
+      if (ruleFormOpen) setRuleFormOpen(false);
+      else openNewRule();
+    } else if (tplFormOpen) {
+      setTplFormOpen(false);
+    } else {
+      openNewTemplate();
+    }
+  };
+
+  return <section className="subPage catPage" aria-label={text("archiveTitle")}>
     <header className="subBar">
       <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
       <h2>{text("archiveTitle")}</h2>
       <button type="button" className="icon" aria-label={text("refresh")} disabled={loading || busy} onClick={() => void reload()}>
         <RefreshCw className={loading ? "spin" : ""} />
       </button>
+      <button type="button" className="primary catBarAddBtn" onClick={toggleActiveForm}>
+        {activeFormOpen ? text("collapse") : <><Plus />{text("add")}</>}
+      </button>
     </header>
-    <div className="subScroll">
+    <div className="catSegBar">
       <SegmentedSlider
         options={[
           { value: "categories" as const, label: text("archiveRules"), badge: rules.length },
@@ -219,23 +244,23 @@ export function CategoryAndTemplatesPage({
         value={tab}
         onChange={setTab}
         variant="pill"
+        size="sm"
         ariaLabel={text("archiveTabs")}
       />
+    </div>
+    <div className="subScroll">
       {error && <p className="error" role="alert">{error}</p>}
 
       {tab === "categories" ? (
-        <div className="subSectionCard">
-          <div className="between">
+        <div className="subSectionCard catSection">
+          <div className="catSecHead">
             <div>
               <h3><Layers /> {text("extensionRules")}</h3>
               <small className="subHint">{text("archiveHint")}</small>
             </div>
-            <button type="button" className="miniBtn" onClick={() => (ruleFormOpen ? setRuleFormOpen(false) : openNewRule())}>
-              {ruleFormOpen ? text("collapse") : <><Plus />{text("add")}</>}
-            </button>
           </div>
 
-          {ruleFormOpen && <div className="ruleForm">
+          {ruleFormOpen && <div className="ruleForm catFormCard">
             <label className="field">{text("ruleName")}
               <input value={ruleName} onChange={e => setRuleName(e.target.value)} placeholder={text("ruleNameExample")} />
             </label>
@@ -267,49 +292,50 @@ export function CategoryAndTemplatesPage({
           {loading ? <p className="mutedSmall">{text("archiveLoading")}</p> : rules.length === 0 ? (
             <p className="mutedSmall">{text("archiveEmpty")}</p>
           ) : (
-            <div className="ruleList">
-              {rules.map(rule => (
-                <div className="ruleRow" key={rule.id}>
-                  <div className="ruleMeta">
-                    <div className="ruleTitle">
-                      <strong>{rule.name}</strong>
-                      <span className="ruleBuiltin">{text(RULE_TYPE_LABELS.get(rule.rule_type || "ext") ?? "extension")}</span>
-                      <span className="ruleBuiltin">→ {rule.target_directory}</span>
+            <div className="ruleList catCardList">
+              {rules.map(rule => {
+                const visual = ruleVisual(rule.rule_type);
+                return (
+                  <div className="ruleRow catRuleCard" key={rule.id}>
+                    <span className={`catRuleIcon ${visual.tone}`}>{visual.icon}</span>
+                    <div className="ruleMeta">
+                      <div className="ruleTitle">
+                        <strong>{rule.name}</strong>
+                        <span className="ruleBuiltin">{text(RULE_TYPE_LABELS.get(rule.rule_type || "ext") ?? "extension")}</span>
+                        <span className="ruleBuiltin catDirPill">→ {rule.target_directory}</span>
+                      </div>
+                      <span className="rulePattern" title={rule.pattern}>{text("ruleWithOrder", { pattern: rule.pattern, order: rule.priority })}</span>
                     </div>
-                    <span className="rulePattern" title={rule.pattern}>{text("ruleWithOrder", { pattern: rule.pattern, order: rule.priority })}</span>
+                    <div className="ruleControls">
+                      <ToggleSwitch
+                        checked={rule.enabled}
+                        disabled={busy}
+                        ariaLabel={text("enableRule", { name: rule.name })}
+                        onChange={next => void toggleRule(rule, next)}
+                      />
+                      <button type="button" className="icon catActBtn" aria-label={text("editRule", { name: rule.name })} onClick={() => openEditRule(rule)}>
+                        <Pencil />
+                      </button>
+                      <button type="button" className="icon catActBtn catDelBtn" aria-label={text("deleteRule", { name: rule.name })} disabled={busy} onClick={() => void deleteRule(rule)}>
+                        <Trash2 />
+                      </button>
+                    </div>
                   </div>
-                  <div className="ruleControls">
-                    <ToggleSwitch
-                      checked={rule.enabled}
-                      disabled={busy}
-                      ariaLabel={text("enableRule", { name: rule.name })}
-                      onChange={next => void toggleRule(rule, next)}
-                    />
-                    <button type="button" className="icon" aria-label={text("editRule", { name: rule.name })} onClick={() => openEditRule(rule)}>
-                      <Pencil />
-                    </button>
-                    <button type="button" className="icon" aria-label={text("deleteRule", { name: rule.name })} disabled={busy} onClick={() => void deleteRule(rule)}>
-                      <Trash2 />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       ) : (
-        <div className="subSectionCard">
-          <div className="between">
+        <div className="subSectionCard catSection">
+          <div className="catSecHead">
             <div>
               <h3><Zap /> {text("taskTemplatePresets")}</h3>
               <small className="subHint">{text("taskTemplateHint")}</small>
             </div>
-            <button type="button" className="miniBtn" onClick={() => (tplFormOpen ? setTplFormOpen(false) : openNewTemplate())}>
-              {tplFormOpen ? text("collapse") : <><Plus />{text("add")}</>}
-            </button>
           </div>
 
-          {tplFormOpen && <div className="ruleForm">
+          {tplFormOpen && <div className="ruleForm catFormCard">
             <label className="field">{text("templateName")}
               <input value={tplName} onChange={e => setTplName(e.target.value)} placeholder={text("templateNameExample")} />
             </label>
@@ -354,13 +380,14 @@ export function CategoryAndTemplatesPage({
           {loading ? <p className="mutedSmall">{text("taskTemplatesLoading")}</p> : templates.length === 0 ? (
             <p className="mutedSmall">{text("taskTemplatesEmpty")}</p>
           ) : (
-            <div className="ruleList">
+            <div className="ruleList catCardList">
               {templates.map(tpl => (
-                <div className="ruleRow" key={tpl.id}>
+                <div className="ruleRow catRuleCard" key={tpl.id}>
+                  <span className="catRuleIcon tileTone-blue"><Zap /></span>
                   <div className="ruleMeta">
                     <div className="ruleTitle">
                       <strong>{tpl.name}</strong>
-                      <span className="ruleBuiltin">{text("connectionCount", { count: tpl.connections })}</span>
+                      <span className="ruleBuiltin catDirPill">{text("connectionCount", { count: tpl.connections })}</span>
                       <span className="ruleBuiltin">{formatSpeedPresetLabel(tpl.speed_limit_kbps || 0)}</span>
                     </div>
                     <span className="rulePattern">
@@ -371,10 +398,10 @@ export function CategoryAndTemplatesPage({
                     </span>
                   </div>
                   <div className="ruleControls">
-                    <button type="button" className="icon" aria-label={text("editTemplate", { name: tpl.name })} onClick={() => openEditTemplate(tpl)}>
+                    <button type="button" className="icon catActBtn" aria-label={text("editTemplate", { name: tpl.name })} onClick={() => openEditTemplate(tpl)}>
                       <Pencil />
                     </button>
-                    <button type="button" className="icon" aria-label={text("deleteTemplate", { name: tpl.name })} disabled={busy} onClick={() => void deleteTemplate(tpl)}>
+                    <button type="button" className="icon catActBtn catDelBtn" aria-label={text("deleteTemplate", { name: tpl.name })} disabled={busy} onClick={() => void deleteTemplate(tpl)}>
                       <Trash2 />
                     </button>
                   </div>

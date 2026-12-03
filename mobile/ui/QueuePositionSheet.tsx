@@ -44,29 +44,31 @@ export function QueuePositionSheet({ tasks, id, priority, working, close, onMove
     }
   }
 
-  return <Sheet title={text("queueMoveTitle")} subtitle={original && taskTitle(original, taskText)}
+  return <Sheet variant="dialog" title={text("queueMoveTitle")} subtitle={original && taskTitle(original, taskText)}
     className="queuePositionSheet" close={close} dismissible={!working}
     footer={<button type="button" className="primary full" disabled={working || !anchor} onClick={() => void submit()}>
       {text("queueMoveConfirm")}
     </button>}>
-    <label className="field">{text("queueMoveAnchor")}
-      <select value={anchor?.id ?? ""} disabled={working || !available} onChange={event => {
-        setAnchorId(event.target.value);
-        setError(undefined);
-      }}>
-        <option value="">{text("queueMoveChoose")}</option>
-        {bucket.map((task, index) => task.id === id ? null : <option key={task.id} value={task.id}>
-          {text("queueMoveChoice", { position: index + 1, name: taskTitle(task, taskText) })}
-        </option>)}
-      </select>
-    </label>
-    <label className="field">{text("queueMovePlacement")}
-      <select value={placement} disabled={working || !available}
-        onChange={event => setPlacement(event.target.value === "after" ? "after" : "before")}>
-        <option value="before">{text("queueMoveBefore")}</option>
-        <option value="after">{text("queueMoveAfter")}</option>
-      </select>
-    </label>
+    <div className="queuePosFields">
+      <label className="field">{text("queueMoveAnchor")}
+        <select value={anchor?.id ?? ""} disabled={working || !available} onChange={event => {
+          setAnchorId(event.target.value);
+          setError(undefined);
+        }}>
+          <option value="">{text("queueMoveChoose")}</option>
+          {bucket.map((task, index) => task.id === id ? null : <option key={task.id} value={task.id}>
+            {text("queueMoveChoice", { position: index + 1, name: taskTitle(task, taskText) })}
+          </option>)}
+        </select>
+      </label>
+      <label className="field">{text("queueMovePlacement")}
+        <select value={placement} disabled={working || !available}
+          onChange={event => setPlacement(event.target.value === "after" ? "after" : "before")}>
+          <option value="before">{text("queueMoveBefore")}</option>
+          <option value="after">{text("queueMoveAfter")}</option>
+        </select>
+      </label>
+    </div>
     {notice && <p className="notice" role="status">{notice}</p>}
   </Sheet>;
 }

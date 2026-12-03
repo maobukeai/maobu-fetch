@@ -20,8 +20,9 @@ export async function checkQueuePlacement(page) {
   const initialTheme = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const menu = 'button[aria-label="更多操作 普通任务"]';
   const showMoveForm = async () => {
-    await page.locator(".mbActionItem").filter(element => element.textContent === "移动到队列位置").click();
+    await page.locator(".mbActionItem::-p-text(移动到队列位置)").click();
     await page.waitForSelector(`${sheet}[data-state="open"]`);
+    await page.evaluate(selector => Promise.all((document.querySelector(selector)?.getAnimations({ subtree: true }) ?? []).map(a => a.finished)), sheet);
   };
   const choose = async () => {
     await page.select(anchor, "queue-anchor-last");
@@ -66,10 +67,11 @@ export async function checkQueuePlacement(page) {
       }
       const [moved] = bucket.splice(index, 1);
       bucket.splice(insertion, 0, moved);
-      const changes = bucket.flatMap((row, index) => {
-        if (row.queue_position === slots[index]) return [];
+      const changes = [];
+      bucket.forEach((row, index) => {
+        if (row.queue_position === slots[index]) return;
         row.queue_position = slots[index];
-        return [{ id: row.id, queue_position: row.queue_position }];
+        changes.push({ id: row.id, queue_position: row.queue_position });
       });
       window.maobuEvents([{ name: "queue-position-updated", payload: changes }]);
       reply({ status: "moved" });

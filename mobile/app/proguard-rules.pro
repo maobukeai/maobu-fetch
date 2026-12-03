@@ -11,6 +11,7 @@
 -keep class app.maobu.fetch.DownloadProvider { *; }
 -keep class app.maobu.fetch.TransferService { *; }
 -keep class app.maobu.fetch.PlannedDownload { *; }
+-keep class app.maobu.fetch.LanDropScannerActivity { *; }
 -keep class app.maobu.fetch.DeviceSecrets { *; }
 -keep class app.maobu.fetch.HlsTrackMuxer { *; }
 -keep class app.maobu.fetch.media.ProbeService { *; }

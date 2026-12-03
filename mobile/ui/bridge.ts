@@ -28,6 +28,7 @@ export interface Incoming {
   telegramResume?: boolean; telegramShared?: boolean; lanDrop?: string;
 }
 export interface LanDropTarget { addr: string; key: string; }
+export interface LanDropScanResult { uri: string; cancelled?: boolean; }
 export interface LanDropPullResult { device: string; links: string[]; expires_at?: number; }
 export interface LanDropPushResult { accepted: number; device: string; }
 export interface SafeInsetsInfo { topPx: number; bottomPx: number; webTopPx: number; }

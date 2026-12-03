@@ -84,12 +84,12 @@ export function DomainTemplates({ onNotify }: { onNotify: (message: string) => v
       save_dir_label: picked.label, directory_authorized: true }));
   });
 
-  return <div className="subSectionCard domainTemplates">
-    <div className="between">
+  return <div className="subSectionCard domainTemplates catSection">
+    <div className="catSecHead">
       <div><h3><Globe2 /> {text("domainTitle")}</h3><small className="subHint">{text("domainHint")}</small></div>
-      <button type="button" className="miniBtn" disabled={busy} onClick={() => setDraft(draft ? undefined : blank)}>{draft ? text("collapse") : <><Plus />{text("add")}</>}</button>
+      <button type="button" className="miniBtn catMiniAdd" disabled={busy} onClick={() => setDraft(draft ? undefined : blank)}>{draft ? text("collapse") : <><Plus />{text("add")}</>}</button>
     </div>
-    {draft && <div className="ruleForm" aria-label={text("editDomain")}>
+    {draft && <div className="ruleForm catFormCard" aria-label={text("editDomain")}>
       <label className="field">{text("templateName")}<input maxLength={64} value={draft.name} onChange={e => patch("name", e.target.value)} /></label>
       <label className="field">{text("matchDomain")}<input autoCapitalize="none" spellCheck={false} placeholder={text("matchDomainExample")}
         value={draft.domain_pattern} onChange={e => patch("domain_pattern", e.target.value)} /></label>
@@ -129,22 +129,26 @@ export function DomainTemplates({ onNotify }: { onNotify: (message: string) => v
         <button className="primary" type="button" disabled={busy || !draft.name.trim() || !draft.domain_pattern.trim()} onClick={save}>{text("saveDomain")}</button></div>
     </div>}
     {items === undefined ? (error ? <button type="button" onClick={() => void run(reload)}>{text("retryTemplates")}</button> : <p className="mutedSmall">{text("domainsLoading")}</p>)
-      : items.length === 0 ? <p className="mutedSmall">{text("domainsEmpty")}</p> : <div className="ruleList">{items.map(item => <div className="ruleRow" key={item.id}>
-        <div className="ruleMeta"><div className="ruleTitle"><strong>{item.name}</strong><span className="ruleBuiltin">{item.enabled ? text("enabled") : text("disabled")}</span></div>
-          <span className="rulePattern">{item.domain_pattern}</span>
-          {item.save_dir_label && <small>{item.save_dir_label}{item.directory_authorized === false && text("folderReauthorize")}</small>}
+      : items.length === 0 ? <p className="mutedSmall">{text("domainsEmpty")}</p> : <div className="ruleList catCardList">{items.map(item => <div className="ruleRow catRuleCard" key={item.id}>
+        <span className={"catRuleIcon " + (item.directory_authorized === false ? "tileTone-bad" : "tileTone-blue")}><Globe2 /></span>
+        <div className="ruleMeta"><div className="ruleTitle"><strong>{item.name}</strong><span className={"ruleBuiltin" + (item.enabled ? " catDirPill" : "")}>{item.enabled ? text("enabled") : text("disabled")}</span>{item.directory_authorized === false && <span className="ruleBuiltin catWarnPill">{text("folderReauthorize").replace(/^\s*·\s*/, "")}</span>}</div>
+          <span className="rulePattern">{item.domain_pattern}{item.save_dir_label ? ` · ${item.save_dir_label}` : ""}</span>
         </div>
-        <div className="ruleControls"><button type="button" className="icon" aria-label={text("editDomainName", { name: item.name })} disabled={busy} onClick={() => setDraft(item)}><Pencil /></button>
-          <button type="button" className="icon" aria-label={text("deleteDomainName", { name: item.name })} disabled={busy} onClick={() => setDeleting(item)}><Trash2 /></button></div>
+        <div className="ruleControls"><button type="button" className="icon catActBtn" aria-label={text("editDomainName", { name: item.name })} disabled={busy} onClick={() => setDraft(item)}><Pencil /></button>
+          <button type="button" className="icon catActBtn catDelBtn" aria-label={text("deleteDomainName", { name: item.name })} disabled={busy} onClick={() => setDeleting(item)}><Trash2 /></button></div>
       </div>)}</div>}
     {deleting && <div className="confirmStrip" role="group" aria-label={text("confirmDeleteDomain")}>
       <span>{text("deleteDomainPrompt", { name: deleting.name })}</span><div className="tools"><button type="button" disabled={busy} onClick={() => setDeleting(undefined)}>{text("cancel")}</button>
         <button type="button" className="dangerCompact" disabled={busy} onClick={remove}>{text("confirmDelete")}</button></div>
     </div>}
-    {!!items?.length && <div className="ruleForm">
-      <label className="field">{text("testLink")}<input type="url" inputMode="url" autoCapitalize="none" value={testUrl} onChange={e => { setTestUrl(e.target.value); setResult(""); }} /></label>
-      <button type="button" disabled={busy || !testUrl.trim()} onClick={test}>{text("testDomain")}</button>
-      {result && <p className="mutedSmall" role="status">{result}</p>}
+    {!!items?.length && <div className="catTestCard">
+      <label className="field">{text("testLink")}
+        <div className="catTestRow">
+          <input type="url" inputMode="url" autoCapitalize="none" value={testUrl} onChange={e => { setTestUrl(e.target.value); setResult(""); }} />
+          <button type="button" className="primary catTestBtn" disabled={busy || !testUrl.trim()} onClick={test}>{text("testDomain")}</button>
+        </div>
+      </label>
+      {result && <p className="catTestResult" role="status">{result}</p>}
     </div>}
     {error && <p className="error" role="alert">{error}</p>}
   </div>;
