@@ -10,6 +10,8 @@
   "selection.count": "已选 {count} / {visible} 项",
   "selection.priorityAria": "队列优先级",
   "selection.priority": "优先级",
+  "selection.tagAria": "批量设置标签",
+  "selection.tag": "标签",
   "selection.deselectAll": "取消全选",
   "selection.selectVisible": "全选可见",
   "selection.close": "结束多选",

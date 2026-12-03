@@ -63,17 +63,36 @@ export function collectMediaItems(tasks: readonly DownloadTask[]): MediaLibraryI
   return items;
 }
 
+function mediaTaskHost(url?: string): string {
+  if (!url) return "";
+  try { return new URL(url).hostname.toLowerCase(); } catch { return ""; }
+}
+
+export function filterMediaItems(
+  items: readonly MediaLibraryItem[],
+  query: string
+): MediaLibraryItem[];
 export function filterMediaItems(
   items: readonly MediaLibraryItem[],
   filter: MediaFilter,
   query: string
+): MediaLibraryItem[];
+export function filterMediaItems(
+  items: readonly MediaLibraryItem[],
+  filterOrQuery: MediaFilter | string,
+  maybeQuery?: string
 ): MediaLibraryItem[] {
+  const hasFilter = maybeQuery !== undefined;
+  const filter: MediaFilter = hasFilter ? (filterOrQuery as MediaFilter) : "all";
+  const query = hasFilter ? maybeQuery : filterOrQuery;
   const needle = query.trim().toLowerCase();
   return items.filter(item => {
     if (filter !== "all" && item.kind !== filter) return false;
     if (!needle) return true;
     return item.task.file_name.toLowerCase().includes(needle)
       || (item.task.fileRelative || "").toLowerCase().includes(needle)
+      || mediaTaskHost(item.task.url).includes(needle)
+      || mediaTaskHost(item.task.final_url).includes(needle)
       || (item.task.media?.format_label || "").toLowerCase().includes(needle)
       || (item.task.media?.extractor || "").toLowerCase().includes(needle)
       || item.ext.toLowerCase().includes(needle);

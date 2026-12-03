@@ -654,11 +654,225 @@
   border: 1px solid var(--line);
 }
 
+/* ===== QuickSpeedSheet ===== */
+.wsQuickSpeedSheet .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wsQuickSpeedBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.wsQuickSpeedErrorBox {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.wsQuickSection {
+  display: grid;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.wsQuickSectionHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+.wsQuickSectionHead h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wsQuickSectionIcon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--blue);
+}
+.wsQuickSectionIcon svg { width: 14px; height: 14px; }
+.wsQuickSectionIcon.isBlue { background: var(--blueSoft); color: var(--blue); }
+.wsQuickSectionIcon.isAmber { background: var(--amberSoft); color: var(--amber); }
+.wsQuickSectionIcon.isIndigo { background: var(--indigoSoft); color: var(--indigo); }
+.wsSpeedPresetGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.wsSpeedChip {
+  min-height: 38px;
+  padding: 6px 8px;
+  gap: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 130ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.wsSpeedChip:not(:disabled):active { transform: scale(0.96); }
+.wsSpeedChip.isActive {
+  background: var(--blueSoft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.wsSpeedChipCheck { width: 13px; height: 13px; flex-shrink: 0; }
+.wsQuickCustomField { gap: 8px; }
+.wsQuickCustomRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.wsQuickCustomRow input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.wsQuickApplyBtn {
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 9px;
+}
+.wsConcurrentRow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.wsConcurrentPill {
+  min-height: 38px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: transform 130ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.wsConcurrentPill:not(:disabled):active { transform: scale(0.95); }
+.wsConcurrentPill.isActive {
+  background: var(--blueSoft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+@media (max-width: 340px) {
+  .wsSpeedPresetGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wsConcurrentPill { font-size: 12px; padding: 6px 2px; }
+}
+
+/* ===== BatchTagSheet ===== */
+.wsBatchTagSheet .sheetBody {
+  grid-template-columns: minmax(0, 1fr);
+  grid-gap: 10px;
+}
+.wsBatchTagSection {
+  display: grid;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.wsBatchTagChips {
+  gap: 7px;
+}
+.wsBatchTagChip {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  gap: 6px;
+  border-radius: 9px;
+  transition: transform 130ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.wsBatchTagChip:not(:disabled):active { transform: scale(0.96); }
+.wsBatchTagChip.isPartial {
+  border-style: dashed;
+  border-color: var(--amber);
+  background: var(--amberSoft);
+  color: var(--amber);
+  font-weight: 600;
+}
+.wsTagStateIcon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.wsTagPartialBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.wsBatchTagCreator {
+  display: grid;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.wsBatchTagCreator .field input {
+  background: var(--surface);
+  color: var(--ink);
+  min-height: 40px;
+}
+.wsBatchTagCreator .tagColorOptions {
+  margin-bottom: 0;
+}
+.wsBatchTagCreatorActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.wsBatchTagCreatorActions button {
+  min-height: 36px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  border-radius: 9px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .search.wsSearch,
   .toast.wsToast,
   .selectBar,
   .wsBatchTile,
+  .wsSpeedChip,
+  .wsConcurrentPill,
+  .wsBatchTagChip,
   .queuePrioritySheet .queuePriorityTile,
   .selectActions button,
   .progress i,

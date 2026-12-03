@@ -85,6 +85,8 @@ export function MobilePlayerView({
   const [subtitleAppearance, setSubtitleAppearance] = useState(loadSubtitleAppearance);
   const [skipConfig, setSkipConfig] = useState<SkipIntroOutroConfig>(() => loadSkipConfig());
   const [chapterMatch, setChapterMatch] = useState<ChapterMatch | null>(null);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
   const [toast, setToast] = useState<{ text: string; priority: boolean } | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -100,6 +102,9 @@ export function MobilePlayerView({
   const nativeSeekSequence = useRef(0);
   const nativePlaySequence = useRef(0);
   const endedHandledRef = useRef(false);
+  const abLoopRef = useRef<{ a: number | null; b: number | null }>({ a: null, b: null });
+  abLoopRef.current = { a: loopA, b: loopB };
+  const abLastJumpRef = useRef(0);
   const backendRef = useRef<"loading" | "native" | "html5">("loading");
   const capturingFrame = useRef(false);
   const { notice, clearNotice, stopOutro, undoIntro, finishOutro, observePlayback } =
@@ -219,6 +224,15 @@ export function MobilePlayerView({
   const handleEndedCommon = useCallback(() => {
     const state = playback.current;
     if (!state.ready || state.pauseRequested || state.dragging || endedHandledRef.current) return;
+    const { a, b } = abLoopRef.current;
+    if (a !== null && b !== null) {
+      endedHandledRef.current = false;
+      abLastJumpRef.current = performance.now();
+      seekToSeconds(a);
+      if (backendRef.current === "native") void nativePlayerPlay().catch(() => {});
+      else void mediaRef.current?.play().catch(() => {});
+      return;
+    }
     endedHandledRef.current = true;
     state.running = false;
     clearNotice();
@@ -254,6 +268,14 @@ export function MobilePlayerView({
 
   function updateProgress(nowSec: number, durSec: number) {
     if (durSec > 0 && Math.floor(nowSec) % 5 === 0) recordPosition(nowSec, durSec);
+    const { a, b } = abLoopRef.current;
+    if (a !== null && b !== null && !playback.current.dragging && !playback.current.pauseRequested) {
+      if (nowSec >= b - 0.08 && performance.now() - abLastJumpRef.current > 350) {
+        abLastJumpRef.current = performance.now();
+        seekToSeconds(a);
+      }
+      return;
+    }
     if (!canAutoSkip()) return;
     observePlayback(nowSec, durSec, resolvedSkip, seekToSeconds, () => {
       const nextIdx = computeNextIndex(currentIndex, queue.length, playMode, 1);
@@ -330,6 +352,7 @@ export function MobilePlayerView({
     setPlaying(false); setCurrentTime(0); setDuration(0); setNativeSeeking(false);
     setNativeResuming(false);
     setChapterMatch(null); setVolumeOpen(false); setScreenLocked(false); setDraggingTime(null);
+    setLoopA(null); setLoopB(null); abLastJumpRef.current = 0;
     restoredPosRef.current = false; endedHandledRef.current = false;
   }, [clearNotice, currentKey, current.file_name, downloadPreview]);
   useLayoutEffect(() => { if (drawer) stopOutro(true); }, [drawer, stopOutro]);
@@ -500,6 +523,39 @@ export function MobilePlayerView({
     showToast(next === "cover" ? mediaText("player.fitFill") : mediaText("player.fitContain"));
   } : undefined;
 
+  const clearAbLoop = useCallback(() => {
+    setLoopA(null);
+    setLoopB(null);
+    abLastJumpRef.current = 0;
+    showToast(mediaText("player.abCleared"));
+  }, [showToast]);
+
+  const toggleAbLoop = useCallback(() => {
+    if (duration <= 0) return;
+    const now = Math.max(0, Math.min(duration, draggingTime ?? currentTime));
+    if (loopA === null) {
+      setLoopA(now);
+      setLoopB(null);
+      showToast(mediaText("player.abSetA", { time: formatPlayerTime(now) }));
+      return;
+    }
+    if (loopB === null) {
+      if (Math.abs(now - loopA) < 0.5) {
+        showToast(mediaText("player.abTooShort"), true);
+        return;
+      }
+      const start = Math.min(loopA, now);
+      const end = Math.max(loopA, now);
+      setLoopA(start);
+      setLoopB(end);
+      abLastJumpRef.current = performance.now();
+      seekToSeconds(start);
+      showToast(mediaText("player.abActive", { a: formatPlayerTime(start), b: formatPlayerTime(end) }));
+      return;
+    }
+    clearAbLoop();
+  }, [duration, draggingTime, currentTime, loopA, loopB, seekToSeconds, showToast, clearAbLoop]);
+
   const enterPip = useCallback(() => {
     clearNotice();
     setDrawer(null); setVolumeOpen(false); setScreenLocked(false);
@@ -574,8 +630,11 @@ export function MobilePlayerView({
         muted={muted} volumePct={volumePct} volumeOpen={volumeOpen}
         isFullscreen={isFullscreen} isLandscape={landscapeLayout}
         hasActiveSub={!!activeSubId} skipEnabled={skipConfig.enabled} fit={fit}
+        loopA={loopA} loopB={loopB}
         activeDrawer={drawer} drawerOrigin={drawerOrigin}
         onToggleFit={toggleFit}
+        onToggleAbLoop={toggleAbLoop}
+        onClearAbLoop={clearAbLoop}
         onOpenDrawer={toggleDrawer}
         onStartDrag={startScrubbing} onDragTime={updateScrubbing}
         onCommitTime={value => { seekManually(value); updateScrubbing(null); }}

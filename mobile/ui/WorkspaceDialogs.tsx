@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Archive, CheckCheck, ChevronRight, Eraser, FileJson, FileText, Laptop, Link2, LoaderCircle, Pause, Play, Trash2,
+  AlertTriangle, Archive, CheckCheck, ChevronRight, Eraser, FileJson, FileText, Gauge, Laptop, Link2, LoaderCircle, Pause, Play, Trash2,
 } from "lucide-react";
 import type { DownloadTask } from "./bridge";
 import { Sheet } from "./Sheet";
@@ -38,6 +38,7 @@ export interface BatchActionsDialogProps {
   completedCount: number;
   working: boolean;
   close: () => void;
+  onQuickSpeed: () => void;
   onLanDrop: () => void;
   onExportAll: () => void;
   onExportSelected: () => void;
@@ -54,6 +55,7 @@ export function BatchActionsDialog({
   completedCount,
   working,
   close,
+  onQuickSpeed,
   onLanDrop,
   onExportAll,
   onExportSelected,
@@ -62,6 +64,7 @@ export function BatchActionsDialog({
   onClearCompleted,
 }: BatchActionsDialogProps) {
   const t = useWorkspaceText();
+  const quickSpeedLabel = t("quickSpeedTile");
   const lanLabel = t("lanDrop");
   const exportAllLabel = t("exportAll", { count: totalCount });
   const exportSelectedLabel = t("exportSelected", { count: selectedCount });
@@ -100,6 +103,20 @@ export function BatchActionsDialog({
               <span className="mbActionItemIcon wsToneIndigo" aria-hidden="true"><Link2 /></span>
               <strong>{exportAllLabel}</strong>
               <small className="wsTileHint">{t("batchExportAllHint")}</small>
+            </button>
+            <button
+              type="button"
+              className="mbActionItem mbActionTile sortItem wsBatchTile wsBatchTileWide"
+              aria-label={quickSpeedLabel}
+              disabled={working}
+              onClick={() => { close(); onQuickSpeed(); }}
+            >
+              <span className="mbActionItemIcon wsToneAmber" aria-hidden="true"><Gauge /></span>
+              <span className="wsWideTileText">
+                <strong>{quickSpeedLabel}</strong>
+                <small className="wsTileHint">{t("batchQuickSpeedHint")}</small>
+              </span>
+              <ChevronRight className="mbActionChevron" aria-hidden="true" />
             </button>
             {selectedCount > 0 && (
               <button

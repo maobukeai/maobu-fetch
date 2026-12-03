@@ -200,7 +200,7 @@ export function MediaLibraryView({
 
   return <section className="mlRoot" aria-label={viewText("library.title")}>
     <div className="mlBar">
-      <div className="mlSearch">
+      <div className={"mlSearch mediaSearch" + (query.trim() ? " hasQuery" : "")}>
         <Search size={15} />
         <input
           value={query}
@@ -208,6 +208,11 @@ export function MediaLibraryView({
           placeholder={viewText("library.searchHint")}
           aria-label={viewText("library.search")}
         />
+        {query.trim() && (
+          <span className="mlSearchCount num" aria-live="polite">
+            {viewText("library.searchMatches", { count: visible.length })}
+          </span>
+        )}
         {query && (
           <button type="button" className="icon searchClear" aria-label={viewText("library.clearSearch")} onClick={() => setQuery("")}>
             <X size={14} />
@@ -242,7 +247,7 @@ export function MediaLibraryView({
       />
     </div>
 
-    <div className="mlSortBar">
+    <div className="mlSortBar mediaSort">
       <span className="mlSortMeta num">
         <ArrowUpDown size={12} aria-hidden="true" />
         <span>{viewText("library.summaryCount", { count: visible.length })}</span>

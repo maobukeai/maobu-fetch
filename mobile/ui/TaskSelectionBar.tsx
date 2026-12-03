@@ -19,11 +19,12 @@ interface TaskSelectionBarProps {
   onExport: () => void;
   onRemove: () => void;
   onPriority: () => void;
+  onTag: () => void;
 }
 
 export function TaskSelectionBar({
   count, visibleCount, allSelected, working, canPause, canResume, canPrioritize,
-  resumeMode = "continue", onToggleAll, onClose, onPause, onResume, onSendToDesktop, onExport, onRemove, onPriority,
+  resumeMode = "continue", onToggleAll, onClose, onPause, onResume, onSendToDesktop, onExport, onRemove, onPriority, onTag,
 }: TaskSelectionBarProps) {
   const text = useTaskText();
   const historyText = useHistoryRedownloadText();
@@ -44,6 +45,15 @@ export function TaskSelectionBar({
           onClick={onPriority}
         >
           {text("selection.priority")}
+        </button>
+        <button
+          type="button"
+          className="textBtn compactBtn"
+          aria-label={text("selection.tagAria")}
+          disabled={working || !count}
+          onClick={onTag}
+        >
+          {text("selection.tag")}
         </button>
         <button
           type="button"

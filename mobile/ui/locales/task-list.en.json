@@ -10,6 +10,8 @@
   "selection.count": "{count} of {visible} selected",
   "selection.priorityAria": "Queue priority",
   "selection.priority": "Priority",
+  "selection.tagAria": "Batch edit tags",
+  "selection.tag": "Tags",
   "selection.deselectAll": "Deselect all",
   "selection.selectVisible": "Select visible",
   "selection.close": "Exit selection",

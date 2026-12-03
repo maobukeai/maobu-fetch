@@ -127,6 +127,35 @@ equal(filterMediaItems(collected, "all", "番剧").map(i => i.task.id), ["v1"], 
 equal(filterMediaItems(collected, "all", "bilibili").map(i => i.task.id), ["v1"], "search extractor");
 equal(filterMediaItems(collected, "all", "flac").map(i => i.task.id), ["a1"], "search ext");
 
+const hostItems = collectMediaItems([
+  mockTask({
+    id: "h-video",
+    file_name: "Demo_Cut.MP4",
+    url: "https://CDN.BiliVideo.com/media/demo.mp4",
+    final_url: "https://edge-01.akamaized.net/stream/demo.mp4",
+    completed_at: 3000,
+  }),
+  mockTask({
+    id: "h-img",
+    file_name: "Snapshot.PNG",
+    url: "https://images.unsplash.com/photo-123.png",
+    completed_at: 2000,
+  }),
+  mockTask({
+    id: "h-invalid",
+    file_name: "local-track.mp3",
+    url: "not a valid url",
+    completed_at: 1000,
+  }),
+]);
+equal(filterMediaItems(hostItems, "").map(i => i.task.id), ["h-video", "h-img", "h-invalid"], "2-arg empty query returns all");
+equal(filterMediaItems(hostItems, "  demo_cut ").map(i => i.task.id), ["h-video"], "2-arg case-insensitive filename search");
+equal(filterMediaItems(hostItems, "bilivideo.COM").map(i => i.task.id), ["h-video"], "2-arg case-insensitive url host search");
+equal(filterMediaItems(hostItems, "AKAMAIZED.net").map(i => i.task.id), ["h-video"], "2-arg case-insensitive final_url host search");
+equal(filterMediaItems(hostItems, "unsplash").map(i => i.task.id), ["h-img"], "2-arg host filter matches image item");
+equal(filterMediaItems(hostItems, "audio", "local-track").map(i => i.task.id), ["h-invalid"], "3-arg handles invalid URL without throwing");
+equal(filterMediaItems(hostItems, "image", "bilivideo").map(i => i.task.id), [], "3-arg respects media kind filter alongside host query");
+
 const torrent = mockTask({
   id: "bt-library", task_kind: "bt", file_name: "合辑.mp4",
   bt_meta: { metadata_ready: true, info_hash: "a".repeat(40), selected_files: [1, 3, 4] },

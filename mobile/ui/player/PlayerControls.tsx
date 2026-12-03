@@ -2,8 +2,8 @@ import type { CSSProperties } from "react";
 import { useMediaText } from "../media-text";
 import {
   ArrowLeft, Captions, Ellipsis, FastForward, ListVideo, Lock, Maximize2,
-  Minimize2, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward,
-  Unlock, Volume2, VolumeX,
+  Minimize2, Pause, PictureInPicture2, Play, Repeat, RotateCcw, RotateCw, SkipBack, SkipForward,
+  Unlock, Volume2, VolumeX, X,
 } from "lucide-react";
 import type { PlayerItem } from "./local-videos";
 import { bytes } from "../model";
@@ -94,9 +94,13 @@ export function PlayerBottomBar({
   hasActiveSub,
   skipEnabled,
   fit,
+  loopA = null,
+  loopB = null,
   activeDrawer,
   drawerOrigin = "dock",
   onToggleFit,
+  onToggleAbLoop,
+  onClearAbLoop,
   onOpenDrawer,
   onStartDrag,
   onDragTime,
@@ -126,9 +130,13 @@ export function PlayerBottomBar({
   hasActiveSub: boolean;
   skipEnabled: boolean;
   fit: NativeFitMode;
+  loopA?: number | null;
+  loopB?: number | null;
   activeDrawer?: PlayerDrawer;
   drawerOrigin?: PopoverOrigin;
   onToggleFit?: () => void;
+  onToggleAbLoop?: () => void;
+  onClearAbLoop?: () => void;
   onOpenDrawer: (drawer: PlayerDrawer, origin?: PopoverOrigin) => void;
   onStartDrag: () => void;
   onDragTime: (time: number) => void;
@@ -146,6 +154,9 @@ export function PlayerBottomBar({
   const viewText = useMediaText();
   const effectiveVol = muted ? 0 : volumePct;
   const seekPct = duration > 0 ? Math.max(0, Math.min(100, (Math.min(shownTime, duration) / duration) * 100)) : 0;
+  const loopAPct = loopA !== null && duration > 0 ? Math.max(0, Math.min(100, (loopA / duration) * 100)) : null;
+  const loopBPct = loopB !== null && duration > 0 ? Math.max(0, Math.min(100, (loopB / duration) * 100)) : null;
+  const abState: "idle" | "pending" | "active" = loopA === null ? "idle" : loopB === null ? "pending" : "active";
   const pillCls = (key: Exclude<PlayerDrawer, null>, active = false) =>
     `mpPill${active ? " isActive" : ""}${activeDrawer === key && drawerOrigin === "dock" ? " isPopOpen" : ""}`;
 
@@ -158,6 +169,19 @@ export function PlayerBottomBar({
         >
           {formatPlayerTime(draggingTime)}
         </span>
+      )}
+      {loopAPct !== null && loopBPct !== null && (
+        <span
+          className="mpLoopRange"
+          aria-hidden="true"
+          style={{ left: `${loopAPct}%`, width: `${Math.max(1, loopBPct - loopAPct)}%` }}
+        />
+      )}
+      {loopAPct !== null && (
+        <span className="mpLoopMarker isA" aria-hidden="true" style={{ left: `${loopAPct}%` }} />
+      )}
+      {loopBPct !== null && (
+        <span className="mpLoopMarker isB" aria-hidden="true" style={{ left: `${loopBPct}%` }} />
       )}
       <input
         type="range"
@@ -215,6 +239,21 @@ export function PlayerBottomBar({
         <FastForward size={14} />
         <span>{viewText("player.skipShort")}</span>
       </button>
+      {onToggleAbLoop && (
+        <button
+          type="button"
+          className={`mpPill mpAbPill${abState === "active" ? " isActive isAbActive" : abState === "pending" ? " isAbPending" : ""}`}
+          aria-label={viewText(
+            abState === "idle" ? "player.abSetALabel" : abState === "pending" ? "player.abSetBLabel" : "player.abClearLabel"
+          )}
+          aria-pressed={abState === "active" ? true : abState === "pending" ? "mixed" : false}
+          disabled={duration <= 0}
+          onClick={onToggleAbLoop}
+        >
+          <Repeat size={13} />
+          <span>{viewText(abState === "pending" ? "player.abPending" : "player.abShort")}</span>
+        </button>
+      )}
       <button
         type="button"
         className={`mpPill${volumePct > 100 && !muted ? " isActive" : ""}${volumeOpen ? " isPopOpen" : ""}`}
@@ -278,6 +317,26 @@ export function PlayerBottomBar({
     )}
 
     <footer className="mpDock" onClick={event => event.stopPropagation()}>
+      {loopA !== null && draggingTime === null && (
+        <div className={`mpAbBadge${loopB !== null ? " isActive" : " isPending"}`} role="status">
+          <Repeat size={12} aria-hidden="true" />
+          <span className="mpAbBadgeText">
+            {loopB !== null
+              ? viewText("player.abBadgeActive", { a: formatPlayerTime(loopA), b: formatPlayerTime(loopB) })
+              : viewText("player.abBadgePending", { a: formatPlayerTime(loopA) })}
+          </span>
+          {onClearAbLoop && (
+            <button
+              type="button"
+              className="mpAbBadgeClear"
+              aria-label={viewText("player.abClearLabel")}
+              onClick={onClearAbLoop}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
       <div className="mpSeekWrap">
         <span className="mpTime">{formatPlayerTime(shownTime)}</span>
         {seekBar}
