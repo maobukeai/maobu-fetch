@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { ArrowDownToLine, ClipboardPaste, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownToLine, CheckCircle2, ClipboardPaste, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck,
+} from "lucide-react";
 import {
   call, message,
   type LanDropPullResult, type LanDropPushResult, type LanDropScanResult, type LanDropTarget,
@@ -34,6 +36,29 @@ export function validateLanDropInput(addr: string, key: string): string | null {
   return null;
 }
 
+export function parseLanDropUriLocal(raw: string): { target?: LanDropTarget; error?: string } | null {
+  try {
+    const u = new URL(raw.trim());
+    if (
+      u.protocol !== "maobu-lan:"
+      || u.hostname.toLowerCase() !== "v1"
+      || u.port
+      || u.username
+      || u.password
+      || (u.pathname !== "" && u.pathname !== "/")
+    ) {
+      return null;
+    }
+    const parsedAddr = u.searchParams.get("addr") || "";
+    const parsedKey = u.searchParams.get("k") || "";
+    const issue = validateLanDropInput(parsedAddr, parsedKey);
+    if (issue) return { error: issue };
+    return { target: { addr: parsedAddr.trim(), key: parsedKey.trim() } };
+  } catch {
+    return null;
+  }
+}
+
 function buildLanUri(addr: string, key: string): string {
   return `maobu-lan://v1?addr=${encodeURIComponent(addr.trim())}&k=${encodeURIComponent(key.trim())}`;
 }
@@ -60,6 +85,9 @@ export function LanDropSheet({
   const [notice, setNotice] = useState("");
   const [pulled, setPulled] = useState<LanDropPullResult | null>(null);
 
+  const extractedLinks = useMemo(() => links(sendText), [sendText]);
+  const targetReady = validateLanDropInput(addr, key) === null;
+
   async function applyUri(raw: string): Promise<LanDropTarget | null> {
     const trimmed = raw.trim();
     if (!trimmed) return null;
@@ -67,6 +95,8 @@ export function LanDropSheet({
     try {
       const parsed = await call<LanDropTarget>("lan_drop_parse_uri", { uri: trimmed });
       if (parsed?.addr && parsed?.key) {
+        const issue = validateLanDropInput(parsed.addr, parsed.key);
+        if (issue) { setError(issue); return null; }
         setAddr(parsed.addr);
         setKey(parsed.key);
         setNotice(workspaceText("lan.targetReady"));
@@ -74,19 +104,14 @@ export function LanDropSheet({
       }
       throw new Error(workspaceText("lan.cannotRecognize"));
     } catch (e) {
-      // Fallback local URI parsing for clear user feedback even before native parses.
-      try {
-        const u = new URL(trimmed);
-        if (u.protocol === "maobu-lan:") {
-          const parsedAddr = u.searchParams.get("addr") || "";
-          const parsedKey = u.searchParams.get("k") || "";
-          const issue = validateLanDropInput(parsedAddr, parsedKey);
-          if (issue) { setError(issue); return null; }
-          setAddr(parsedAddr); setKey(parsedKey);
-          setNotice(workspaceText("lan.targetReady"));
-          return { addr: parsedAddr, key: parsedKey };
-        }
-      } catch { /* Fall through to error message. */ }
+      const fallback = parseLanDropUriLocal(trimmed);
+      if (fallback?.error) { setError(fallback.error); return null; }
+      if (fallback?.target) {
+        setAddr(fallback.target.addr);
+        setKey(fallback.target.key);
+        setNotice(workspaceText("lan.targetReady"));
+        return fallback.target;
+      }
       setError(message(e));
       return null;
     }
@@ -108,8 +133,18 @@ export function LanDropSheet({
       const res = await call<LanDropScanResult>("lan_drop_scan_qr");
       if (!res?.uri || res.cancelled) return;
       const target = await applyUri(res.uri);
-      if (target && tab === "receive") {
+      if (!target) return;
+      if (tab === "receive") {
         await pullFromDesktop(target.addr, target.key);
+        return;
+      }
+      const outgoing = links(sendText);
+      if (outgoing.length > 0 && outgoing.length <= 30) {
+        await pushToDesktop(target.addr, target.key, outgoing);
+      } else if (outgoing.length > 30) {
+        setError(workspaceText("lan.tooMany"));
+      } else {
+        setNotice(workspaceText("lan.connectedReadySend", { addr: target.addr }));
       }
     } catch (e) {
       setError(message(e));
@@ -126,6 +161,27 @@ export function LanDropSheet({
       if (/^maobu-lan:\/\//i.test(clip)) { await applyUri(clip); return; }
       setError(workspaceText("lan.invalidClipboard"));
     } catch (e) { setError(message(e)); }
+  }
+
+  async function pasteSendClipboard() {
+    setError("");
+    try {
+      const clip = await call<string>("clipboard");
+      if (!clip || !clip.trim()) {
+        setNotice(workspaceText("lan.clipEmptyNotice"));
+        return;
+      }
+      const found = links(clip);
+      if (found.length > 0) {
+        setSendText(found.join("\n"));
+        setNotice(workspaceText("lan.pastedExtracted", { count: found.length }));
+      } else {
+        setSendText(clip);
+        setNotice("");
+      }
+    } catch (e) {
+      setError(message(e));
+    }
   }
 
   async function pullFromDesktop(targetAddr = addr, targetKey = key) {
@@ -145,84 +201,154 @@ export function LanDropSheet({
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
-  async function pushToDesktop() {
-    const issue = validateLanDropInput(addr, key);
+  async function pushToDesktop(targetAddr = addr, targetKey = key, outgoingOverride?: string[]) {
+    const issue = validateLanDropInput(targetAddr, targetKey);
     if (issue) { setError(issue); return; }
-    const outgoing = links(sendText);
+    const outgoing = outgoingOverride ?? links(sendText);
     if (!outgoing.length) { setError(workspaceText("lan.badLinks")); return; }
     if (outgoing.length > 30) { setError(workspaceText("lan.tooMany")); return; }
     setBusy(true); setError(""); setNotice("");
     try {
       const res = await call<LanDropPushResult>("lan_drop_push", {
-        uri: buildLanUri(addr, key), addr: addr.trim(), key: key.trim(),
+        uri: buildLanUri(targetAddr, targetKey), addr: targetAddr.trim(), key: targetKey.trim(),
         links: outgoing, device: "猫步手机端",
       });
       setNotice(workspaceText("lan.sent", { count: res?.accepted ?? outgoing.length, device: res?.device || workspaceText("lan.desktop") }));
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
-  return <Sheet variant="dialog" title={t("lan.title")} className="lanDropDialog" close={() => { if (!busy && !scanning) close(); }}>
-    <div className="lanConnBlock">
-      <div className="lanScanActions">
-        <button type="button" className="primary" disabled={busy || scanning} onClick={() => void scanQrCode()}>
-          {scanning ? <LoaderCircle className="spin" /> : <ScanLine />}
-          <span>{scanning ? t("lan.scanning") : t("lan.scanQr")}</span>
-        </button>
-        <button type="button" className="lanPasteBtn" disabled={busy || scanning} onClick={() => void pasteQrUri()}>
-          <ClipboardPaste />
-          <span>{t("lan.pasteQr")}</span>
-        </button>
-      </div>
-      <div className="lanFields">
-        <label className="field">{t("lan.address")}<input autoCapitalize="none" spellCheck={false} value={addr}
-          onChange={e => { setAddr(e.target.value); setError(""); }} placeholder={t("lan.addressExample")} /></label>
-        <label className="field">{t("lan.key")}<input autoCapitalize="none" spellCheck={false} value={key}
-          onChange={e => { setKey(e.target.value); setError(""); }} placeholder={t("lan.keyPlaceholder")} /></label>
-      </div>
-    </div>
-
-    <SegmentedSlider
-      variant="pill"
-      size="sm"
-      ariaLabel={t("lan.title")}
-      value={tab}
-      onChange={setTab}
-      options={[
-        { value: "receive", label: t("lan.tabReceive") },
-        { value: "send", label: t("lan.tabSend") },
-      ]}
-    />
-
-    {tab === "receive" ? (
-      <div className="lanTabPanel">
-        <button type="button" className="primary full" disabled={busy || !addr.trim() || !key.trim()} onClick={() => void pullFromDesktop()}>
-          {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}{t("lan.pull")}
-        </button>
-
-        {pulled && <section className="precheckBox" aria-label={t("lan.pulledGroup")}>
-          <div className="between">
-            <strong><Laptop size={15} /> {t("lan.pulledSummary", { device: pulled.device, count: pulled.links.length })}</strong>
-            <button type="button" className="miniBtn" onClick={() => onPullLinks(pulled.links, pulled.device)}>{t("lan.useLinks")}</button>
+  return (
+    <Sheet
+      variant="dialog"
+      title={t("lan.title")}
+      className="lanDropDialog"
+      close={() => { if (!busy && !scanning) close(); }}
+    >
+      <div className="lanConnBlock">
+        <div className="lanScanActions">
+          <button type="button" className="primary" disabled={busy || scanning} onClick={() => void scanQrCode()}>
+            {scanning ? <LoaderCircle className="spin" /> : <ScanLine />}
+            <span>{scanning ? t("lan.scanning") : t("lan.scanQr")}</span>
+          </button>
+          <button type="button" className="lanPasteBtn" disabled={busy || scanning} onClick={() => void pasteQrUri()}>
+            <ClipboardPaste />
+            <span>{t("lan.pasteQr")}</span>
+          </button>
+        </div>
+        {targetReady && (
+          <div className="lanConnectedBanner" role="status">
+            <CheckCircle2 size={14} aria-hidden="true" />
+            <span>{t("lan.connectedBadge", { addr: addr.trim() })}</span>
           </div>
-          <div className="lanLinksList">{pulled.links.slice(0, 5).map((u, i) => <small key={i} className="lanLinkItem">{u}</small>)}</div>
-        </section>}
-      </div>
-    ) : (
-      <div className="lanTabPanel">
-        <label className="field">{t("lan.outgoingLinks")}<textarea rows={3} autoCapitalize="none" spellCheck={false} value={sendText}
-          onChange={e => { setSendText(e.target.value); setError(""); }} placeholder={t("lan.linkPlaceholder")} /></label>
-        <div className="lanSendActions">
-          <button type="button" disabled={busy} onClick={() => void call<string>("clipboard").then(v => {
-            if (v) setSendText(v); else setNotice(workspaceText("lan.clipEmptyNotice"));
-          }).catch(e => setError(message(e)))}><ClipboardPaste />{t("lan.pasteClipboard")}</button>
-          <button type="button" className="primary" disabled={busy || !addr.trim() || !key.trim() || !sendText.trim()} onClick={() => void pushToDesktop()}>
-            <Send />{t("lan.send")}</button>
+        )}
+        <div className="lanFields">
+          <label className="field">
+            {t("lan.address")}
+            <input
+              autoCapitalize="none"
+              spellCheck={false}
+              value={addr}
+              onChange={e => { setAddr(e.target.value); setError(""); }}
+              placeholder={t("lan.addressExample")}
+            />
+          </label>
+          <label className="field">
+            {t("lan.key")}
+            <input
+              autoCapitalize="none"
+              spellCheck={false}
+              value={key}
+              onChange={e => { setKey(e.target.value); setError(""); }}
+              placeholder={t("lan.keyPlaceholder")}
+            />
+          </label>
         </div>
       </div>
-    )}
 
-    {error && <p role="alert" className="error">{error}</p>}
-    {notice && <p role="status" className="notice">{notice}</p>}
-    <p className="lanFootnote"><ShieldCheck size={13} /><span>{t("lan.footnote")}</span></p>
-  </Sheet>;
+      <SegmentedSlider
+        variant="pill"
+        size="sm"
+        ariaLabel={t("lan.title")}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "receive", label: t("lan.tabReceive") },
+          { value: "send", label: t("lan.tabSend") },
+        ]}
+      />
+
+      {tab === "receive" ? (
+        <div className="lanTabPanel">
+          <button
+            type="button"
+            className="primary full"
+            disabled={busy || !addr.trim() || !key.trim()}
+            onClick={() => void pullFromDesktop()}
+          >
+            {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}
+            {t("lan.pull")}
+          </button>
+
+          {pulled && (
+            <section className="precheckBox" aria-label={t("lan.pulledGroup")}>
+              <div className="between">
+                <strong><Laptop size={15} /> {t("lan.pulledSummary", { device: pulled.device, count: pulled.links.length })}</strong>
+                <button type="button" className="miniBtn" onClick={() => onPullLinks(pulled.links, pulled.device)}>
+                  {t("lan.useLinks")}
+                </button>
+              </div>
+              <div className="lanLinksList">
+                {pulled.links.slice(0, 5).map((u, i) => <small key={i} className="lanLinkItem">{u}</small>)}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="lanTabPanel">
+          <div className="field">
+            <div className="lanSendHead">
+              <label htmlFor="lan-send-textarea">{t("lan.outgoingLinks")}</label>
+              {extractedLinks.length > 0 ? (
+                <span className={"lanCountBadge" + (extractedLinks.length > 30 ? " isWarn" : "")} role="status">
+                  {extractedLinks.length > 30
+                    ? t("lan.detectedTooMany", { count: extractedLinks.length })
+                    : t("lan.detectedLinks", { count: extractedLinks.length })}
+                </span>
+              ) : sendText.trim() ? (
+                <span className="lanCountBadge isWarn" role="status">{t("lan.noValidLinks")}</span>
+              ) : null}
+            </div>
+            <textarea
+              id="lan-send-textarea"
+              rows={3}
+              autoCapitalize="none"
+              spellCheck={false}
+              value={sendText}
+              onChange={e => { setSendText(e.target.value); setError(""); }}
+              placeholder={t("lan.linkPlaceholder")}
+            />
+          </div>
+          <div className="lanSendActions">
+            <button type="button" disabled={busy} onClick={() => void pasteSendClipboard()}>
+              <ClipboardPaste />
+              {t("lan.pasteClipboard")}
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !addr.trim() || !key.trim() || !sendText.trim()}
+              onClick={() => void pushToDesktop()}
+            >
+              {busy ? <LoaderCircle className="spin" /> : <Send />}
+              {t("lan.send")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="notice">{notice}</p>}
+      <p className="lanFootnote"><ShieldCheck size={13} /><span>{t("lan.footnote")}</span></p>
+    </Sheet>
+  );
 }

@@ -15,6 +15,8 @@
   "selection.close": "Exit selection",
   "selection.pause": "Pause",
   "selection.resume": "Resume",
+  "selection.sendToDesktop": "To PC",
+  "selection.sendToDesktopAria": "Send selected links to computer",
   "selection.exportLinks": "Export",
   "selection.exportLinksAria": "Export links",
   "selection.remove": "Remove",

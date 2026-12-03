@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, Layers, Link2, LoaderCircle,
+  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, KeyRound, Layers, Link2, LoaderCircle,
   SearchCheck, SlidersHorizontal, X,
 } from "lucide-react";
 import {
@@ -26,6 +26,7 @@ import { PageLinkSelection } from "./PageLinkSelection";
 import { canReadPageLinks, parsePageFileLinks, type PageFileLinks } from "./page-file-links";
 import { composerHeaders, mobilePriorities, sameComposerOrigin } from "./composer-options";
 import { ComposerError, useComposerText } from "./composer-text";
+import { extractSharePasscode } from "./share-passcode";
 import { nextPresetStart } from "./template-schedule";
 import { MOBILE_COMPLETION_OPTIONS, normalizeMobileCompletionAction, type MobileCompletionAction } from "./completion-action";
 import "./composer.css";
@@ -53,10 +54,16 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   waitingShares: number;
 }) {
   const tr = useComposerText();
-  const [text, setText] = useState(input.text || "");
+  const initialText = input.text || "";
+  const initialPrimaryUrl = links(initialText)[0] || "";
+  const initialDetectedCode = extractSharePasscode(initialText, initialPrimaryUrl);
+  const [text, setText] = useState(initialText);
   const [mode, setMode] = useState("auto");
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(initialDetectedCode);
+  const [autoDetectedCode, setAutoDetectedCode] = useState(initialDetectedCode);
+  const codeEditedManually = useRef(false);
+  const lastPrimaryUrlRef = useRef(initialPrimaryUrl);
   const [connections, setConnections] = useState("");
   const [priority, setPriority] = useState(0);
   const [btPaused, setBtPaused] = useState(false);
@@ -175,14 +182,44 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     setPendingConflictConfirmation(null);
     setPendingDiskConfirmation(null);
   }
+  function handleCodeChange(value: string) {
+    codeEditedManually.current = value.trim().length > 0;
+    setCode(value);
+  }
   function changeText(value: string, explicitLinks?: string[]) {
     resumeAfterLogin.current = false;
     media.reset();
     invalidatePrecheck();
-    if (urls[0] && !sameComposerOrigin(urls[0], (explicitLinks ?? links(value))[0])) {
+    const nextUrls = explicitLinks ?? links(value);
+    const prevPrimary = urls[0] || "";
+    const nextPrimary = nextUrls[0] || "";
+    if (prevPrimary && !sameComposerOrigin(prevPrimary, nextPrimary)) {
       setHeaderCookie("");
       setHeaderAuthorization("");
       setHeaderReferer("");
+    }
+    const detected = explicitLinks ? "" : extractSharePasscode(value, nextPrimary);
+    if (nextPrimary) {
+      const priorPrimary = lastPrimaryUrlRef.current;
+      const isPrefixOfPrior = Boolean(priorPrimary && priorPrimary.startsWith(nextPrimary));
+      const switchedLink = Boolean(priorPrimary && !isPrefixOfPrior && !nextPrimary.startsWith(priorPrimary));
+      if (!isPrefixOfPrior) lastPrimaryUrlRef.current = nextPrimary;
+      if (switchedLink) {
+        codeEditedManually.current = false;
+        setCode(detected);
+        setAutoDetectedCode(detected);
+      } else if (!codeEditedManually.current || !code.trim()) {
+        if (detected) {
+          setCode(detected);
+          setAutoDetectedCode(detected);
+        } else if (!codeEditedManually.current) {
+          setCode("");
+          setAutoDetectedCode("");
+        }
+      }
+    } else if (!codeEditedManually.current) {
+      setCode("");
+      setAutoDetectedCode("");
     }
     setText(value);
     setExactLinks(explicitLinks);
@@ -362,7 +399,10 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       } else {
         const kind = directFileKind(mode, url);
         const download = options(url, batch.length === 1);
-        await call("task_add", { url, ...download, kind, ...(kind === "http" ? {
+        const taskDownload = batch.length > 1
+          ? { ...download, filename: undefined, expected_checksum: undefined }
+          : download;
+        await call("task_add", { url, ...taskDownload, kind, ...(kind === "http" ? {
           use_domain_defaults: true, domain_completion_shown: batch.length === 1 ? domainDefaults?.mobile_completion_action : undefined,
           completion_action_explicit: completionOverride !== undefined, use_global_directory: useGlobalDirectory,
         } : {}) });
@@ -581,7 +621,25 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
           ids={media.episodes} select={media.setEpisodes} busy={busy}
           isX={provider === "X / Twitter"} resume={resumeAfterLogin.current} authorize={() => void work(confirmAccess)}
           preview={id => void work(() => chooseMedia(id))} />}
-        {isDrive && <label className="field">{tr("passcode")}<input value={code} onChange={e => setCode(e.target.value)} placeholder={tr("passcodeHint")} /></label>}
+        {isDrive && (
+          <div className="field composerPasscodeField">
+            <div className="composerPasscodeHead">
+              <label htmlFor="composer-passcode-input">{tr("passcode")}</label>
+              {Boolean(autoDetectedCode && code.trim() === autoDetectedCode) && (
+                <span className="composerAutoBadge" role="status">
+                  <KeyRound size={12} aria-hidden="true" />
+                  {tr("passcodeDetected")}
+                </span>
+              )}
+            </div>
+            <input
+              id="composer-passcode-input"
+              value={code}
+              onChange={e => handleCodeChange(e.target.value)}
+              placeholder={tr("passcodeHint")}
+            />
+          </div>
+        )}
         {allBt && btControls}
       </div>
       {!allBt && <details className={"composerAdvFold" + (activeTab === "adv" ? " isTabMode" : "")} open={advOpen}

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Bookmark, Copy } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Bookmark, Check, Copy, ShieldCheck } from "lucide-react";
 import type { DownloadTask } from "./bridge";
 import { bytes } from "./model";
 import { useTaskDetailText, type TaskDetailText } from "./task-detail-text";
@@ -44,6 +44,10 @@ function digestLabel(digest: string, detailText: TaskDetailText): string {
   return detailText("file.digest");
 }
 
+function normalizedDigest(raw?: string | null): string {
+  return (raw || "").trim().replace(/^(?:md5|sha-?1|sha-?256):/i, "").toLowerCase();
+}
+
 export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
   task: DownloadTask;
   busy: boolean;
@@ -51,22 +55,72 @@ export function TaskIntegrityRow({ task, busy, onVerify, onCopy }: {
   onCopy: (label: string, text: string) => void;
 }) {
   const detailText = useTaskDetailText();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
   if (task.task_kind === "bt") return null;
   const digest = task.checksum_sha256;
   const label = digest ? digestLabel(digest, detailText) : detailText("file.integrity");
   const verifying = task.status === "verifying";
   const verifiedOutput = task.status === "completed" || (task.status === "failed" && task.completed_at != null);
   if (!digest && !verifiedOutput && !verifying) return null;
-  return <div>
-    <dt>{label}</dt>
-    <dd className="factAction">
-      {digest && <>
-        <span className="hash">{digest}</span>
-        <button type="button" className="miniBtn" aria-label={detailText("detail.copyNamed", { label })} onClick={() => onCopy(label, digest)}><Copy />{detailText("detail.copy")}</button>
-      </>}
-      {(verifiedOutput || verifying) && <button type="button" className="miniBtn" disabled={busy || verifying} onClick={onVerify}>
-        {verifying ? detailText("file.verifying") : digest ? detailText("file.verifyAgain") : detailText("file.verify")}
-      </button>}
-    </dd>
-  </div>;
+
+  const expected = normalizedDigest(task.expected_checksum);
+  const matched = Boolean(digest && expected && normalizedDigest(digest) === expected);
+
+  function triggerCopy() {
+    if (!digest) return;
+    onCopy(label, digest);
+    setCopied(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  }
+
+  return (
+    <div className="checksumFactRow">
+      <dt className="checksumFactLabel">
+        <span>{label}</span>
+        {matched && (
+          <span className="checksumMatchBadge">
+            <ShieldCheck size={12} aria-hidden="true" />
+            {detailText("file.matched")}
+          </span>
+        )}
+      </dt>
+      <dd className="factAction checksumFactBody">
+        {digest && (
+          <button
+            type="button"
+            className="checksumDigestBox"
+            title={detailText("detail.copyNamed", { label })}
+            onClick={triggerCopy}
+          >
+            <span className="hash">{digest}</span>
+          </button>
+        )}
+        <div className="checksumFactActions">
+          {digest && (
+            <button
+              type="button"
+              className={"miniBtn" + (copied ? " isCopied" : "")}
+              aria-label={detailText("detail.copyNamed", { label })}
+              onClick={triggerCopy}
+            >
+              {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+              {copied ? detailText("detail.copied") : detailText("detail.copy")}
+            </button>
+          )}
+          {(verifiedOutput || verifying) && (
+            <button type="button" className="miniBtn" disabled={busy || verifying} onClick={onVerify}>
+              {verifying ? detailText("file.verifying") : digest ? detailText("file.verifyAgain") : detailText("file.verify")}
+            </button>
+          )}
+        </div>
+      </dd>
+    </div>
+  );
 }

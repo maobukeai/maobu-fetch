@@ -276,9 +276,50 @@ export function applyEvents(current: DownloadTask[], events: EngineEvent[]) {
   return Array.from(map.values());
 }
 
+const LINK_TOKEN_RE = /(?:https?:\/\/|magnet:\?|tg:\/\/(?:resolve|privatepost)\?)[^\s<>"'“”‘’《》，。；、！？：【】（）「」『』]+/gi;
+const TRAILING_PUNCTUATION_RE = /[.,;:!?，。；、！？：）】》」』’”'"`]+$/;
+const BARE_LINK_PREFIX_RE = /^(?:https?:\/\/|magnet:\?|tg:\/\/(?:resolve|privatepost)\?)$/i;
+
+function countOccurrences(text: string, target: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === target) count++;
+  }
+  return count;
+}
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let value = raw;
+  while (value.length > 0) {
+    const stripped = value.replace(TRAILING_PUNCTUATION_RE, "");
+    if (stripped !== value) {
+      value = stripped;
+      continue;
+    }
+    const last = value[value.length - 1];
+    if (last === ")" && countOccurrences(value, ")") > countOccurrences(value, "(")) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (last === "]" && countOccurrences(value, "]") > countOccurrences(value, "[")) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (last === "}" && countOccurrences(value, "}") > countOccurrences(value, "{")) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return value;
+}
+
 export function links(text: string) {
-  return [...new Set((text.match(/(?:https?:\/\/|magnet:\?|tg:\/\/(?:resolve|privatepost)\?)[^\s<>"“”《》，。；、【】]+/gi) || [])
-    .map(value => value.replace(/[，。；、！？：,;!）)】》」』’”]+$/u, "")))];
+  const matches = text.match(LINK_TOKEN_RE) || [];
+  const extracted = matches
+    .map(trimTrailingUrlPunctuation)
+    .filter(value => value.length > 0 && !BARE_LINK_PREFIX_RE.test(value));
+  return [...new Set(extracted)];
 }
 
 export function platform(url: string) {
@@ -294,15 +335,19 @@ export function platform(url: string) {
     if (/(^|\.)(x|twitter)\.com$/.test(host) && parsed.pathname.startsWith("/i/spaces/")) return "X Spaces";
   } catch { return ""; }
   const domain = (suffix: string) => host === suffix || host.endsWith("." + suffix);
-  if ((domain("x.com") || domain("twitter.com") || domain("t.co"))) return "X / Twitter";
+  if ([
+    "x.com", "twitter.com", "t.co",
+    "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com",
+  ].some(domain)) return "X / Twitter";
   if (domain("douyin.com") || domain("iesdouyin.com") || domain("douyinliving.com") || host === "webcast.amemv.com") return "抖音";
   if (domain("pan.quark.cn") || domain("drive.quark.cn")) return "quark";
   if (domain("pan.baidu.com") || domain("yun.baidu.com")) return "baidupan";
   if ((pikPakShare && (domain("mypikpak.com") || domain("mypikpak.net"))) || domain("pikpak.me")) return "pikpak";
-  if (["123pan.com", "123pan.cn", "123684.com", "123685.com", "123865.com", "123912.com", "123952.com"].some(domain)) return "pan123";
-  if (/(^|\.)lanzou[a-z]?\.com$/.test(host) || /(^|\.)lanzo[a-z]?\.com$/.test(host)) return "lanzou";
+  if (["123pan.com", "123pan.cn", "123592.com", "123684.com", "123685.com", "123865.com", "123912.com", "123952.com"].some(domain)) return "pan123";
+  if (domain("ilanzou.com") || /(^|\.)lanzou[a-z]?\.(?:com|cn|net)$/.test(host) || /(^|\.)lanzo[a-z]?\.(?:com|cn|net)$/.test(host)) return "lanzou";
   if (["bilibili.com", "b23.tv", "bili2233.cn", "youtube.com", "youtu.be", "tiktok.com", "kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com",
-    "xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com", "xhslink.cn", "ixigua.com", "instagram.com", "weibo.com", "weibo.cn", "t.cn", "vimeo.com", "facebook.com", "twitch.tv"
+    "xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com", "xhslink.cn", "ixigua.com", "instagram.com",
+    "video.weibo.com", "weibo.com", "weibo.cn", "t.cn", "vimeo.com", "facebook.com", "twitch.tv"
   ].some(domain)) return "网页媒体";
   return "";
 }

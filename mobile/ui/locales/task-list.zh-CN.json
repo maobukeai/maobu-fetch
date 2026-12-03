@@ -15,6 +15,8 @@
   "selection.close": "结束多选",
   "selection.pause": "暂停",
   "selection.resume": "继续",
+  "selection.sendToDesktop": "投递电脑",
+  "selection.sendToDesktopAria": "投递所选链接到电脑",
   "selection.exportLinks": "导出链接",
   "selection.exportLinksAria": "导出链接",
   "selection.remove": "移除",

@@ -67,11 +67,13 @@ export const DEFAULT_SITE_SESSIONS: SiteSession[] = [
   { key: "baidupan", name: "百度网盘", category: "drive", host: "pan.baidu.com", logged_in: false },
   { key: "quark", name: "夸克网盘", category: "drive", host: "pan.quark.cn", logged_in: false },
   { key: "pikpak", name: "PikPak", category: "drive", host: "mypikpak.com", logged_in: false },
+  { key: "pan123", name: "123云盘", category: "drive", host: "www.123684.com", logged_in: false },
 ];
 
 const SITE_LOGIN_URLS: Record<string, string> = {
   douyin: "https://www.douyin.com/",
   twitter: "https://x.com/i/flow/login",
+  x: "https://x.com/i/flow/login",
   bilibili: "https://www.bilibili.com/",
   youtube: "https://www.youtube.com/",
   weibo: "https://m.weibo.cn/",
@@ -81,6 +83,7 @@ const SITE_LOGIN_URLS: Record<string, string> = {
   baidupan: "https://pan.baidu.com/",
   quark: "https://pan.quark.cn/",
   pikpak: "https://mypikpak.com/",
+  pan123: "https://www.123684.com/",
 };
 
 export const BUILTIN_SPEED_PRESETS = [0, 512, 1024, 2048, 5120, 10240] as const;

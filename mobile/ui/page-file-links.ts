@@ -44,7 +44,7 @@ export function parsePageFileLinks(payload: { links?: unknown; truncated?: boole
     if (/^magnet:\?/i.test(raw)) {
       try {
         const parsed = new URL(raw);
-        if (parsed.searchParams.getAll("xt").some(value => /^urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})$/i.test(value))) {
+        if (parsed.searchParams.getAll("xt").some(value => /^urn:(?:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})|btmh:1220[a-f0-9]{64})$/i.test(value))) {
           links.push({ url: raw, name: "", host: "", type: "magnet" });
           seen.add(raw);
         }

@@ -92,7 +92,10 @@ function App() {
   const [copied, setCopied] = useState<Incoming>();
   const [detailView, setDetailView] = useState<{ id: string; confirmRestart?: boolean } | null>(null);
   const details = detailView?.id ?? "";
-  const setDetails = useCallback((id: string) => setDetailView(id ? { id } : null), []);
+  const setDetails = useCallback((id: string) => {
+    if (id) setToast("");
+    setDetailView(id ? { id } : null);
+  }, []);
   const [menuTaskId, setMenuTaskId] = useState("");
   const [search, setSearch] = useState(false); const [query, setQuery] = useState("");
   const [filterOpen, setFilterOpen] = useState(false); const [batchMenu, setBatchMenu] = useState(false);
@@ -534,6 +537,16 @@ function App() {
     } catch (e) { notify(message(e)); } finally { finishWork(); }
   }
 
+  async function sendSelectedToDesktop(ids: string[]) {
+    if (!ids.length || !beginWork()) return;
+    try {
+      const { text } = await loadTaskLinks(ids);
+      if (!text) { notify(workspaceText("noLinks")); return; }
+      closeSelection();
+      setLanDrop({ sendText: text });
+    } catch (e) { notify(message(e)); } finally { finishWork(); }
+  }
+
   async function handleTaskDownloadLink(id: string, destination: "clipboard" | "computer") {
     if (!beginWork()) return;
     try {
@@ -766,7 +779,8 @@ function App() {
         if (!historySelected) { void batch(toResume, "resume"); return; }
         setToast("");
         setHistoryRedownload(toRedownload.map(({ id, status, completed_at }) => ({ id, status, completed_at })));
-      }} onExport={() => void exportLinks(selectedIds)} onRemove={() => confirmRemove(selectedIds)} />
+      }} onSendToDesktop={() => void sendSelectedToDesktop(selectedIds)}
+      onExport={() => void exportLinks(selectedIds)} onRemove={() => confirmRemove(selectedIds)} />
       : <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); setMainTab(t); }}
       activeCount={activeTasks.length} mediaCount={completedMedia.length} />}
 
@@ -783,6 +797,7 @@ function App() {
       onOpenBtPreview={openBtPreview} onOpenHttpPreview={openHttpPreview}
       onOpenSettings={() => { setSettingsSub(null); setMainTab("settings"); }}
       onCopyLink={() => void handleTaskDownloadLink(chosen.id, "clipboard")} onSendToDesktop={() => void handleTaskDownloadLink(chosen.id, "computer")}
+      onNotify={notify}
       close={() => setDetails("")} remove={() => confirmRemove([chosen.id])} />}
     {menuTask && <TaskQuickMenu task={menuTask} close={() => setMenuTaskId("")} onDetail={() => setDetails(menuTask.id)}
       onAction={a => runTaskControl(menuTask.id, a)} onPlay={() => openPlayerFor(menuTask)} onViewImage={() => openViewerFor(menuTask)}

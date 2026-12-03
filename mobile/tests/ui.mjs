@@ -17,6 +17,7 @@ import { checkTaskProxy } from "./task-proxy-check.mjs";
 import { checkBtTaskFacts } from "./bt-task-facts.mjs";
 import { checkBtFileProgress } from "./bt-file-progress.mjs";
 import { checkHistoryRedownload } from "./history-redownload.mjs";
+import { checkMobileUpgrades } from "./mobile-upgrades.mjs";
 
 const assets = process.env.MAOBU_TEST_ANDROID_WEB_ASSETS
   || fileURLToPath(new URL("../app/build/generated/webAssets/", import.meta.url));
@@ -739,6 +740,10 @@ try {
         if (name === "task_rename") { ok({ id: a.id, file_name: a.file_name || a.new_filename }); return; }
         if (name === "lan_drop_parse_uri") {
           const parsed = new URL(a.uri);
+          if (parsed.protocol !== "maobu-lan:" || parsed.hostname.toLowerCase() !== "v1" || (parsed.pathname && parsed.pathname !== "/")) {
+            fail("无法识别此局域网二维码链接");
+            return;
+          }
           ok({ addr: parsed.searchParams.get("addr") || "", key: parsed.searchParams.get("k") || "" }); return;
         }
         if (name === "lan_drop_scan_qr") {
@@ -855,6 +860,13 @@ try {
         if (a.url?.includes("gallery")) {
           media.episodes = [];
           media.formats = [0, 1, 2].map(fid => ({ id: fid, height: 0, label: "图片 " + (fid + 1), kind: "image", group: "image-" + fid }));
+        }
+        if (a.url?.includes("BV1multiCourse15")) {
+          media.title = "测试课程合集（15 集）";
+          media.episodes = Array.from({ length: 15 }, (_, idx) => {
+            const epId = `course-${idx + 1}`;
+            return { id: epId, label: `P${idx + 1} 课程章节 ${idx + 1}`, current: epId === (a.episode || "course-1") };
+          });
         }
         if (a.url?.includes("/detail/portraitFixture")) {
           media.key = "portrait"; media.title = "竖屏公开视频"; media.episodes = [];
@@ -1078,7 +1090,7 @@ try {
   await clip(); await has("默认最高可用画质"); await click("开始下载"); await page.waitForSelector(".sheet", { hidden: true });
   assert.deepEqual(await lastFormats(), [["ep1", 0]]);
   await clip(); await click("画质与选集"); await has("测试剧集");
-  await page.select(".mediaGroup select", "1"); await click("全选"); await click("开始下载"); await has("已添加 2 个下载任务");
+  await page.click('.mediaGroup button[role="radio"][data-format-id="1"]'); await click("全选"); await click("开始下载"); await has("已添加 2 个下载任务");
   assert.deepEqual((await lastFormats()).slice(-2), [["ep1", 1], ["ep2", 1]]);
   await page.evaluate(() => window.maobuIncoming({ text: "https://www.douyin.com/note/gallery" }));
   await click("画质与选集"); await has("图片 3");
@@ -1089,7 +1101,7 @@ try {
     window.maobuIncoming({ text: "https://m.weibo.cn/detail/portraitFixture" });
   });
   await has("720p 优先"); await click("画质与选集"); await has("竖屏公开视频");
-  assert.equal(await page.$eval(".mediaGroup select", e => e.value), "12");
+  assert.equal(await page.$eval('.mediaGroup button[role="radio"][aria-checked="true"]', e => e.dataset.formatId), "12");
   await click("开始下载"); await page.waitForSelector(".sheet", { hidden: true });
   await page.evaluate(() => localStorage.removeItem("media-quality-max"));
 
@@ -1317,9 +1329,9 @@ try {
   const clickRecoveryTask = status => page.evaluate(name => [...document.querySelectorAll('.taskMain')]
     .find(button => button.querySelector('.taskTitle')?.textContent === name).click(), recoveryNames[status]);
   const clickRecoveryDetail = async label => {
-    await page.waitForFunction(text => [...document.querySelectorAll('.sheetBody button')]
+    await page.waitForFunction(text => [...document.querySelectorAll('.sheet button')]
       .some(button => !button.disabled && button.textContent.trim() === text), { timeout: 5000 }, label);
-    await page.$eval('.sheetBody', (body, text) => [...body.querySelectorAll('button')]
+    await page.$eval('.sheet', (sheet, text) => [...sheet.querySelectorAll('button')]
       .find(button => !button.disabled && button.textContent.trim() === text).click(), label);
   };
   const expectRecovery = async (status, action) => {
@@ -3763,6 +3775,7 @@ try {
   await page.waitForSelector('.sheet', { hidden: true });
   assert.equal(await page.evaluate(() => window.mediaCalls.findLast(call => call.name === 'media_add')?.options?.completion_action), 'open');
 
+  await checkMobileUpgrades({ page, click, has });
   await checkWorkspaceLanguage({ page, click, has, out });
   assert.deepEqual(exceptions, []);
   console.log("Mobile UI checks passed. Screenshots: " + out);

@@ -251,5 +251,11 @@
   "lan.linkPlaceholder": "粘贴 HTTP、磁力或 Telegram 链接",
   "lan.clipEmptyNotice": "剪贴板为空",
   "lan.pasteClipboard": "粘贴剪贴板",
-  "lan.send": "发送到电脑"
+  "lan.send": "发送到电脑",
+  "lan.connectedBadge": "已连接电脑 · {addr}",
+  "lan.connectedReadySend": "已连接电脑（{addr}），粘贴链接即可一键发送",
+  "lan.detectedLinks": "已识别 {count} 条有效链接",
+  "lan.detectedTooMany": "已识别 {count} 条（上限 30 条）",
+  "lan.noValidLinks": "未识别到有效链接",
+  "lan.pastedExtracted": "已从剪贴板识别并填入 {count} 条有效链接"
 }

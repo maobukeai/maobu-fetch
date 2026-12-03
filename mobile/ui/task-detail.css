@@ -5,6 +5,7 @@
 
 .taskDetailSheet .sheetBody {
   overflow-x: hidden;
+  gap: 10px;
 }
 
 .taskDetailSheet .sheetBody,
@@ -22,12 +23,12 @@
 
 /* Status Dashboard Card */
 .taskDetailSheet .statusSummary {
-  background: var(--surface);
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 10px 11px;
+  padding: 11px 12px;
   display: grid;
-  gap: 8px;
+  gap: 9px;
 }
 
 .detailStatusPill {
@@ -37,21 +38,21 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: var(--bg);
+  background: var(--soft);
   color: var(--muted);
   border: 1px solid var(--line);
 }
 
 .detailStatusPill.isActive {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: var(--blueSoft);
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 32%, transparent);
 }
 
 .detailPctText {
   font-size: 15px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--blue);
 }
 
 .detailMetricsStrip {
@@ -62,10 +63,10 @@
 
 .detailMetricCell {
   min-width: 0;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 9px;
-  padding: 6px 7px;
+  padding: 7px 7px;
   text-align: center;
   display: grid;
   gap: 2px;
@@ -82,6 +83,7 @@
 .detailMetricCell strong {
   font-size: 11.5px;
   font-weight: 650;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -89,10 +91,10 @@
 
 /* Merged Speed + Segment Telemetry Card */
 .detailTelemetryCard {
-  background: var(--surface);
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 10px 11px;
+  padding: 10px 12px;
   display: grid;
   gap: 9px;
   min-width: 0;
@@ -121,12 +123,12 @@
 
 .detailKpiCard {
   min-width: 0;
-  background: var(--surface);
+  background: var(--page);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 11px;
+  padding: 9px 11px;
   display: grid;
-  gap: 2px;
+  gap: 3px;
 }
 
 .detailKpiCard small {
@@ -140,6 +142,7 @@
 .detailKpiCard strong {
   font-size: 12.5px;
   font-weight: 650;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -149,10 +152,10 @@
 .taskDetailSheet .btFilesSection,
 .taskDetailSheet .diagBox,
 .taskDetailSheet .detailPane > details {
-  background: var(--surface);
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 9px 11px;
+  padding: 10px 12px;
   min-width: 0;
 }
 
@@ -160,8 +163,25 @@
   border-top: 1px solid var(--line);
 }
 
+.taskDetailSheet .detailPane > details > summary {
+  min-height: 34px;
+  line-height: 34px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .detailFactsCard .facts {
   margin: 0;
+}
+
+.detailFactsCard .facts > div:first-child {
+  padding-top: 2px;
+}
+
+.detailFactsCard .facts > div:last-child {
+  padding-bottom: 2px;
+  border-bottom: 0;
 }
 
 .taskDetailSheet .facts div {
@@ -183,18 +203,84 @@
   word-break: break-all;
 }
 
-/* Pinned Scheme B Footer Action Bar (sticky inside sheetBody) */
+/* Completed Checksum Row */
+.taskDetailSheet .facts .checksumFactRow {
+  display: grid;
+  gap: 6px;
+  padding: 9px 0;
+}
+
+.checksumFactLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.checksumMatchBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--okSoft);
+  color: var(--ok);
+}
+
+.checksumMatchBadge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.checksumFactBody {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  justify-content: stretch;
+}
+
+.checksumDigestBox {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.checksumDigestBox:active {
+  background: var(--blueSoft);
+  border-color: var(--blue);
+}
+
+.checksumFactActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.checksumFactActions .miniBtn.isCopied {
+  background: var(--okSoft);
+  color: var(--ok);
+}
+
+/* Pinned Scheme B Footer Action Bar (rendered in Sheet's dedicated .sheetFooter) */
 .detailFooterWrap {
-  position: sticky;
-  bottom: -13px;
-  z-index: 2;
   display: grid;
   gap: 7px;
   min-width: 0;
-  margin-top: 2px;
-  padding: 9px 0 11px;
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .detailFooterWrap .error,
@@ -241,12 +327,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: var(--soft);
+  border-color: var(--line);
 }
 
 .detailIconBtn.dangerBtn {
   color: var(--bad, #dc2626);
   border-color: color-mix(in srgb, var(--bad, #dc2626) 35%, var(--line));
-  background: color-mix(in srgb, var(--bad, #dc2626) 8%, transparent);
+  background: var(--badSoft);
 }
 
 .taskAuthContext {

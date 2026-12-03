@@ -50,11 +50,44 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 550;
-  background: var(--bg);
+  background: var(--soft);
   color: var(--muted);
   border: 1px solid var(--line);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.composerPasscodeField {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+
+.composerPasscodeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composerAutoBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--okSoft);
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.composerAutoBadge svg {
+  width: 12px;
+  height: 12px;
 }
 
 .composerInputCard textarea {
@@ -88,14 +121,14 @@
   height: 30px;
   padding: 6px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  background: var(--blueSoft);
+  color: var(--blue);
   box-sizing: border-box;
 }
 
 .composerDialog .precheckBox {
   background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--blue) 32%, var(--line));
   border-radius: 12px;
   padding: 10px;
 }

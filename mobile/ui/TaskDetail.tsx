@@ -9,7 +9,7 @@ import {
   type BtFileEntry, type CollisionPolicy, type DownloadTask, type ErrorDiagnosis,
   type ExportResult, type SuggestedAction, type Tag,
 } from "./bridge";
-import { active, bytes, canRedownloadCompletedTask, isBtMetadataFetching, previewKind, taskControl, taskDomain, taskName, taskSavedLocation } from "./model";
+import { active, bytes, canRedownloadCompletedTask, isBtMetadataFetching, isMagnetUrl, previewKind, taskControl, taskDomain, taskName, taskSavedLocation } from "./model";
 import { Sheet } from "./Sheet";
 import { useMobileLocale } from "./locale";
 import { formatTaskDetailEta, useTaskDetailText } from "./task-detail-text";
@@ -56,7 +56,7 @@ function initialProxyChoice(override: string | null | undefined): TaskProxyChoic
 
 export function TaskDetail({
   task: t, initialRestart = false, queueKey, allTags, taskTags, onTagsChanged, onTagCreated,
-  onOpenPlayer, onOpenViewer, systemMediaOpen, onOpenBtPreview, onOpenHttpPreview, onOpenSettings, onCopyLink, onSendToDesktop, close, remove,
+  onOpenPlayer, onOpenViewer, systemMediaOpen, onOpenBtPreview, onOpenHttpPreview, onOpenSettings, onCopyLink, onSendToDesktop, onNotify, close, remove,
 }: {
   task: DownloadTask; initialRestart?: boolean; queueKey: string; allTags: Tag[]; taskTags: Tag[];
   onTagsChanged: (taskId: string, tags: Tag[]) => void;
@@ -65,7 +65,7 @@ export function TaskDetail({
   systemMediaOpen: boolean;
   onOpenBtPreview?: (task: DownloadTask, file: BtFileEntry) => void;
   onOpenHttpPreview?: (task: DownloadTask) => void;
-  onOpenSettings: () => void; onCopyLink: () => void; onSendToDesktop?: () => void;
+  onOpenSettings: () => void; onCopyLink: () => void; onSendToDesktop?: () => void; onNotify?: (msg: string) => void;
   close: () => void; remove: () => void;
 }) {
   const detailText = useTaskDetailText();
@@ -266,8 +266,11 @@ export function TaskDetail({
 
   async function copy(label: string, text: string, okText: string) {
     setError("");
-    try { await copyToClipboard(label, text); setNotice(okText); }
-    catch (e) { setError(message(e)); }
+    try {
+      await copyToClipboard(label, text);
+      setNotice(okText);
+      onNotify?.(okText);
+    } catch (e) { setError(message(e)); }
   }
 
   async function submitRefreshUrl(input: { url: string; header_updates?: Record<string, string> }, resume: boolean) {
@@ -294,7 +297,13 @@ export function TaskDetail({
 
   const host = taskDomain(t);
   const templateHost = !bt && !telegramImport && /^https?:\/\//i.test(t.url) && !host.includes(":") ? host : "";
-  const source = host || (telegramImport ? detailText("detail.telegramSource") : "");
+  const source = host || (
+    telegramImport
+      ? detailText("detail.telegramSource")
+      : bt && t.url
+        ? detailText(isMagnetUrl(t.url) ? "detail.magnetSource" : "detail.btSource")
+        : ""
+  );
   const percent = !t.media?.is_live && t.total_bytes > 0
     ? Math.max(0, Math.min(100, Math.floor((t.downloaded_bytes * 100) / t.total_bytes))) : null;
   const eta = working ? formatTaskDetailEta(t.eta_seconds, detailText) : "";
@@ -363,7 +372,7 @@ export function TaskDetail({
     </div>
   );
 
-  return <Sheet key="details" variant="dialog" className="taskDetailSheet" title={detailText("detail.title")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy}>
+  return <Sheet key="details" variant="dialog" className="taskDetailSheet" title={detailText("detail.title")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy} footer={detailFooter}>
     <SegmentedSlider options={DETAIL_TABS.map(option => ({ ...option, label: detailText(option.label), disabled: busy }))}
       value={tab} onChange={setTab} variant="pill" size="sm" role="tablist" ariaLabel={detailText("detail.views")} />
     <TaskWaitReason task={t} queueKey={queueKey} />
@@ -618,6 +627,5 @@ export function TaskDetail({
         <small role="status">{btFileText("failed")}</small>
         <button type="button" disabled={busy} onClick={btFileReading.refresh}>{btFileText("retry")}</button>
       </div> : <p className="mutedSmall" role="status">{filesLoaded ? detailText("detail.noSelectedFiles") : detailText("detail.readingBtFiles")}</p>)}
-    {detailFooter}
   </Sheet>;
 }

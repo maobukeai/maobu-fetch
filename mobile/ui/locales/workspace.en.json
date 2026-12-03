@@ -251,5 +251,11 @@
   "lan.linkPlaceholder": "Paste HTTP, magnet or Telegram links",
   "lan.clipEmptyNotice": "Clipboard is empty",
   "lan.pasteClipboard": "Paste from clipboard",
-  "lan.send": "Send to computer"
+  "lan.send": "Send to computer",
+  "lan.connectedBadge": "Connected · {addr}",
+  "lan.connectedReadySend": "Connected to computer ({addr}). Paste links to send.",
+  "lan.detectedLinks": "{count} valid links detected",
+  "lan.detectedTooMany": "{count} detected (max 30)",
+  "lan.noValidLinks": "No valid links found",
+  "lan.pastedExtracted": "Extracted {count} valid links from clipboard"
 }
