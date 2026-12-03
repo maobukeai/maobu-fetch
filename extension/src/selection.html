@@ -21,21 +21,26 @@
     </div>
 
     <div id="categoryChips" class="category-chips"></div>
+    <div id="hostChips" class="host-chips hidden" aria-label="按来源域名筛选"></div>
 
     <div class="select-row">
       <div class="select-left">
         <label><input type="checkbox" id="selectAll" checked> 全选</label>
         <button type="button" id="invertSelection" class="btn-text">反选</button>
+        <span id="selectedSummary" class="selected-summary">已选 0 条</span>
       </div>
       <span id="filteredHint" class="hint">确认后添加任务到猫步下载器</span>
     </div>
 
     <div id="selectionList" class="link-list"></div>
-    <p id="status" role="status"></p>
+    <p id="status" role="status" aria-live="polite"></p>
 
     <footer>
-      <button id="cancel" class="secondary">取消</button>
-      <button id="send" class="primary" disabled>下载所选（0）</button>
+      <button id="cancel" type="button" class="secondary">取消</button>
+      <div class="footer-actions">
+        <button id="copySelected" type="button" class="secondary" disabled>复制所选链接</button>
+        <button id="send" type="button" class="primary" disabled>下载所选（0）</button>
+      </div>
     </footer>
   </main>
   <script type="module" src="selection.js"></script>

@@ -2,9 +2,12 @@ import { sendWithCurrentPageAuth, buildCookieHeader, exportCurrentPageCookies, r
 import { readTargetCookies } from "./cookie-context.js";
 import { describeIgnoredReason, shortReasonLabel } from "./reasons.js";
 import { matchMediaDomain } from "./domains.js";
+import { isCurlCommand, parseExtensionCurl } from "./curl-extract.js";
 
 const $ = (id) => document.getElementById(id);
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [null]);
+const currentTabUrl = tab?.url || "";
+const isHttpTab = /^https?:/i.test(currentTabUrl);
 const stored = await chrome.storage.local.get([
   "intercept", "minSizeMb", "bypassUntil", "takeoverMode", "interceptMagnet", "mediaQuality",
   "autoDelayMs", "subtitlePref",
@@ -151,6 +154,73 @@ if (pairCodeEl) {
   });
 }
 
+const STREAM_URL_RE = /\.(?:m3u8|mpd|m4s|ts)(?:$|[?#])/i;
+
+function isDirectMediaItem(item) {
+  const url = String(item?.url || "");
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (item?.kind === "stream" || item?.type === "stream") return false;
+  return !STREAM_URL_RE.test(url);
+}
+
+function mediaDisplayName(item) {
+  let name = item.name || item.title || "媒体资源";
+  if (!item.name && item.url) {
+    try {
+      name = decodeURIComponent(item.url.split("/").pop()?.split("?")[0] || "") || name;
+    } catch { /* 保留原始段 */ }
+  }
+  return String(name).slice(0, 80);
+}
+
+async function copyUrlWithFeedback(url, buttonEl, label = "已复制链接") {
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    message(label);
+    if (buttonEl) {
+      const original = buttonEl.textContent;
+      buttonEl.textContent = "✓";
+      buttonEl.classList.add("copied");
+      setTimeout(() => {
+        buttonEl.textContent = original;
+        buttonEl.classList.remove("copied");
+      }, 1200);
+    }
+  } catch {
+    message("复制失败，请检查剪贴板权限", true);
+  }
+}
+
+async function sendDirectMediaBatch(buttonEl, directItems) {
+  if (!directItems.length || buttonEl?.disabled) return;
+  if (buttonEl) buttonEl.disabled = true;
+  try {
+    message(`正在批量发送 ${directItems.length} 条媒体…`);
+    const extra = currentTabUrl ? { headers: { Referer: currentTabUrl } } : undefined;
+    let sent = 0;
+    let failed = 0;
+    for (const item of directItems) {
+      const response = await call({
+        type: "send",
+        url: item.url,
+        fileName: mediaDisplayName(item),
+        tabId: Number.isInteger(tab?.id) ? tab.id : undefined,
+        extra,
+      });
+      if (response?.ok) sent += 1;
+      else failed += 1;
+    }
+    if (failed === 0) {
+      message(`已发送全部 ${sent} 条媒体到桌面端`);
+    } else {
+      message(`已发送 ${sent} 条媒体，${failed} 条失败`, sent === 0);
+    }
+  } finally {
+    if (buttonEl) buttonEl.disabled = false;
+  }
+}
+
 const tabId = tab?.id;
 const key = tabId ? `media:${tabId}` : "";
 let items = [];
@@ -163,24 +233,35 @@ if (key && chrome.storage.session) {
 const countEl = $("count");
 if (countEl) countEl.textContent = String(items.length);
 
-if (items.length) {
+const visiblePageMedia = items.slice(-10).reverse();
+const directPageMedia = visiblePageMedia.filter(isDirectMediaItem);
+const sendAllMediaEl = $("sendAllMedia");
+if (sendAllMediaEl) {
+  sendAllMediaEl.classList.toggle("hidden", directPageMedia.length < 2);
+  sendAllMediaEl.title = `一键发送 ${directPageMedia.length} 条直链媒体到桌面端`;
+  sendAllMediaEl.onclick = () => void sendDirectMediaBatch(sendAllMediaEl, directPageMedia);
+}
+
+if (visiblePageMedia.length) {
   const mediaEl = $("media");
   if (mediaEl) {
     mediaEl.innerHTML = "";
-    items.slice(-10).reverse().forEach((item) => {
+    visiblePageMedia.forEach((item) => {
       const row = document.createElement("div");
       row.className = "media-item";
-      // URL 可能含非法 % 序列，decodeURIComponent 会抛 URIError 导致整区渲染失败。
-      let name = item.title || "媒体资源";
-      try {
-        name = decodeURIComponent(item.url.split("/").pop()?.split("?")[0] || "") || name;
-      } catch { /* 保留原始段 */ }
-      name = String(name).slice(0, 80);
-      row.innerHTML = "<i>↓</i><div><b></b><small></small></div><button title='发送'>＋</button>";
+      const name = mediaDisplayName(item);
+      row.innerHTML = "<i>↓</i><div><b></b><small></small></div>"
+        + "<div class='media-actions'>"
+        + "<button class='media-copy' type='button' title='复制链接' aria-label='复制链接'>⎘</button>"
+        + "<button class='media-send' type='button' title='发送' aria-label='发送'>＋</button>"
+        + "</div>";
       row.querySelector("b").textContent = name;
+      row.querySelector("b").title = item.url || "";
       row.querySelector("small").textContent = item.type;
+      const copyBtn = row.querySelector(".media-copy");
+      copyBtn.onclick = () => void copyUrlWithFeedback(item.url, copyBtn, "已复制媒体链接");
       // 媒体 URL 来自当前页面元素，附带页面 Referer 提升鉴权 CDN 的成功率。
-      row.querySelector("button").onclick = () => send(item.url, name, { headers: { Referer: currentTabUrl } });
+      row.querySelector(".media-send").onclick = () => send(item.url, name, { headers: { Referer: currentTabUrl } });
       mediaEl.append(row);
     });
   }
@@ -201,30 +282,78 @@ async function send(url, fileName, extra) {
 
 const sendEl = $("send");
 const urlEl = $("url");
-// 磁力徽标 + 剪贴板粘贴（P3）：识别 magnet: 时显示 🧲，粘贴按钮一键填入。
+// 磁力 / cURL 徽标 + 剪贴板粘贴（P3）：识别 magnet: 显示 🧲，识别 cURL 显示 cURL 徽标。
 const magnetBadgeEl = $("magnetBadge");
+const curlBadgeEl = $("curlBadge");
 const urlWrapEl = $("urlWrap");
 const pasteEl = $("paste");
-const syncMagnetBadge = () => {
-  if (!magnetBadgeEl || !urlEl) return;
-  const isMagnet = /^magnet:/i.test(urlEl.value.trim());
-  magnetBadgeEl.classList.toggle("hidden", !isMagnet);
+
+function normalizePastedInput(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!isCurlCommand(trimmed)) return trimmed;
+  return trimmed
+    .replace(/\\\r?\n\s*/g, " ")
+    .replace(/\^\r?\n\s*/g, " ")
+    .replace(/\r?\n/g, " ");
+}
+
+const syncUrlBadges = () => {
+  if (!urlEl) return;
+  const raw = urlEl.value.trim();
+  const isMagnet = /^magnet:/i.test(raw);
+  const parsedCurl = !isMagnet ? parseExtensionCurl(raw) : null;
+  const isCurl = !isMagnet && (Boolean(parsedCurl) || isCurlCommand(raw));
+  if (magnetBadgeEl) magnetBadgeEl.classList.toggle("hidden", !isMagnet);
+  if (curlBadgeEl) {
+    curlBadgeEl.classList.toggle("hidden", !isCurl);
+    if (parsedCurl) {
+      const headerNames = Object.keys(parsedCurl.headers);
+      curlBadgeEl.title = headerNames.length
+        ? `检测到 cURL 命令，将提取链接与公开请求头（${headerNames.join(" / ")}）`
+        : "检测到 cURL 命令，将自动提取下载链接";
+    } else if (isCurl) {
+      curlBadgeEl.title = "检测到 cURL 命令，请确认包含有效的 http(s) 链接";
+    }
+  }
   urlWrapEl?.classList.toggle("has-magnet", isMagnet);
+  urlWrapEl?.classList.toggle("has-curl", isCurl);
 };
-if (urlEl) urlEl.addEventListener("input", syncMagnetBadge);
+
+if (urlEl) {
+  urlEl.addEventListener("input", syncUrlBadges);
+  urlEl.addEventListener("paste", (event) => {
+    const text = event.clipboardData?.getData("text");
+    if (!text || !/[\r\n]/.test(text) || !isCurlCommand(text)) return;
+    event.preventDefault();
+    urlEl.value = normalizePastedInput(text);
+    syncUrlBadges();
+  });
+}
 if (pasteEl) {
   pasteEl.onclick = async () => {
     try {
-      const text = String(await navigator.clipboard.readText() || "").trim();
+      const text = normalizePastedInput(await navigator.clipboard.readText());
       if (!text) { message("剪贴板为空", true); return; }
-      if (urlEl) { urlEl.value = text; syncMagnetBadge(); urlEl.focus(); }
+      if (urlEl) { urlEl.value = text; syncUrlBadges(); urlEl.focus(); }
     } catch {
       message("无法读取剪贴板，请手动粘贴", true);
     }
   };
 }
 if (sendEl && urlEl) {
-  sendEl.onclick = () => send(urlEl.value.trim());
+  sendEl.onclick = () => {
+    const raw = urlEl.value.trim();
+    if (!raw) return;
+    const parsedCurl = parseExtensionCurl(raw);
+    if (parsedCurl) {
+      return send(parsedCurl.url, undefined, { headers: parsedCurl.headers });
+    }
+    if (isCurlCommand(raw)) {
+      message("未在 cURL 命令中找到有效的 http(s) 下载链接", true);
+      return;
+    }
+    return send(raw);
+  };
   urlEl.onkeydown = (event) => {
     if (event.key === "Enter") sendEl.click();
   };
@@ -236,8 +365,6 @@ if (sendEl && urlEl) {
 // 通过本地桥一次性传递给桌面端，不写入扩展 storage。
 const authDownloadSection = $("authDownload");
 const useAuthDownloadEl = $("useAuthDownload");
-const currentTabUrl = tab?.url || "";
-const isHttpTab = /^https?:/i.test(currentTabUrl);
 if (authDownloadSection && isHttpTab) {
   authDownloadSection.classList.remove("hidden");
 }
@@ -313,8 +440,9 @@ if (useAuthDownloadEl) {
       }
       if (!useAuthDownloadEl.disabled) useAuthDownloadEl.disabled = true;
       try {
-        // 下载 URL 优先使用快速下载输入框的值（如有），否则使用当前页 URL。
-        const downloadUrl = urlEl?.value?.trim() || currentTabUrl;
+        // 下载 URL 优先使用快速下载输入框的值（若为 cURL 则提取目标链接），否则使用当前页 URL。
+        const rawInput = urlEl?.value?.trim() || "";
+        const downloadUrl = parseExtensionCurl(rawInput)?.url || rawInput || currentTabUrl;
         message("正在发送登录态…");
         const result = await sendWithCurrentPageAuth({
           url: downloadUrl,
@@ -589,6 +717,12 @@ await renderSite().catch(() => {});
 // 列表按 URL 签名差量渲染：2 秒刷新与用户点击不竞争
 // （全量重建会替换掉正要点击的按钮，与任务列表 P1-9 同理）。
 let lastSniffSignature = "";
+let latestDirectSniffItems = [];
+const sendAllSniffEl = $("sendAllSniff");
+if (sendAllSniffEl) {
+  sendAllSniffEl.onclick = () => void sendDirectMediaBatch(sendAllSniffEl, latestDirectSniffItems);
+}
+
 async function renderSniffer() {
   const toggleEl = $("sniffToggle");
   const boxEl = $("sniffBox");
@@ -605,15 +739,23 @@ async function renderSniffer() {
   if (!enabled || !items.length) {
     boxEl.classList.add("hidden");
     lastSniffSignature = "";
+    latestDirectSniffItems = [];
+    if (sendAllSniffEl) sendAllSniffEl.classList.add("hidden");
     return;
   }
   boxEl.classList.remove("hidden");
   const countEl = $("sniffCount");
   if (countEl) countEl.textContent = String(items.length);
+  const visibleSniffItems = items.slice(0, 8);
+  latestDirectSniffItems = visibleSniffItems.filter(isDirectMediaItem);
+  if (sendAllSniffEl) {
+    sendAllSniffEl.classList.toggle("hidden", latestDirectSniffItems.length < 2);
+    sendAllSniffEl.title = `一键发送 ${latestDirectSniffItems.length} 条直链媒体到桌面端`;
+  }
   if (signature === lastSniffSignature) return; // 内容未变，保留现有 DOM
   lastSniffSignature = signature;
   listEl.innerHTML = "";
-  for (const item of items.slice(0, 8)) {
+  for (const item of visibleSniffItems) {
     const row = document.createElement("div");
     row.className = "media-item";
     const kindIcon = item.kind === "stream" ? "📶" : item.kind === "video" ? "🎬" : item.kind === "audio" ? "🎵" : "⬇";
@@ -622,11 +764,16 @@ async function renderSniffer() {
     // 改走桌面端媒体解析（yt-dlp 原生支持 HLS/DASH）。
     const isStream = item.kind === "stream";
     row.innerHTML = `<i>${kindIcon}</i><div><b></b><small></small></div>`
-      + `<button title='${isStream ? "通过桌面端媒体解析下载（HLS 流需要 yt-dlp）" : "发送"}'>${isStream ? "⚡" : "＋"}</button>`;
+      + `<div class="media-actions">`
+      + `<button class="media-copy" type="button" title="复制链接" aria-label="复制链接">⎘</button>`
+      + `<button class="media-send" type="button" title='${isStream ? "通过桌面端媒体解析下载（HLS 流需要 yt-dlp）" : "发送"}' aria-label='${isStream ? "解析下载" : "发送"}'>${isStream ? "⚡" : "＋"}</button>`
+      + `</div>`;
     row.querySelector("b").textContent = name;
     row.querySelector("b").title = item.url || "";
     row.querySelector("small").textContent = isStream ? "流媒体（解析下载）" : item.kind || "";
-    row.querySelector("button").onclick = () => {
+    const copyBtn = row.querySelector(".media-copy");
+    copyBtn.onclick = () => void copyUrlWithFeedback(item.url, copyBtn, "已复制媒体链接");
+    row.querySelector(".media-send").onclick = () => {
       if (!isStream) return send(item.url, name, { headers: { Referer: currentTabUrl } });
       message("正在解析流媒体…（可能需要安装 yt-dlp）");
       void call({ type: "download-page-media", url: item.url, title: name }).then((response) => {
@@ -939,48 +1086,105 @@ async function renderTasks() {
   }
 }
 
-// ---- 活动任务聚合条与批量重试（长任务管理）----
+// ---- 活动任务聚合条与批量操作（暂停 / 继续 / 重试失败）----
 const ACTIVE_STATUSES = new Set(["downloading", "queued", "verifying", "scheduled"]);
 
 function updateTaskSummary(tasks) {
   const rowEl = $("taskSummaryRow");
   const summaryEl = $("taskSummary");
+  const pauseAllEl = $("pauseAllTasks");
+  const resumeAllEl = $("resumeAllTasks");
   const retryEl = $("retryFailed");
   if (!rowEl || !summaryEl) return;
   const active = tasks.filter((task) => ACTIVE_STATUSES.has(task.status));
+  const pausable = tasks.filter((task) => PAUSABLE.has(task.status));
+  const resumable = tasks.filter((task) => RESUMABLE.has(task.status));
   const failed = tasks.filter((task) => task.status === "failed");
   const totalSpeed = tasks.reduce((sum, task) => sum + (task.status === "downloading" ? Number(task.speed || 0) : 0), 0);
   const summaryText = active.length
     ? `${active.length} 个进行中${totalSpeed > 0 ? ` · 合计 ${formatSpeed(totalSpeed)}` : ""}`
+    : resumable.length
+    ? `${resumable.length} 个可继续`
     : "";
   summaryEl.textContent = summaryText;
+  if (pauseAllEl) {
+    pauseAllEl.classList.toggle("hidden", pausable.length === 0);
+    pauseAllEl.title = `暂停所有进行中任务（${pausable.length} 个）`;
+  }
+  if (resumeAllEl) {
+    resumeAllEl.classList.toggle("hidden", resumable.length === 0);
+    resumeAllEl.title = `继续所有可继续任务（${resumable.length} 个）`;
+  }
   if (retryEl) {
     retryEl.classList.toggle("hidden", failed.length === 0);
     retryEl.textContent = `重试失败（${failed.length}）`;
   }
-  rowEl.classList.toggle("hidden", !summaryText && failed.length === 0);
+  rowEl.classList.toggle(
+    "hidden",
+    !summaryText && pausable.length === 0 && resumable.length === 0 && failed.length === 0,
+  );
+}
+
+async function runBatchTaskAction(buttonEl, filterFn, action, { done, empty }) {
+  if (!buttonEl || buttonEl.disabled) return;
+  buttonEl.disabled = true;
+  try {
+    const response = await call({ type: "recent-tasks" }).catch(() => null);
+    const targets = (response?.result?.tasks || []).filter(filterFn);
+    let succeeded = 0;
+    for (const task of targets) {
+      const result = await call({ type: "task-action", id: task.id, action });
+      if (result?.ok && result.result?.success) succeeded += 1;
+    }
+    message(
+      succeeded
+        ? done(succeeded)
+        : `${empty}${targets.length ? "（桌面端拒绝了操作）" : ""}`,
+      succeeded === 0 && targets.length > 0,
+    );
+    await renderTasks().catch(() => {});
+  } finally {
+    buttonEl.disabled = false;
+  }
+}
+
+const pauseAllTasksEl = $("pauseAllTasks");
+if (pauseAllTasksEl) {
+  pauseAllTasksEl.onclick = () => void runBatchTaskAction(
+    pauseAllTasksEl,
+    (task) => PAUSABLE.has(task.status),
+    "pause",
+    {
+      done: (count) => `已暂停 ${count} 个任务`,
+      empty: "没有任务被暂停",
+    },
+  );
+}
+
+const resumeAllTasksEl = $("resumeAllTasks");
+if (resumeAllTasksEl) {
+  resumeAllTasksEl.onclick = () => void runBatchTaskAction(
+    resumeAllTasksEl,
+    (task) => RESUMABLE.has(task.status),
+    "resume",
+    {
+      done: (count) => `已继续 ${count} 个任务`,
+      empty: "没有任务被继续",
+    },
+  );
 }
 
 const retryFailedEl = $("retryFailed");
 if (retryFailedEl) {
-  retryFailedEl.onclick = async () => {
-    retryFailedEl.disabled = true;
-    try {
-      const response = await call({ type: "recent-tasks" }).catch(() => null);
-      const failedTasks = (response?.result?.tasks || []).filter((task) => task.status === "failed");
-      let retried = 0;
-      for (const task of failedTasks) {
-        const result = await call({ type: "task-action", id: task.id, action: "resume" });
-        if (result?.ok && result.result?.success) retried += 1;
-      }
-      message(retried
-        ? `已重新开始 ${retried} 个失败任务`
-        : `没有任务被重试${failedTasks.length ? "（桌面端拒绝了操作）" : ""}`, retried === 0 && failedTasks.length > 0);
-      await renderTasks().catch(() => {});
-    } finally {
-      retryFailedEl.disabled = false;
-    }
-  };
+  retryFailedEl.onclick = () => void runBatchTaskAction(
+    retryFailedEl,
+    (task) => task.status === "failed",
+    "resume",
+    {
+      done: (count) => `已重新开始 ${count} 个失败任务`,
+      empty: "没有任务被重试",
+    },
+  );
 }
 
 // 智能轮询：有活动任务时 1 秒刷新进度；空闲时降到 3 秒，减少无意义的桥接请求。

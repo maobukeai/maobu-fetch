@@ -22,9 +22,17 @@
       <small id="blockHostsHint" class="hint hidden"></small>
     </section>
     <section>
-      <label for="extensions">仅接管这些文件类型</label>
+      <div class="field-head">
+        <label for="extensions">仅接管这些文件类型</label>
+        <div id="extensionPresets" class="preset-chips" role="group" aria-label="常用文件类型预设">
+          <button type="button" class="preset-chip" data-preset="installer" title="追加常见安装包扩展名（exe, msi, apk, dmg, deb, rpm, pkg）">＋ 安装包</button>
+          <button type="button" class="preset-chip" data-preset="archive" title="追加常见压缩包扩展名（zip, rar, 7z, tar, gz, bz2, xz, tgz）">＋ 压缩包</button>
+          <button type="button" class="preset-chip" data-preset="media" title="追加常见音视频扩展名（mp4, mkv, mov, webm, avi, mp3, flac, m4a, wav）">＋ 音视频</button>
+          <button type="button" class="preset-chip" data-preset="image" title="追加常见系统镜像扩展名（iso, img, vhd, vhdx, ova, qcow2）">＋ 系统镜像</button>
+        </div>
+      </div>
       <textarea id="extensions" placeholder="每行一个扩展名；留空表示不限制&#10;zip&#10;exe"></textarea>
-      <small>不用输入点号，支持 1–12 位字母或数字。</small>
+      <small>不用输入点号，支持 1–12 位字母或数字。点击上方预设可一键追加并自动去重。</small>
       <small id="extensionsHint" class="hint hidden"></small>
     </section>
     <section>

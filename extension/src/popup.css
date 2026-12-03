@@ -13,7 +13,9 @@
 body {
   margin: 0;
   width: 360px;
+  max-width: 360px;
   max-height: 590px;
+  overflow-x: hidden;
   overflow-y: auto;
   background: var(--ext-bg);
   color: var(--ext-text);
@@ -39,10 +41,13 @@ select:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--ext-accent);
   outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--ext-focus-ring);
 }
 
 main {
   padding: 0;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -205,7 +210,8 @@ section {
   border: 1px solid var(--ext-border);
   border-radius: 9px;
   background: var(--ext-card);
-  box-shadow: var(--ext-shadow);
+  box-shadow: var(--ext-card-highlight), var(--ext-shadow);
+  min-width: 0;
 }
 
 .hidden {
@@ -260,7 +266,7 @@ section {
 
 .pair input:focus, .quick input:focus {
   border-color: var(--ext-accent);
-  box-shadow: 0 0 0 2px var(--ext-accent-soft);
+  box-shadow: 0 0 0 2px var(--ext-focus-ring);
   z-index: 2;
 }
 
@@ -273,6 +279,8 @@ section {
   background: var(--ext-accent-solid);
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 0.15s ease;
 }
 
@@ -293,7 +301,7 @@ section {
   color: var(--ext-danger);
 }
 
-/* 快速下载：磁力徽标 + 粘贴按钮 */
+/* 快速下载：磁力 / cURL 徽标 + 粘贴按钮 */
 .quick-row {
   gap: 0;
 }
@@ -313,6 +321,10 @@ section {
   padding-right: 54px;
 }
 
+.url-wrap.has-curl input {
+  padding-right: 76px;
+}
+
 .magnet-badge {
   position: absolute;
   right: 34px;
@@ -320,6 +332,26 @@ section {
   transform: translateY(-50%);
   font-size: 12px;
   pointer-events: none;
+  z-index: 3;
+}
+
+.curl-badge {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--ext-accent-border);
+  background: var(--ext-accent-soft);
+  color: var(--ext-accent);
+  font-family: var(--ext-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1.35;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .quick .paste-btn {
@@ -350,6 +382,46 @@ section {
   justify-content: space-between;
   margin-bottom: 7px;
   gap: 8px;
+  min-width: 0;
+}
+
+.section-title b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.section-action {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--ext-accent-border);
+  background: var(--ext-accent-soft);
+  color: var(--ext-accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.section-action:hover:not(:disabled) {
+  background: var(--ext-accent-solid);
+  border-color: var(--ext-accent-solid);
+  color: #ffffff;
+}
+
+.section-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .section-title span {
@@ -363,6 +435,7 @@ section {
   font-size: 10.5px;
   font-weight: 600;
   text-align: center;
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
@@ -432,14 +505,36 @@ section {
   font-size: 10.5px;
 }
 
+.media-item .media-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .media-item button {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   color: var(--ext-accent);
   display: grid;
   place-items: center;
-  transition: background-color 0.14s ease;
+  font-size: 12px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.media-item button.media-copy {
+  color: var(--ext-muted);
+}
+
+.media-item button.media-copy:hover {
+  color: var(--ext-accent);
+  background: var(--ext-accent-soft);
+}
+
+.media-item button.media-copy.copied {
+  color: var(--ext-success);
+  background: var(--ext-success-soft);
 }
 
 .media-item button:hover {
@@ -449,33 +544,46 @@ section {
 /* 任务列表 */
 .task-summary-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 6px;
   margin: -2px 0 6px;
-  min-height: 18px;
+  min-height: 20px;
+  min-width: 0;
 }
 
-.task-summary-row span {
+.task-summary-row > span {
   color: var(--ext-muted);
   font-size: 11px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.task-summary-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .task-summary-row button {
   flex: 0 0 auto;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 5px;
   border: 1px solid var(--ext-border-strong);
   background: var(--ext-control);
   color: var(--ext-accent);
   font-size: 10.5px;
   font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-.task-summary-row button:hover {
+.task-summary-row button:hover:not(:disabled) {
   border-color: var(--ext-accent);
   background: var(--ext-accent-soft);
 }
@@ -1015,7 +1123,7 @@ section {
 
 .min-size input:focus {
   border-color: var(--ext-accent);
-  box-shadow: 0 0 0 2px var(--ext-accent-soft);
+  box-shadow: 0 0 0 2px var(--ext-focus-ring);
 }
 
 .rules-links {
@@ -1033,6 +1141,7 @@ section {
   border-radius: 8px;
   color: var(--ext-accent);
   background: var(--ext-card);
+  box-shadow: var(--ext-card-highlight), var(--ext-shadow);
   font-size: 11.5px;
   font-weight: 600;
 }

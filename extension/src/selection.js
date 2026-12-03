@@ -92,10 +92,93 @@ function labelFor(link) {
   return { icon: cat.icon, text: name || link, category: cat.category };
 }
 
+/// 提取 http(s) 链接的小写主机名；magnet / tg:// 或非法 URL 返回空字符串。
+export function extractHostKey(link) {
+  const value = String(link || "").trim();
+  if (!/^https?:\/\//i.test(value)) return "";
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/// 统计资源覆盖的域名分布（按条数降序、域名升序排列）。
+export function summarizeHosts(links) {
+  const counts = new Map();
+  for (const link of links || []) {
+    const host = extractHostKey(link);
+    if (!host) continue;
+    counts.set(host, (counts.get(host) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+    .map(([host, count]) => ({ host, count }));
+}
+
+/// 按分类、来源域名及关键词/正则表达式筛选资源列表。
+export function filterSelectionItems(items, { category = "all", host = "all", keyword = "" } = {}) {
+  const trimmed = String(keyword || "").trim();
+  let regex = null;
+  if (trimmed) {
+    try {
+      regex = new RegExp(trimmed, "i");
+    } catch {
+      regex = null;
+    }
+  }
+  const lower = trimmed.toLowerCase();
+  return (items || []).filter((item) => {
+    if (category !== "all" && item.category !== category) return false;
+    if (host !== "all" && (item.host ?? extractHostKey(item.link)) !== host) return false;
+    if (!trimmed) return true;
+    const text = String(item.text || "");
+    const link = String(item.link || "");
+    if (regex) return regex.test(text) || regex.test(link);
+    return text.toLowerCase().includes(lower) || link.toLowerCase().includes(lower);
+  });
+}
+
+/// 收集当前可见、已勾选且未禁用的链接列表（保序）。
+export function collectCopyableLinks(items) {
+  const urls = [];
+  for (const item of items || []) {
+    const visible = item.visible !== false;
+    const checked = item.checkbox ? Boolean(item.checkbox.checked) : Boolean(item.checked);
+    const disabled = item.checkbox ? Boolean(item.checkbox.disabled) : Boolean(item.disabled);
+    if (visible && checked && !disabled && item.link) {
+      urls.push(item.link);
+    }
+  }
+  return urls;
+}
+
+/// 将已勾选且可见的链接格式化为换行分隔文本，用于一键复制。
+export function formatSelectedLinksForCopy(items) {
+  return collectCopyableLinks(items).join("\n");
+}
+
 function truncateMiddle(text, max) {
   if (text.length <= max) return text;
   const half = Math.floor((max - 1) / 2);
   return `${text.slice(0, half)}…${text.slice(text.length - half)}`;
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(area);
+  if (!ok) throw new Error("copy failed");
 }
 
 const call = (payload) => new Promise((resolve) => {
@@ -110,11 +193,14 @@ function init() {
   const listEl = document.getElementById("selectionList");
   const statusEl = document.getElementById("status");
   const sendBtn = document.getElementById("send");
+  const copyBtn = document.getElementById("copySelected");
   const selectAllEl = document.getElementById("selectAll");
   const invertBtn = document.getElementById("invertSelection");
   const countEl = document.getElementById("linkCount");
   const searchInput = document.getElementById("searchFilter");
   const chipsEl = document.getElementById("categoryChips");
+  const hostChipsEl = document.getElementById("hostChips");
+  const selectedSummaryEl = document.getElementById("selectedSummary");
   const filteredHint = document.getElementById("filteredHint");
   if (!listEl || !sendBtn) return;
 
@@ -126,6 +212,7 @@ function init() {
   if (!links.length) {
     statusEl.textContent = "没有可发送的资源或链接，本窗口可以关闭。";
     sendBtn.disabled = true;
+    if (copyBtn) copyBtn.disabled = true;
     const cancelBtn = document.getElementById("cancel");
     if (cancelBtn) cancelBtn.onclick = () => window.close();
     return;
@@ -133,11 +220,14 @@ function init() {
   countEl.textContent = `${links.length} 条资源`;
 
   let activeCategory = "all";
+  let activeHost = "all";
   let searchKeyword = "";
   let sending = false;
+  let copyFeedbackTimer = 0;
 
   const rows = links.map((link) => {
     const { icon, text, category } = labelFor(link);
+    const host = extractHostKey(link);
     const row = document.createElement("label");
     row.className = "link-item";
 
@@ -164,7 +254,7 @@ function init() {
     row.append(checkbox, badge, info);
     listEl.appendChild(row);
 
-    return { checkbox, link, text, category, row, badge, visible: true };
+    return { checkbox, link, text, category, host, row, badge, visible: true };
   });
 
   // 渲染分类 Chips
@@ -203,29 +293,45 @@ function init() {
     }
   }
 
-  function applyFilters() {
-    let regex = null;
-    if (searchKeyword) {
-      try {
-        regex = new RegExp(searchKeyword, "i");
-      } catch {
-        regex = null;
-      }
+  // 当资源跨 ≥2 个站点时渲染来源域名快捷筛选 Chips
+  const hostSummary = summarizeHosts(links);
+  if (hostChipsEl && hostSummary.length >= 2) {
+    hostChipsEl.classList.remove("hidden");
+    const hostOptions = [
+      { host: "all", label: "全部来源", count: rows.length },
+      ...hostSummary.slice(0, 12).map(({ host, count }) => ({ host, label: host, count })),
+    ];
+    for (const opt of hostOptions) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `host-chip ${opt.host === activeHost ? "active" : ""}`;
+      chip.title = opt.host === "all" ? "显示全部来源站点" : `仅显示来自 ${opt.host} 的资源`;
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = opt.label;
+      const countSpan = document.createElement("span");
+      countSpan.className = "chip-count";
+      countSpan.textContent = String(opt.count);
+      chip.append(labelSpan, countSpan);
+      chip.onclick = () => {
+        activeHost = opt.host;
+        hostChipsEl.querySelectorAll(".host-chip").forEach((el) => el.classList.remove("active"));
+        chip.classList.add("active");
+        applyFilters();
+      };
+      hostChipsEl.appendChild(chip);
     }
+  }
+
+  function applyFilters() {
+    const matched = new Set(filterSelectionItems(rows, {
+      category: activeCategory,
+      host: activeHost,
+      keyword: searchKeyword,
+    }));
 
     let visibleCount = 0;
     for (const item of rows) {
-      const catMatch = activeCategory === "all" || item.category === activeCategory;
-      let textMatch = true;
-      if (searchKeyword) {
-        if (regex) {
-          textMatch = regex.test(item.text) || regex.test(item.link);
-        } else {
-          const lower = searchKeyword.toLowerCase();
-          textMatch = item.text.toLowerCase().includes(lower) || item.link.toLowerCase().includes(lower);
-        }
-      }
-      item.visible = catMatch && textMatch;
+      item.visible = matched.has(item);
       item.row.style.display = item.visible ? "flex" : "none";
       if (item.visible) visibleCount += 1;
     }
@@ -248,6 +354,13 @@ function init() {
     const checked = visibleRows.filter((item) => item.checkbox.checked).length;
     sendBtn.disabled = sending || checked === 0;
     sendBtn.textContent = sending ? "正在添加…" : `下载所选（${checked}）`;
+    if (copyBtn) {
+      copyBtn.disabled = sending || checked === 0;
+    }
+    if (selectedSummaryEl) {
+      selectedSummaryEl.textContent = `已选 ${checked} / ${visibleRows.length}`;
+      selectedSummaryEl.classList.toggle("empty", checked === 0);
+    }
     if (selectAllEl) {
       selectAllEl.checked = visibleRows.length > 0 && checked === visibleRows.length;
       selectAllEl.indeterminate = checked > 0 && checked < visibleRows.length;
@@ -276,6 +389,28 @@ function init() {
       }
       updateSendState();
     });
+  }
+
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      const urls = collectCopyableLinks(rows);
+      if (!urls.length) return;
+      try {
+        await copyTextToClipboard(formatSelectedLinksForCopy(rows));
+        statusEl.textContent = `已复制 ${urls.length} 条链接到剪贴板`;
+        statusEl.classList.remove("error");
+        statusEl.classList.add("ok");
+        copyBtn.textContent = `已复制（${urls.length}）✓`;
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(() => {
+          copyBtn.textContent = "复制所选链接";
+        }, 1600);
+      } catch {
+        statusEl.textContent = "复制失败，请检查浏览器剪贴板权限";
+        statusEl.classList.remove("ok");
+        statusEl.classList.add("error");
+      }
+    };
   }
 
   updateSendState();

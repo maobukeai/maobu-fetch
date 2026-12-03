@@ -6,6 +6,52 @@ import { isDownloadableMagnet, isMagnetUrl } from "./links.js";
 const $ = (id) => document.getElementById(id);
 const fields = ["allowHosts", "blockHosts", "extensions", "snifferHosts", "customMediaDomains"];
 
+const EXTENSION_PRESETS = {
+  installer: { label: "安装包", exts: ["exe", "msi", "apk", "dmg", "deb", "rpm", "pkg"] },
+  archive: { label: "压缩包", exts: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz"] },
+  media: { label: "音视频", exts: ["mp4", "mkv", "mov", "webm", "avi", "mp3", "flac", "m4a", "wav"] },
+  image: { label: "系统镜像", exts: ["iso", "img", "vhd", "vhdx", "ova", "qcow2"] },
+};
+
+function syncExtensionPresetChips() {
+  const container = $("extensionPresets");
+  const textarea = $("extensions");
+  if (!container || !textarea) return;
+  const currentSet = new Set(parseRules(textarea.value, normalizeExtension).values);
+  container.querySelectorAll(".preset-chip[data-preset]").forEach((btn) => {
+    const preset = EXTENSION_PRESETS[btn.dataset.preset];
+    if (!preset) return;
+    const allPresent = preset.exts.every((ext) => currentSet.has(ext));
+    btn.classList.toggle("applied", allPresent);
+    btn.setAttribute("aria-pressed", allPresent ? "true" : "false");
+  });
+}
+
+function appendExtensionPreset(presetKey) {
+  const preset = EXTENSION_PRESETS[presetKey];
+  const textarea = $("extensions");
+  if (!preset || !textarea) return;
+  const { values, invalid } = parseRules(textarea.value, normalizeExtension);
+  const existing = new Set(values);
+  const added = [];
+  for (const ext of preset.exts) {
+    if (!existing.has(ext)) {
+      existing.add(ext);
+      values.push(ext);
+      added.push(ext);
+    }
+  }
+  const mergedLines = [...values, ...invalid];
+  textarea.value = mergedLines.join("\n");
+  validateLive();
+  syncExtensionPresetChips();
+  if (added.length) {
+    showMessage(`已追加「${preset.label}」预设（新增 ${added.length} 项），点击「保存规则」生效。`, false);
+  } else {
+    showMessage(`「${preset.label}」预设中的扩展名已全部包含。`, false);
+  }
+}
+
 function showMessage(text, error = false) {
   $("message").textContent = text;
   $("message").classList.toggle("error", error);
@@ -21,6 +67,7 @@ function render(settings) {
   if ("interceptMagnet" in settings) {
     $("interceptMagnet").checked = settings.interceptMagnet !== false;
   }
+  syncExtensionPresetChips();
 }
 
 function collect() {
@@ -97,10 +144,22 @@ function validateLive() {
 for (const fieldId of fields) {
   $(fieldId).addEventListener("input", () => {
     clearTimeout(validateTimer);
-    validateTimer = setTimeout(validateLive, 300);
+    validateTimer = setTimeout(() => {
+      validateLive();
+      if (fieldId === "extensions") syncExtensionPresetChips();
+    }, 300);
+  });
+}
+const extensionPresetsEl = $("extensionPresets");
+if (extensionPresetsEl) {
+  extensionPresetsEl.addEventListener("click", (event) => {
+    const btn = event.target.closest?.(".preset-chip[data-preset]");
+    if (!btn) return;
+    appendExtensionPreset(btn.dataset.preset);
   });
 }
 validateLive();
+syncExtensionPresetChips();
 
 // 磁力接管开关即时保存（独立于下方"保存规则"按钮的域名/类型规则）。
 $("interceptMagnet").onchange = async (event) => {

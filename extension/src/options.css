@@ -56,7 +56,7 @@ section {
   border: 1px solid var(--ext-border);
   border-radius: 9px;
   background: var(--ext-card);
-  box-shadow: var(--ext-shadow);
+  box-shadow: var(--ext-card-highlight), var(--ext-shadow);
 }
 
 label {
@@ -64,6 +64,51 @@ label {
   margin-bottom: 6px;
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.field-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.field-head label {
+  margin-bottom: 0;
+}
+
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.preset-chip {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ext-border-strong);
+  border-radius: 999px;
+  background: var(--ext-control);
+  color: var(--ext-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--ext-accent);
+  background: var(--ext-accent-soft);
+  color: var(--ext-accent);
+}
+
+.preset-chip.applied {
+  border-color: var(--ext-success-border);
+  background: var(--ext-success-soft);
+  color: var(--ext-success);
 }
 
 label.toggle-row {
@@ -99,7 +144,7 @@ textarea {
 textarea:focus,
 .tester input:focus {
   border-color: var(--ext-accent);
-  box-shadow: 0 0 0 2px var(--ext-accent-soft);
+  box-shadow: 0 0 0 2px var(--ext-focus-ring);
 }
 
 small {
@@ -178,6 +223,7 @@ textarea:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--ext-accent);
   outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--ext-focus-ring);
 }
 
 /* 即时校验提示 */
@@ -211,7 +257,7 @@ input:focus-visible {
 @media (max-width: 520px) {
   footer { align-items: stretch; flex-direction: column-reverse; }
   footer div { display: grid; grid-template-columns: 1fr 1fr; }
-  button { width: 100%; }
+  button:not(.preset-chip) { width: 100%; }
   .tester-row { grid-template-columns: 1fr; }
 }
 
