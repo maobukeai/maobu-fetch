@@ -17,8 +17,10 @@ import {
   AlertCircle,
   AlertTriangle,
   Archive,
+  BarChart3,
   Check,
   ChevronDown,
+  Command,
   Download,
   ExternalLink,
   FolderOpen,
@@ -43,6 +45,7 @@ import { setLocale, t, useLocale } from "./i18n";
 import type {
   AdvancedFilter,
   AppSettings,
+  ColorScheme,
   DeepLinkReceivedPayload,
   DownloadTask,
   FilterKey,
@@ -124,7 +127,18 @@ import {
   extractDroppedUrls,
   MAX_DROPPED_TORRENT_BYTES,
 } from "./drag-drop";
-import { reorderTaskIdsWithinPriority } from "./priority";
+import {
+  reorderTaskIdsWithinPriority,
+  TASK_PRIORITY_PRESETS,
+} from "./priority";
+import { CommandPalette } from "./components/workspace/CommandPalette";
+import { QuickSpeedPopover } from "./components/workspace/QuickSpeedPopover";
+import { WorkspaceInsightsModal } from "./components/workspace/WorkspaceInsightsModal";
+import {
+  formatSpeedLimitKbps,
+  SETTINGS_TARGET_SECTION_KEY,
+} from "./components/workspace/workspace-hub-model";
+import "./styles/workspace-hub.css";
 
 const defaults: AppSettings = {
   download_dir: "",
@@ -335,6 +349,9 @@ export default function App() {
   const [lanDropInitialLinks, setLanDropInitialLinks] = useState<string[] | undefined>(
     undefined
   );
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [quickSpeedOpen, setQuickSpeedOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
 
   const openLanDropWithLinks = (links: string[]) => {
     const valid = collectSendableTaskLinks(links.map((url) => ({ url })));
@@ -664,7 +681,7 @@ export default function App() {
         } else if (payload.action === "import") {
           const count = payload.count ?? 0;
           if (count > 0) {
-            setToast({ kind: "ok", text: `已导入 ${count} 个任务` });
+            setToast({ kind: "ok", text: t("toasts.importedTasks", { count }) });
           }
         }
       })
@@ -677,7 +694,7 @@ export default function App() {
         if (count > 0) {
           setToast({
             kind: "error",
-            text: `当前为计量网络，已暂停 ${count} 个任务`,
+            text: t("toasts.meteredNetworkPaused", { count }),
           });
         }
       })
@@ -785,7 +802,7 @@ export default function App() {
           document.documentElement.dataset.windowStyle = "solid";
           setToast({
             kind: "error",
-            text: `无法应用磨砂玻璃效果：${String(error)}`,
+            text: t("toasts.frostedGlassFailed", { error: String(error) }),
           });
         }
       );
@@ -966,7 +983,9 @@ export default function App() {
         aboutOpen ||
         showCloseConfirm ||
         deleteConfirm ||
-        context
+        context ||
+        commandPaletteOpen ||
+        insightsOpen
       )
         return;
       const transfer = event.dataTransfer;
@@ -1043,6 +1062,8 @@ export default function App() {
     showCloseConfirm,
     deleteConfirm,
     context,
+    commandPaletteOpen,
+    insightsOpen,
   ]);
 
   const lastSelectedTaskId = useRef<string | undefined>(undefined);
@@ -1228,19 +1249,147 @@ export default function App() {
   }, [visibleSelection, activeTask, settings.detail_default_collapsed]);
 
   const active = tasks.filter((task) => task.status === "downloading");
+  const scheduledCount = useMemo(
+    () => partitioned.mainTasks.filter((task) => task.status === "scheduled").length,
+    [partitioned.mainTasks]
+  );
   const totalSpeed = active.reduce((sum, task) => sum + task.speed, 0);
   const notify = useCallback((text: string, kind: "ok" | "error" = "ok") =>
     setToast({ text, kind }), []);
   notifyRef.current = notify;
   refreshRef.current = refresh;
 
+  const updateSettingsQuick = useCallback(
+    async (patch: Partial<AppSettings>, successMessage: string) => {
+      const next: AppSettings = { ...settings, ...patch };
+      try {
+        if (isDesktop()) {
+          await api.saveSettings(next);
+        }
+        setSettings(next);
+        notify(successMessage);
+      } catch (error) {
+        notify(String(error), "error");
+      }
+    },
+    [settings, notify]
+  );
+
+  const openSettingsAtSection = useCallback((section?: string) => {
+    setQuickSpeedOpen(false);
+    if (section) {
+      try {
+        sessionStorage.setItem(SETTINGS_TARGET_SECTION_KEY, section);
+      } catch {}
+    }
+    setSettingsOpen(true);
+  }, []);
+
+  const handlePasteNewTask = useCallback(async () => {
+    try {
+      const text = isDesktop()
+        ? await readText()
+        : await navigator.clipboard.readText();
+      const urls = extractDroppedUrls(text || "");
+      const trimmed = (text || "").trim();
+      const candidate =
+        urls.length > 0
+          ? urls.join("\n")
+          : trimmed.toLowerCase().startsWith("magnet:")
+          ? trimmed.split(/\r?\n/)[0]
+          : "";
+      if (!candidate) {
+        notify(t("toasts.clipboardEmpty"), "error");
+        return;
+      }
+      setDroppedTorrent(null);
+      setInitialUrlFromClipboard(candidate);
+      setNewOpen(true);
+    } catch (error) {
+      notify(t("toasts.clipboardReadFailed", { error: String(error) }), "error");
+    }
+  }, [notify]);
+
+  const handleStartAllTasks = useCallback(async () => {
+    const ids = partitioned.mainTasks
+      .filter((task) =>
+        [
+          "paused",
+          "queued",
+          "failed",
+          "interrupted",
+          "scheduled",
+          "paused-by-low-disk",
+          "paused-by-metered",
+        ].includes(task.status)
+      )
+      .map((task) => task.id);
+    if (ids.length === 0) {
+      notify(t("toasts.noTasksToStart"));
+      return;
+    }
+    try {
+      await api.bulkAction(ids, "resume");
+      notify(t("toasts.allTasksStarted", { count: ids.length }));
+    } catch (error) {
+      notify(String(error), "error");
+    }
+  }, [partitioned.mainTasks, notify]);
+
+  const handlePauseAllTasks = useCallback(async () => {
+    const ids = partitioned.mainTasks
+      .filter((task) =>
+        ["downloading", "queued", "waiting-network", "verifying"].includes(
+          task.status
+        )
+      )
+      .map((task) => task.id);
+    if (ids.length === 0) {
+      notify(t("toasts.noTasksToPause"));
+      return;
+    }
+    try {
+      await api.bulkAction(ids, "pause");
+      notify(t("toasts.allTasksPaused", { count: ids.length }));
+    } catch (error) {
+      notify(String(error), "error");
+    }
+  }, [partitioned.mainTasks, notify]);
+
+  const handleBulkPriority = useCallback(
+    async (priority: number) => {
+      const ids = [...visibleSelection.ids];
+      if (ids.length === 0) return;
+      try {
+        for (const id of ids) {
+          await api.updateTaskOptions(id, { priority });
+        }
+        const label =
+          priority <= TASK_PRIORITY_PRESETS.high
+            ? t("batchTags.priorityHigh")
+            : priority >= TASK_PRIORITY_PRESETS.low
+            ? t("batchTags.priorityLow")
+            : t("batchTags.priorityNormal");
+        notify(
+          t("toasts.bulkPriorityUpdated", {
+            count: ids.length,
+            priority: label,
+          })
+        );
+      } catch (error) {
+        notify(String(error), "error");
+      }
+    },
+    [visibleSelection.ids, notify]
+  );
+
   const armPowerAction = async (action: Exclude<PowerAction, "none">) => {
     try {
       setPowerAction(await api.armPowerAction(action));
       notify(
         action === "shutdown"
-          ? "已设置队列完成后关机"
-          : "已设置队列完成后休眠"
+          ? t("toasts.shutdownArmed")
+          : t("toasts.hibernateArmed")
       );
     } catch (error) {
       notify(String(error), "error");
@@ -1251,7 +1400,7 @@ export default function App() {
   const cancelPowerAction = async () => {
     try {
       setPowerAction(await api.cancelPowerAction());
-      notify("已取消队列完成后的系统操作");
+      notify(t("toasts.powerActionCancelled"));
     } catch (error) {
       notify(String(error), "error");
     }
@@ -1268,7 +1417,7 @@ export default function App() {
           await api.action(id, "redownload");
         }
         setSelected(new Set());
-        notify("已重新加入下载队列并开始下载");
+        notify(t("toasts.requeuedToDownload"));
         return;
       }
       const ids =
@@ -1280,7 +1429,11 @@ export default function App() {
           : [...selectedIds];
       if (ids.length === 0) return;
       await api.bulkAction(ids, action);
-      notify(action === "pause" ? "已暂停所选任务" : "任务已加入队列");
+      notify(
+        action === "pause"
+          ? t("toasts.pausedSelected")
+          : t("toasts.queuedSelected")
+      );
     } catch (error) {
       notify(String(error), "error");
     }
@@ -1352,10 +1505,7 @@ export default function App() {
         const dropTarget = currentTasks.find((t) => t.id === targetId);
         if (!dragged || !dropTarget) return;
         if (dragged.priority !== dropTarget.priority) {
-          notifyRef.current(
-            "请通过右键菜单或数字优先级调整跨优先级排序",
-            "error"
-          );
+          notifyRef.current(t("toasts.dragPriorityHint"), "error");
           return;
         }
         const reorderedIds = reorderTaskIdsWithinPriority(
@@ -1379,7 +1529,7 @@ export default function App() {
           );
           setSort({ key: "queue_position", desc: false });
           void refreshRef.current();
-          notifyRef.current("队列顺序已更新");
+          notifyRef.current(t("toasts.queueOrderUpdated"));
         } catch (error) {
           notifyRef.current(String(error), "error");
         }
@@ -1450,22 +1600,22 @@ export default function App() {
           isHistoryView
             ? deleteFile
               ? count === 1
-                ? "已从历史中彻底删除任务及文件"
-                : `已从历史中彻底删除 ${count} 个任务及文件`
+                ? t("toasts.historyDeletedOneWithFile")
+                : t("toasts.historyDeletedManyWithFile", { count })
               : count === 1
-              ? "已从历史中彻底删除任务记录"
-              : `已从历史中彻底删除 ${count} 个任务记录`
+              ? t("toasts.historyDeletedOneRecord")
+              : t("toasts.historyDeletedManyRecord", { count })
             : deleteFile
             ? count === 1
-              ? "任务文件已删除，下载链接已归档至历史记录"
-              : `${count} 个任务文件已删除，链接已归档至历史`
+              ? t("toasts.archivedOneWithFile")
+              : t("toasts.archivedManyWithFile", { count })
             : hasIncomplete
             ? count === 1
-              ? "任务及未完成文件已清理，下载链接已保留至历史记录"
-              : `${count} 个任务及未完成文件已清理，链接已保留至历史`
+              ? t("toasts.archivedOneIncomplete")
+              : t("toasts.archivedManyIncomplete", { count })
             : count === 1
-            ? "任务已移入历史记录（可随时在历史中重新下载）"
-            : `${count} 个任务已移入历史记录`
+            ? t("toasts.archivedOneRecord")
+            : t("toasts.archivedManyRecord", { count })
         );
       } catch (error) {
         notify(String(error), "error");
@@ -1503,9 +1653,24 @@ export default function App() {
         aboutOpen ||
         showCloseConfirm ||
         deleteConfirm ||
-        context
+        context ||
+        commandPaletteOpen ||
+        insightsOpen
       )
         return;
+
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        if (isEditing()) return;
+        event.preventDefault();
+        setQuickSpeedOpen(false);
+        setCommandPaletteOpen(true);
+        return;
+      }
 
       if (
         (event.ctrlKey || event.metaKey) &&
@@ -1572,10 +1737,15 @@ export default function App() {
         void navigator.clipboard
           .writeText(text)
           .then(() =>
-            notify(`已复制 ${visibleSelection.tasks.length} 个来源 URL`)
+            notify(
+              t("toasts.copiedUrls", { count: visibleSelection.tasks.length })
+            )
           )
           .catch((error) =>
-            notify(`复制 URL 失败：${String(error)}`, "error")
+            notify(
+              t("toasts.copyUrlsFailed", { error: String(error) }),
+              "error"
+            )
           );
         return;
       }
@@ -1603,7 +1773,7 @@ export default function App() {
         if (!selectedOne) return;
         event.preventDefault();
         if (selectedOne.status !== "queued") {
-          notify("任务已开始，无法重命名", "error");
+          notify(t("toasts.cannotRenameStarted"), "error");
           return;
         }
         setRenameTarget(selectedOne);
@@ -1640,6 +1810,8 @@ export default function App() {
     showCloseConfirm,
     deleteConfirm,
     context,
+    commandPaletteOpen,
+    insightsOpen,
     view,
     requestDeleteConfirmation,
     settings.shortcut_keys,
@@ -1753,7 +1925,7 @@ export default function App() {
                   }}
                 >
                   <ShieldCheck size={11} />
-                  同步/配置凭证
+                  {t("toasts.syncYoutubeCredentials")}
                 </button>
               )}
             </div>
@@ -1918,18 +2090,41 @@ export default function App() {
               <span>{t("nav.history")}</span>
               <small>{partitioned.historyTasks.length || ""}</small>
             </button>
+            <button
+              className={insightsOpen ? "nav-item active" : "nav-item"}
+              onClick={() => setInsightsOpen(true)}
+              title={t("nav.insights")}
+            >
+              <BarChart3 size={14} />
+              <span>{t("nav.insights")}</span>
+              <small>{scheduledCount || ""}</small>
+            </button>
           </div>
           <div className="nav-footer">
+            <QuickSpeedPopover
+              open={quickSpeedOpen}
+              settings={settings}
+              totalSpeed={totalSpeed}
+              activeCount={active.length}
+              onClose={() => setQuickSpeedOpen(false)}
+              onUpdateSettings={updateSettingsQuick}
+              onOpenNetworkSettings={() => openSettingsAtSection("network")}
+              notify={notify}
+            />
             <button
               className="nav-settings"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openSettingsAtSection()}
             >
               <Settings size={15} />
               <span>{t("nav.settings")}</span>
             </button>
-            <div
-              className="nav-status"
-              onClick={() => setSettingsOpen(true)}
+            <button
+              type="button"
+              className={quickSpeedOpen ? "nav-status active" : "nav-status"}
+              onClick={() => setQuickSpeedOpen((value) => !value)}
+              aria-expanded={quickSpeedOpen}
+              aria-label={t("nav.quickSpeedAria")}
+              title={t("nav.quickSpeedAria")}
             >
               <i
                 className={
@@ -1942,11 +2137,27 @@ export default function App() {
                   count: active.length,
                 })}
               </span>
+              {settings.speed_limit_kbps > 0 && (
+                <span
+                  className="nav-status-limit"
+                  title={t("nav.speedLimitBadge", {
+                    limit: formatSpeedLimitKbps(
+                      settings.speed_limit_kbps,
+                      t("quickSpeed.unlimited")
+                    ),
+                  })}
+                >
+                  {formatSpeedLimitKbps(
+                    settings.speed_limit_kbps,
+                    t("quickSpeed.unlimited")
+                  )}
+                </span>
+              )}
               <NavSpeedSpark
                 totalSpeed={totalSpeed}
                 activeCount={active.length}
               />
-            </div>
+            </button>
           </div>
         </aside>
         <main className="workspace">
@@ -1965,7 +2176,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSearch("")}
-                  aria-label={t("common.clear") || "清空"}
+                  aria-label={t("common.clear")}
                 >
                   <X size={13} />
                 </button>
@@ -1975,6 +2186,21 @@ export default function App() {
                 </kbd>
               )}
             </label>
+            <button
+              type="button"
+              className="ws-cmd-trigger"
+              onClick={() => {
+                setQuickSpeedOpen(false);
+                setCommandPaletteOpen(true);
+              }}
+              title={t("toolbar.commandPaletteAria")}
+              aria-label={t("toolbar.commandPaletteAria")}
+            >
+              <Command size={13} />
+              <kbd className="ws-kbd" aria-hidden="true">
+                Ctrl+K
+              </kbd>
+            </button>
             <div className="toolbar-actions">
               <button
                 className="action-btn-standalone action-btn-primary"
@@ -2525,9 +2751,7 @@ export default function App() {
                   onClose={() => setShowDetails(false)}
                   notify={notify}
                   selectedCount={visibleSelection.ids.size}
-                  onOpenProxySettings={() => {
-                    setSettingsOpen(true);
-                  }}
+                  onOpenProxySettings={() => openSettingsAtSection("network")}
                   onOpenYouTubeModal={() =>
                     setYoutubeModalTaskId(activeTask?.id || "")
                   }
@@ -2540,8 +2764,14 @@ export default function App() {
           </section>
           <BulkActionBar
             selectedCount={visibleSelection.ids.size}
+            selectedTaskIds={[...visibleSelection.ids]}
+            tags={tags}
+            taskTagsMap={taskTags}
             onStartAll={() => void bulk("resume")}
             onPauseAll={() => void bulk("pause")}
+            onSetPriority={(priority) => void handleBulkPriority(priority)}
+            onTagsChanged={refreshTags}
+            notify={notify}
             onSendToPhone={() =>
               openLanDropForTasks(
                 tasks.filter((task) => visibleSelection.ids.has(task.id))
@@ -2565,7 +2795,9 @@ export default function App() {
           !aboutOpen &&
           !showCloseConfirm &&
           !deleteConfirm &&
-          !context && (
+          !context &&
+          !commandPaletteOpen &&
+          !insightsOpen && (
             <div className="drop-overlay" aria-hidden="true">
               <div className="drop-overlay-card">
                 <Download size={20} strokeWidth={2} />
@@ -2657,8 +2889,52 @@ export default function App() {
               await api.updateTaskOptions(speedLimitTarget.id, {
                 perTaskSpeedLimit: limitKb * 1024,
               });
-              notify("限速已更新");
+              notify(t("toasts.speedLimitUpdated"));
             }}
+          />
+        )}
+        <CommandPalette
+          open={commandPaletteOpen}
+          tasks={tasks}
+          settings={settings}
+          onClose={() => setCommandPaletteOpen(false)}
+          onNewTask={() => setNewOpen(true)}
+          onPasteNewTask={() => void handlePasteNewTask()}
+          onOpenLanDrop={() => {
+            setLanDropInitialLinks(undefined);
+            setLanDropOpen(true);
+          }}
+          onOpenInsights={() => setInsightsOpen(true)}
+          onStartAll={() => void handleStartAllTasks()}
+          onPauseAll={() => void handlePauseAllTasks()}
+          onSetSpeedLimit={(kbps) => {
+            const label = formatSpeedLimitKbps(kbps, t("quickSpeed.unlimited"));
+            void updateSettingsQuick(
+              { speed_limit_kbps: kbps },
+              t("toasts.globalSpeedLimitSet", { value: label })
+            );
+          }}
+          onSetColorScheme={(scheme: ColorScheme) => {
+            const themeLabel =
+              scheme === "light"
+                ? t("commandPalette.themeLabelLight")
+                : scheme === "dark"
+                ? t("commandPalette.themeLabelDark")
+                : t("commandPalette.themeLabelSystem");
+            void updateSettingsQuick(
+              { color_scheme: scheme },
+              t("toasts.themeSwitched", { theme: themeLabel })
+            );
+          }}
+          onOpenSettings={(section) => openSettingsAtSection(section)}
+          onFocusTask={focusWorkspaceTask}
+        />
+        {insightsOpen && (
+          <WorkspaceInsightsModal
+            tasks={tasks}
+            onClose={() => setInsightsOpen(false)}
+            onFocusTask={focusWorkspaceTask}
+            notify={notify}
           />
         )}
         {globalToastLayer}

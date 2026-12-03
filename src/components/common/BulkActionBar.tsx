@@ -1,24 +1,83 @@
-﻿import { CheckSquare, Pause, Play, Smartphone, Trash2, X } from "lucide-react";
+﻿import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUpDown,
+  CheckSquare,
+  Pause,
+  Play,
+  Smartphone,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from "lucide-react";
 import { t, useLocale } from "../../i18n";
+import { TASK_PRIORITY_PRESETS } from "../../priority";
+import type { Tag, TaskTagsMap } from "../../types";
+import { BatchTagPopover } from "../workspace/BatchTagPopover";
 
 export function BulkActionBar({
   selectedCount,
+  selectedTaskIds = [],
+  tags = [],
+  taskTagsMap = {},
   onStartAll,
   onPauseAll,
+  onSetPriority,
+  onTagsChanged,
+  notify,
   onSendToPhone,
   onDeleteRecords,
   onDeleteFiles,
   onDeselectAll,
 }: {
   selectedCount: number;
+  selectedTaskIds?: string[];
+  tags?: Tag[];
+  taskTagsMap?: TaskTagsMap;
   onStartAll: () => void;
   onPauseAll: () => void;
+  onSetPriority?: (priority: number) => void;
+  onTagsChanged?: () => Promise<void>;
+  notify?: (text: string, kind?: "ok" | "error") => void;
   onSendToPhone?: () => void;
   onDeleteRecords: () => void;
   onDeleteFiles: () => void;
   onDeselectAll: () => void;
 }) {
   useLocale();
+  const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
+  const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
+  const priorityMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (selectedCount <= 1) {
+      setTagPopoverOpen(false);
+      setPriorityMenuOpen(false);
+    }
+  }, [selectedCount]);
+
+  useEffect(() => {
+    if (!priorityMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (priorityMenuRef.current?.contains(target)) return;
+      if (target.closest("[data-bulk-priority-trigger]")) return;
+      setPriorityMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPriorityMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [priorityMenuOpen]);
+
   if (selectedCount <= 1) return null;
 
   return (
@@ -27,9 +86,67 @@ export function BulkActionBar({
       role="toolbar"
       aria-label={t("toolbar.bulkActionTitle") || "批量操作"}
     >
+      {onTagsChanged && notify && (
+        <BatchTagPopover
+          open={tagPopoverOpen}
+          selectedTaskIds={selectedTaskIds}
+          tags={tags}
+          taskTagsMap={taskTagsMap}
+          onClose={() => setTagPopoverOpen(false)}
+          onTagsChanged={onTagsChanged}
+          notify={notify}
+        />
+      )}
+
+      {onSetPriority && priorityMenuOpen && (
+        <div
+          ref={priorityMenuRef}
+          className="ws-bulk-priority-popover"
+          role="menu"
+          aria-label={t("toolbar.bulkPriorityTitle")}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="ws-priority-pill priority-high"
+            onClick={() => {
+              setPriorityMenuOpen(false);
+              onSetPriority(TASK_PRIORITY_PRESETS.high);
+            }}
+          >
+            {t("batchTags.priorityHigh")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="ws-priority-pill priority-normal"
+            onClick={() => {
+              setPriorityMenuOpen(false);
+              onSetPriority(TASK_PRIORITY_PRESETS.normal);
+            }}
+          >
+            {t("batchTags.priorityNormal")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="ws-priority-pill priority-low"
+            onClick={() => {
+              setPriorityMenuOpen(false);
+              onSetPriority(TASK_PRIORITY_PRESETS.low);
+            }}
+          >
+            {t("batchTags.priorityLow")}
+          </button>
+        </div>
+      )}
+
       <div className="bulk-badge">
         <CheckSquare size={13} />
-        <span>{t("dialogs.selectedItemsCount", { count: selectedCount }) || `已选择 ${selectedCount} 项`}</span>
+        <span>
+          {t("dialogs.selectedItemsCount", { count: selectedCount }) ||
+            `已选择 ${selectedCount} 项`}
+        </span>
       </div>
 
       <div className="bulk-separator" />
@@ -54,6 +171,40 @@ export function BulkActionBar({
           <Pause size={12} />
           <span>{t("toolbar.bulkPause") || "暂停"}</span>
         </button>
+
+        {onTagsChanged && notify && (
+          <button
+            type="button"
+            data-bulk-tag-trigger="true"
+            className={tagPopoverOpen ? "bulk-btn active" : "bulk-btn"}
+            onClick={() => {
+              setPriorityMenuOpen(false);
+              setTagPopoverOpen((v) => !v);
+            }}
+            aria-expanded={tagPopoverOpen}
+            title={t("toolbar.bulkTagsTitle")}
+          >
+            <TagIcon size={12} />
+            <span>{t("toolbar.bulkTags")}</span>
+          </button>
+        )}
+
+        {onSetPriority && (
+          <button
+            type="button"
+            data-bulk-priority-trigger="true"
+            className={priorityMenuOpen ? "bulk-btn active" : "bulk-btn"}
+            onClick={() => {
+              setTagPopoverOpen(false);
+              setPriorityMenuOpen((v) => !v);
+            }}
+            aria-expanded={priorityMenuOpen}
+            title={t("toolbar.bulkPriorityTitle")}
+          >
+            <ArrowUpDown size={12} />
+            <span>{t("toolbar.bulkPriority")}</span>
+          </button>
+        )}
 
         {onSendToPhone && (
           <button
