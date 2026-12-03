@@ -111,6 +111,12 @@
   padding: 0 9px;
   gap: 7px;
   font-size: 12px;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.settings-page .settings-nav-list .nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .settings-nav-item-label {
@@ -532,10 +538,148 @@
   }
 }
 
+/* ---------------- 常用方案快捷导入胶囊条 ---------------- */
+.settings-starter-strip {
+  margin: 8px 0 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-solid);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.settings-starter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-starter-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-starter-title svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.settings-starter-all-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.settings-starter-all-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.settings-starter-all-btn:focus-visible,
+.settings-starter-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-starter-all-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.settings-starter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-starter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.settings-starter-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.settings-starter-pill svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.settings-starter-meta {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-starter-pill:hover:not(:disabled) .settings-starter-meta {
+  color: var(--accent);
+}
+
+.settings-starter-pill.installed {
+  border-style: dashed;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.85;
+}
+
+.settings-starter-pill.installed svg {
+  color: var(--success);
+}
+
+.settings-starter-pill.installed .settings-starter-meta {
+  color: var(--subtle);
+}
+
+:root[data-window-style="frosted"] .settings-starter-strip {
+  background: var(--surface);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .settings-content-anim,
   .settings-group.settings-anchor-flash .settings-group-content {
     animation: none;
+  }
+  .settings-page .settings-nav-list .nav-item,
+  .settings-anchor-pill,
+  .settings-floating-capsule,
+  .settings-starter-all-btn,
+  .settings-starter-pill {
+    transition: none;
   }
 }
 .settings-page .task-migration-actions { flex-wrap: wrap; }

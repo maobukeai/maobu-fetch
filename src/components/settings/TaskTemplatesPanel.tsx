@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import type { CompletionAction, TaskTemplate, TaskTemplateTestResult } from "../../types";
 import { Select } from "../Select";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
 import { CompletionActionEditor } from "../CompletionActionEditor";
+import {
+  TASK_TEMPLATE_STARTERS,
+  buildStarterTaskTemplate,
+  findMissingTemplateStarters,
+  isTemplateStarterInstalled,
+  type TaskTemplateStarter,
+} from "./settings-starters";
 
 export function TaskTemplatesPanel({
   notify,
@@ -21,6 +28,13 @@ export function TaskTemplatesPanel({
   const [testUrl, setTestUrl] = useState("");
   const [testResult, setTestResult] = useState<TaskTemplateTestResult | null>(null);
   const [headersText, setHeadersText] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<TaskTemplate | null>(null);
+  const [importingStarter, setImportingStarter] = useState(false);
+
+  const missingStarters = useMemo(
+    () => findMissingTemplateStarters(templates),
+    [templates]
+  );
 
   const reload = async () => {
     setLoading(true);
@@ -132,14 +146,56 @@ export function TaskTemplatesPanel({
     }
   };
 
-  const removeTemplate = async (id: string) => {
-    if (!confirm("确定删除此任务模板？")) return;
+  const confirmDeleteTemplate = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
     try {
-      await api.taskTemplateDelete(id);
+      await api.taskTemplateDelete(targetId);
       notify("已删除任务模板");
       await reload();
     } catch (error) {
       notify(String(error), "error");
+    }
+  };
+
+  const addStarterTemplate = async (starter: TaskTemplateStarter) => {
+    if (importingStarter || isTemplateStarterInstalled(starter, templates)) return;
+    setImportingStarter(true);
+    try {
+      const nextPriority =
+        templates.reduce((max, t) => Math.max(max, t.priority), -1) + 1;
+      const tpl = buildStarterTaskTemplate(starter, nextPriority);
+      await api.taskTemplateAdd(tpl);
+      notify(`已添加任务模板：${starter.name}`);
+      await reload();
+    } catch (error) {
+      notify(String(error), "error");
+    } finally {
+      setImportingStarter(false);
+    }
+  };
+
+  const addAllStarterTemplates = async () => {
+    if (importingStarter || missingStarters.length === 0) return;
+    setImportingStarter(true);
+    try {
+      let nextPriority =
+        templates.reduce((max, t) => Math.max(max, t.priority), -1) + 1;
+      let addedCount = 0;
+      for (const starter of missingStarters) {
+        const tpl = buildStarterTaskTemplate(starter, nextPriority);
+        await api.taskTemplateAdd(tpl);
+        nextPriority += 1;
+        addedCount += 1;
+      }
+      notify(`已一键导入 ${addedCount} 条常用任务模板`);
+      await reload();
+    } catch (error) {
+      notify(String(error), "error");
+      await reload();
+    } finally {
+      setImportingStarter(false);
     }
   };
 
@@ -222,6 +278,60 @@ export function TaskTemplatesPanel({
           <span>刷新</span>
         </button>
       </div>
+      <div className="settings-starter-strip" aria-label="常用任务模板快捷导入">
+        <div className="settings-starter-header">
+          <span className="settings-starter-title">
+            <Sparkles size={12} aria-hidden="true" />
+            <span>常用方案一键添加</span>
+          </span>
+          <button
+            type="button"
+            className="settings-starter-all-btn"
+            disabled={loading || importingStarter || missingStarters.length === 0}
+            onClick={() => void addAllStarterTemplates()}
+          >
+            {missingStarters.length === 0
+              ? "已全部导入"
+              : `一键导入全部 (${missingStarters.length})`}
+          </button>
+        </div>
+        <div className="settings-starter-pills">
+          {TASK_TEMPLATE_STARTERS.map((starter) => {
+            const installed = isTemplateStarterInstalled(starter, templates);
+            return (
+              <button
+                key={starter.key}
+                type="button"
+                className={
+                  installed
+                    ? "settings-starter-pill installed"
+                    : "settings-starter-pill"
+                }
+                disabled={loading || importingStarter || installed}
+                onClick={() => void addStarterTemplate(starter)}
+                title={
+                  installed
+                    ? `${starter.name}（已添加）`
+                    : `${starter.description}（${starter.domain_pattern} · ${starter.connections} 路）`
+                }
+                aria-label={
+                  installed ? `${starter.name} 已添加` : `添加 ${starter.name}`
+                }
+              >
+                {installed ? (
+                  <Check size={11} aria-hidden="true" />
+                ) : (
+                  <Plus size={11} aria-hidden="true" />
+                )}
+                <span>{starter.shortLabel}</span>
+                <small className="settings-starter-meta">
+                  {starter.connections}路
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       {loading ? (
         <LoaderCircle className="spin" />
       ) : templates.length === 0 ? (
@@ -292,7 +402,8 @@ export function TaskTemplatesPanel({
                 <button
                   title="删除"
                   className="danger"
-                  onClick={() => void removeTemplate(tpl.id)}
+                  onClick={() => setPendingDelete(tpl)}
+                  aria-label={`删除任务模板 ${tpl.name}`}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -491,6 +602,23 @@ export function TaskTemplatesPanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除任务模板"
+          message={
+            <>
+              确定删除任务模板「<strong>{pendingDelete.name}</strong>
+              」（匹配域名 <code>{pendingDelete.domain_pattern}</code>
+              ）吗？此操作不可撤销。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeleteTemplate()}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </SettingsGroup>
   );

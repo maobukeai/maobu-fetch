@@ -3,7 +3,7 @@ import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import type { CompletionAction, DownloadPreset } from "../../types";
 import { Select } from "../Select";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
 import { CompletionActionEditor } from "../CompletionActionEditor";
 
@@ -16,6 +16,7 @@ export function PresetsPanel({
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<DownloadPreset | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<DownloadPreset | null>(null);
 
   const reload = async () => {
     setLoading(true);
@@ -95,10 +96,12 @@ export function PresetsPanel({
     }
   };
 
-  const removePreset = async (id: string) => {
-    if (!confirm("确定删除此下载预设？")) return;
+  const confirmDeletePreset = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
     try {
-      await api.presetDelete(id);
+      await api.presetDelete(targetId);
       notify("已删除下载预设");
       await reload();
     } catch (error) {
@@ -165,7 +168,7 @@ export function PresetsPanel({
                   title="删除"
                   className="danger"
                   disabled={preset.is_builtin}
-                  onClick={() => void removePreset(preset.id)}
+                  onClick={() => setPendingDelete(preset)}
                   aria-label={`删除预设 ${preset.name}`}
                 >
                   <Trash2 size={13} />
@@ -271,6 +274,23 @@ export function PresetsPanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除下载预设"
+          message={
+            <>
+              确定删除下载预设「
+              <strong>{pendingDelete.name || pendingDelete.id}</strong>
+              」吗？已创建的下载任务不受影响。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeletePreset()}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </SettingsGroup>
   );

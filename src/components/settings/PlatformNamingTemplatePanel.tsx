@@ -3,7 +3,7 @@ import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import type { PlatformNamingTemplate } from "../../types";
 import { Select } from "../Select";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
 
 const PLATFORM_LABELS: Array<[string, string]> = [
@@ -28,6 +28,7 @@ export function PlatformNamingTemplatePanel({
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<PlatformNamingTemplate | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PlatformNamingTemplate | null>(null);
 
   const reload = async () => {
     setLoading(true);
@@ -91,14 +92,20 @@ export function PlatformNamingTemplatePanel({
     }
   };
 
-  const removeTemplate = async (template: PlatformNamingTemplate) => {
+  const requestRemoveTemplate = (template: PlatformNamingTemplate) => {
     if (template.is_builtin) {
       notify("内置模板不可删除，可禁用或编辑", "error");
       return;
     }
-    if (!confirm("确定删除此平台命名模板？")) return;
+    setPendingDelete(template);
+  };
+
+  const confirmDeleteTemplate = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
     try {
-      await api.platformNamingTemplateDelete(template.id);
+      await api.platformNamingTemplateDelete(targetId);
       notify("已删除平台命名模板");
       await reload();
     } catch (error) {
@@ -188,7 +195,8 @@ export function PlatformNamingTemplatePanel({
                   title={template.is_builtin ? "内置模板不可删除" : "删除"}
                   className="danger"
                   disabled={template.is_builtin}
-                  onClick={() => void removeTemplate(template)}
+                  onClick={() => requestRemoveTemplate(template)}
+                  aria-label={`删除 ${platformLabel(template.platform)} 命名模板`}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -277,6 +285,23 @@ export function PlatformNamingTemplatePanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除平台命名模板"
+          message={
+            <>
+              确定删除「<strong>{platformLabel(pendingDelete.platform)}</strong>
+              」的命名模板（<code>{pendingDelete.template}</code>
+              ）吗？此操作不可撤销。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeleteTemplate()}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </SettingsGroup>
   );

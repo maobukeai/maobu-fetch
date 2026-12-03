@@ -13,7 +13,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "../../api";
 import type { MediaCredential, MediaCredentialCheckResult } from "../../types";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
 
 function MediaCredentialsGuideModal({ onClose }: { onClose: () => void }) {
@@ -138,6 +138,7 @@ export function MediaCredentialsPanel({
 
   const [editingCheckResult, setEditingCheckResult] = useState<MediaCredentialCheckResult | null>(null);
   const [editingChecking, setEditingChecking] = useState(false);
+  const [pendingDeleteDomain, setPendingDeleteDomain] = useState<string | null>(null);
 
   const reload = async () => {
     setLoading(true);
@@ -274,8 +275,10 @@ export function MediaCredentialsPanel({
     }
   };
 
-  const removeCredential = async (domain: string) => {
-    if (!confirm(`确定删除域名 ${domain} 的凭证？`)) return;
+  const confirmDeleteCredential = async () => {
+    if (!pendingDeleteDomain) return;
+    const domain = pendingDeleteDomain;
+    setPendingDeleteDomain(null);
     try {
       await api.mediaCredentialDelete(domain);
       notify("已删除媒体凭证");
@@ -382,7 +385,8 @@ export function MediaCredentialsPanel({
                     <button
                       title="删除"
                       className="danger"
-                      onClick={() => void removeCredential(cred.domain)}
+                      onClick={() => setPendingDeleteDomain(cred.domain)}
+                      aria-label={`删除域名 ${cred.domain} 的凭证`}
                     >
                       <Trash2 size={12} />
                     </button>
@@ -540,6 +544,22 @@ export function MediaCredentialsPanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDeleteDomain && (
+        <ConfirmDialog
+          title="删除媒体凭证"
+          message={
+            <>
+              确定删除域名 <code>{pendingDeleteDomain}</code>{" "}
+              的本地加密凭证吗？删除后该站点将恢复以游客身份解析。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeleteCredential()}
+          onCancel={() => setPendingDeleteDomain(null)}
+        />
       )}
     </SettingsGroup>
   );

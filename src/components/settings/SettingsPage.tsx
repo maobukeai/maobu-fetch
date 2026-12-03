@@ -81,6 +81,11 @@ import {
   filterSettingsSections,
 } from "./settings-fusion";
 import {
+  SETTINGS_TARGET_SECTION_STORAGE_KEY,
+  isValidSettingsSection,
+  resolveInitialSettingsSection,
+} from "./settings-starters";
+import {
   SettingsFloatingFooter,
   SettingsFusionHeader,
 } from "./SettingsFusionChrome";
@@ -127,6 +132,16 @@ export type SettingsSection =
   | "advanced"
   | "about";
 
+function readStoredSettingsSection(): string | null {
+  try {
+    return typeof window !== "undefined"
+      ? window.sessionStorage?.getItem(SETTINGS_TARGET_SECTION_STORAGE_KEY) ?? null
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function SettingsPage({
   value,
   onChange,
@@ -134,6 +149,7 @@ export function SettingsPage({
   notify,
   totalSpeed = 0,
   activeCount = 0,
+  initialSection,
 }: {
   value: AppSettings;
   onChange: (value: AppSettings) => void;
@@ -141,6 +157,7 @@ export function SettingsPage({
   notify: (text: string, kind?: "ok" | "error") => void;
   totalSpeed?: number;
   activeCount?: number;
+  initialSection?: SettingsSection;
 }) {
   useLocale();
   const appWindow = useMemo(() => (isDesktop() ? getCurrentWindow() : null), []);
@@ -154,11 +171,14 @@ export function SettingsPage({
   }
   const savedRef = useRef(value);
   savedRef.current = value;
-  const [section, setSection] = useState<SettingsSection>("general");
+  const [section, setSection] = useState<SettingsSection>(() =>
+    resolveInitialSettingsSection(initialSection, readStoredSettingsSection())
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [activeAnchor, setActiveAnchor] = useState<string | null>(
-    SETTINGS_SECTION_META.general.anchors[0]?.id ?? null
+    () => SETTINGS_SECTION_META[section].anchors[0]?.id ?? null
   );
+  const prevInitialSectionRef = useRef<SettingsSection | undefined>(initialSection);
   const [flashingAnchor, setFlashingAnchor] = useState<string | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const flashTimerRef = useRef<number | null>(null);
@@ -615,6 +635,28 @@ export function SettingsPage({
     }
   }, []);
 
+  useEffect(() => {
+    const stored = readStoredSettingsSection();
+    if (stored !== null) {
+      try {
+        window.sessionStorage?.removeItem(SETTINGS_TARGET_SECTION_STORAGE_KEY);
+      } catch {
+        // ignore storage restrictions
+      }
+      if (isValidSettingsSection(stored)) {
+        selectSection(stored);
+      }
+    }
+  }, [selectSection]);
+
+  useEffect(() => {
+    if (prevInitialSectionRef.current === initialSection) return;
+    prevInitialSectionRef.current = initialSection;
+    if (isValidSettingsSection(initialSection)) {
+      selectSection(initialSection);
+    }
+  }, [initialSection, selectSection]);
+
   const handleSelectAnchor = useCallback((anchorId: string) => {
     setActiveAnchor(anchorId);
     setFlashingAnchor(null);
@@ -751,6 +793,7 @@ export function SettingsPage({
                     <button
                       key={key}
                       className={section === key ? "nav-item active" : "nav-item"}
+                      aria-current={section === key ? "page" : undefined}
                       onClick={() => selectSection(key)}
                     >
                       <Icon size={15} />
@@ -1504,7 +1547,12 @@ export function SettingsPage({
               />
             </>
           )}
-          {section === "rules" && <CategoryRulesPanel notify={notify} />}
+          {section === "rules" && (
+            <CategoryRulesPanel
+              notify={notify}
+              defaultDownloadDir={draft.download_dir}
+            />
+          )}
           {section === "filename-cleanup" && (
             <FilenameCleanupPanel notify={notify} />
           )}

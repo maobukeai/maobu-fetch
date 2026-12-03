@@ -24,7 +24,11 @@ export function SettingsFusionHeader({
   onSelectAnchor: (anchorId: string) => void;
 }) {
   return (
-    <header className="settings-fusion-header" data-tauri-drag-region>
+    <header
+      className="settings-fusion-header"
+      data-settings-section={section}
+      data-tauri-drag-region
+    >
       <div className="settings-fusion-header-main" data-tauri-drag-region>
         <div className="settings-fusion-eyebrow" data-tauri-drag-region>
           {groupLabel} · {section.toUpperCase()}
@@ -90,7 +94,7 @@ export function SettingsFloatingFooter({
             : "settings-floating-capsule"
         }
       >
-        <span className="settings-dirty-status">
+        <span className="settings-dirty-status" aria-live="polite">
           <i className="settings-dirty-dot" aria-hidden="true" />
           <span>
             {isDirty

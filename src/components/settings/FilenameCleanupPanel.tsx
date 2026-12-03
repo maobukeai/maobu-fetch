@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import type { FilenameCleanupRule } from "../../types";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
 
 const BUILTIN_RULE_IDS = new Set([
@@ -30,6 +30,7 @@ export function FilenameCleanupPanel({
   const [testing, setTesting] = useState(false);
   const [testFileName, setTestFileName] = useState("");
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<FilenameCleanupRule | null>(null);
 
   const reload = async () => {
     setLoading(true);
@@ -97,14 +98,20 @@ export function FilenameCleanupPanel({
     }
   };
 
-  const removeRule = async (id: string) => {
-    if (BUILTIN_RULE_IDS.has(id)) {
+  const requestRemoveRule = (rule: FilenameCleanupRule) => {
+    if (BUILTIN_RULE_IDS.has(rule.id)) {
       notify("内置规则不可删除，可禁用或编辑", "error");
       return;
     }
-    if (!confirm("确定删除此文件名清理规则？")) return;
+    setPendingDelete(rule);
+  };
+
+  const confirmDeleteRule = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
     try {
-      await api.filenameCleanupRuleDelete(id);
+      await api.filenameCleanupRuleDelete(targetId);
       notify("已删除文件名清理规则");
       await reload();
     } catch (error) {
@@ -239,7 +246,8 @@ export function FilenameCleanupPanel({
                   title={BUILTIN_RULE_IDS.has(rule.id) ? "内置规则不可删除" : "删除"}
                   className="danger"
                   disabled={BUILTIN_RULE_IDS.has(rule.id)}
-                  onClick={() => void removeRule(rule.id)}
+                  onClick={() => requestRemoveRule(rule)}
+                  aria-label={`删除规则 ${rule.name}`}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -328,6 +336,23 @@ export function FilenameCleanupPanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除文件名清理规则"
+          message={
+            <>
+              确定删除文件名清理规则「
+              <strong>{pendingDelete.name || pendingDelete.pattern}</strong>
+              」吗？此操作不可撤销。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeleteRule()}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </SettingsGroup>
   );

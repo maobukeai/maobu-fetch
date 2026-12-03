@@ -1,11 +1,18 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import type { CategoryRule, CategoryRuleType } from "../../types";
 import { Select } from "../Select";
-import { Modal } from "../common/Modal";
+import { ConfirmDialog, Modal } from "../common/Modal";
 import { Field, SettingsGroup } from "../common/FormComponents";
+import {
+  CATEGORY_RULE_STARTERS,
+  buildStarterCategoryRule,
+  findMissingCategoryStarters,
+  isCategoryStarterInstalled,
+  type CategoryRuleStarter,
+} from "./settings-starters";
 
 const CATEGORY_RULE_TYPE_LABELS: Record<CategoryRuleType, string> = {
   domain: "域名",
@@ -34,8 +41,10 @@ function emptyRule(priority: number): CategoryRule {
 
 export function CategoryRulesPanel({
   notify,
+  defaultDownloadDir = "",
 }: {
   notify: (text: string, kind?: "ok" | "error") => void;
+  defaultDownloadDir?: string;
 }) {
   const [rules, setRules] = useState<CategoryRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,6 +55,10 @@ export function CategoryRulesPanel({
   const [testFileName, setTestFileName] = useState("");
   const [testContentType, setTestContentType] = useState("");
   const [testResult, setTestResult] = useState<{ matched: boolean; target_directory: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CategoryRule | null>(null);
+  const [importingStarter, setImportingStarter] = useState(false);
+
+  const missingStarters = useMemo(() => findMissingCategoryStarters(rules), [rules]);
 
   const reload = async () => {
     setLoading(true);
@@ -103,14 +116,54 @@ export function CategoryRulesPanel({
     }
   };
 
-  const removeRule = async (id: string) => {
-    if (!confirm("确定删除此分类规则？")) return;
+  const confirmDeleteRule = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
     try {
-      await api.categoryRuleDelete(id);
+      await api.categoryRuleDelete(targetId);
       notify("已删除分类规则");
       await reload();
     } catch (error) {
       notify(String(error), "error");
+    }
+  };
+
+  const addStarterRule = async (starter: CategoryRuleStarter) => {
+    if (importingStarter || isCategoryStarterInstalled(starter, rules)) return;
+    setImportingStarter(true);
+    try {
+      const nextPriority = rules.reduce((max, r) => Math.max(max, r.priority), -1) + 1;
+      const rule = buildStarterCategoryRule(starter, defaultDownloadDir, nextPriority);
+      await api.categoryRuleAdd(rule);
+      notify(`已添加分类规则：${starter.name}`);
+      await reload();
+    } catch (error) {
+      notify(String(error), "error");
+    } finally {
+      setImportingStarter(false);
+    }
+  };
+
+  const addAllStarterRules = async () => {
+    if (importingStarter || missingStarters.length === 0) return;
+    setImportingStarter(true);
+    try {
+      let nextPriority = rules.reduce((max, r) => Math.max(max, r.priority), -1) + 1;
+      let addedCount = 0;
+      for (const starter of missingStarters) {
+        const rule = buildStarterCategoryRule(starter, defaultDownloadDir, nextPriority);
+        await api.categoryRuleAdd(rule);
+        nextPriority += 1;
+        addedCount += 1;
+      }
+      notify(`已一键导入 ${addedCount} 条常用分类规则`);
+      await reload();
+    } catch (error) {
+      notify(String(error), "error");
+      await reload();
+    } finally {
+      setImportingStarter(false);
     }
   };
 
@@ -180,6 +233,58 @@ export function CategoryRulesPanel({
           <span>刷新</span>
         </button>
       </div>
+      <div className="settings-starter-strip" aria-label="常用分类规则快捷导入">
+        <div className="settings-starter-header">
+          <span className="settings-starter-title">
+            <Sparkles size={12} aria-hidden="true" />
+            <span>常用方案一键添加</span>
+          </span>
+          <button
+            type="button"
+            className="settings-starter-all-btn"
+            disabled={loading || importingStarter || missingStarters.length === 0}
+            onClick={() => void addAllStarterRules()}
+          >
+            {missingStarters.length === 0
+              ? "已全部导入"
+              : `一键导入全部 (${missingStarters.length})`}
+          </button>
+        </div>
+        <div className="settings-starter-pills">
+          {CATEGORY_RULE_STARTERS.map((starter) => {
+            const installed = isCategoryStarterInstalled(starter, rules);
+            return (
+              <button
+                key={starter.key}
+                type="button"
+                className={
+                  installed
+                    ? "settings-starter-pill installed"
+                    : "settings-starter-pill"
+                }
+                disabled={loading || importingStarter || installed}
+                onClick={() => void addStarterRule(starter)}
+                title={
+                  installed
+                    ? `${starter.name}（已添加）`
+                    : `${starter.description} → ${starter.subfolder}`
+                }
+                aria-label={
+                  installed ? `${starter.name} 已添加` : `添加 ${starter.name}`
+                }
+              >
+                {installed ? (
+                  <Check size={11} aria-hidden="true" />
+                ) : (
+                  <Plus size={11} aria-hidden="true" />
+                )}
+                <span>{starter.shortLabel}</span>
+                <small className="settings-starter-meta">{starter.subfolder}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       {loading ? (
         <LoaderCircle className="spin" />
       ) : rules.length === 0 ? (
@@ -242,7 +347,8 @@ export function CategoryRulesPanel({
                 <button
                   title="删除"
                   className="danger"
-                  onClick={() => void removeRule(rule.id)}
+                  onClick={() => setPendingDelete(rule)}
+                  aria-label={`删除分类规则 ${rule.name}`}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -523,6 +629,23 @@ export function CategoryRulesPanel({
             </div>
           </div>
         </Modal>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除分类规则"
+          message={
+            <>
+              确定删除分类规则「
+              <strong>{pendingDelete.name || pendingDelete.pattern}</strong>
+              」吗？删除后新建任务将不再按此规则自动归类，已有文件不受影响。
+            </>
+          }
+          confirmLabel="删除"
+          cancelLabel="取消"
+          danger
+          onConfirm={() => void confirmDeleteRule()}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </SettingsGroup>
   );
