@@ -4,9 +4,12 @@ import { parseSelectionHash, categorizeLink } from "./selection.js";
 
 const encode = (links) => `#${encodeURIComponent(JSON.stringify(links))}`;
 
-test("parseSelectionHash: 解析合法载荷并保序", () => {
+test("parseSelectionHash: 解析合法载荷并保序（含 v2 磁力与 tg:// 链接）", () => {
   const links = [
     "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=test",
+    "magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c",
+    "tg://resolve?domain=TelegramTips&post=298",
+    "tg://privatepost?channel=12345&post=99",
     "https://example.com/a.zip",
   ];
   assert.deepEqual(parseSelectionHash(encode(links)), links);
@@ -55,5 +58,7 @@ test("categorizeLink: 准确识别各类媒体与资源", () => {
   );
   assert.equal(categorizeLink("https://example.com/book.epub").category, "doc");
   assert.equal(categorizeLink("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567").category, "magnet");
+  assert.equal(categorizeLink("magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c").category, "magnet");
+  assert.equal(categorizeLink("tg://resolve?domain=TelegramTips&post=298").category, "telegram");
   assert.equal(categorizeLink("https://example.com/page").category, "other");
 });

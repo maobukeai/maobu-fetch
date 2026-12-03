@@ -17,7 +17,7 @@ globalThis.crypto ??= webcrypto;
 globalThis.chrome = {
   storage: { local: { get: async () => ({}), set: async () => {} }, session: { set: async () => {} } },
   runtime: { id: "test-extension-id", onInstalled: { addListener: () => {} }, onMessage: { addListener: (fn) => { (globalThis.__bgMessageHandlers ||= []).push(fn); } } },
-  contextMenus: { removeAll: (cb) => cb && cb(), create: () => {}, onClicked: { addListener: () => {} } },
+  contextMenus: { removeAll: (cb) => cb && cb(), create: () => {}, onClicked: { addListener: (fn) => { (globalThis.__bgContextMenuHandlers ||= []).push(fn); } } },
   downloads: { onCreated: { addListener: () => {} } },
   tabs: { query: async () => [], sendMessage: async () => ({}), onUpdated: { addListener: () => {} } },
   cookies: { getAll: async () => [] },
@@ -32,6 +32,7 @@ const {
   inferMediaFilename,
   getTabDownloadHeaders,
   handleContextMenuDownload,
+  mediaProbeReferer,
 } = await import("./background.js");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1199,4 +1200,127 @@ test("prepareSendTaskExtra: 弹窗通过 tabId 发送时自动注入目标 URL �
   );
   assert.equal(extraCrossSite.headers.Cookie, "sid=tok_popup");
   assert.equal(extraCrossSite.headers.Referer, undefined);
+});
+
+test("send-magnet: 同时支持 BT v2 (urn:btmh) 磁力链接创建任务", async () => {
+  const { resetDesktopGateCacheForTest } = await import("./background.js");
+  resetDesktopGateCacheForTest();
+  const v2Uri = "magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c&dn=v2pkg";
+  const taskBodies = [];
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok" },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).includes("/v1/health")) {
+          return { ok: true, status: 200, json: async () => ({ takeover_enabled: true, bt_magnet_enabled: true }) };
+        }
+        if (String(url).includes("/v1/tasks") && options.method === "POST") {
+          taskBodies.push(JSON.parse(options.body));
+          return { ok: true, status: 201, json: async () => ({ id: "bt-v2" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async (handler) => {
+      const response = await sendBackgroundMessage(handler, { type: "send-magnet", url: v2Uri });
+      assert.equal(response.ok, true);
+      assert.equal(taskBodies.length, 1);
+      assert.equal(taskBodies[0].url, v2Uri);
+    },
+  );
+});
+
+test("mediaProbeReferer: 覆盖小红书/快手/西瓜/X/B站规范 Referer", () => {
+  assert.equal(mediaProbeReferer("https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9"), "https://www.xiaohongshu.com/");
+  assert.equal(mediaProbeReferer("https://www.rednote.com/explore/6411cf99000000001300b6d9"), "https://www.xiaohongshu.com/");
+  assert.equal(mediaProbeReferer("https://www.kuaishou.com/short-video/3xwwuqndapzs6nu"), "https://www.kuaishou.com/");
+  assert.equal(mediaProbeReferer("https://m.gifshow.com/fw/photo/3xwwuqndapzs6nu"), "https://www.kuaishou.com/");
+  assert.equal(mediaProbeReferer("https://www.ixigua.com/7153783872340099592"), "https://www.ixigua.com/");
+  assert.equal(mediaProbeReferer("https://x.com/user/status/123456"), "https://x.com/");
+  assert.equal(mediaProbeReferer("https://example.com/page"), undefined);
+});
+
+test("download-page-media: X 镜像页归一为 x.com 并读取 x.com Cookie 与规范 Referer", async () => {
+  const cookieUrls = [];
+  const probeBodies = [];
+  const taskBodies = [];
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok" },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).includes("/v1/media/probe")) {
+          probeBodies.push(JSON.parse(options.body));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              title: "X 视频帖",
+              extractor: "FxEmbed",
+              formats: [{ id: "mp4-720", height: 720, has_video: true, has_audio: true, extension: "mp4" }],
+            }),
+          };
+        }
+        if (String(url).includes("/v1/tasks")) {
+          taskBodies.push(JSON.parse(options.body));
+          return { ok: true, status: 201, json: async () => ({ id: "x-1" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async (handler) => {
+      globalThis.chrome.cookies = {
+        getAllCookieStores: async () => [{ id: "normal", tabIds: [1] }],
+        getAll: async ({ url }) => {
+          cookieUrls.push(url);
+          return url.startsWith("https://x.com/") ? [{ name: "auth_token", value: "x_tok" }] : [];
+        },
+      };
+      const response = await sendBackgroundMessage(handler, {
+        type: "download-page-media",
+        url: "https://fxtwitter.com/demo/status/1899999999999",
+        title: "fxtwitter demo",
+      });
+      assert.equal(response.ok, true);
+      assert.equal(cookieUrls[0], "https://x.com/demo/status/1899999999999");
+      assert.equal(probeBodies[0].url, "https://x.com/demo/status/1899999999999");
+      assert.equal(probeBodies[0].cookie, "auth_token=x_tok");
+      assert.equal(probeBodies[0].referer, "https://x.com/");
+      assert.equal(taskBodies[0].url, "https://x.com/demo/status/1899999999999");
+    },
+  );
+});
+
+test("lumaget-selection: 划词单条直链按目标 URL 读取 Cookie 且支持平衡括号链接", async () => {
+  const cookieUrls = [];
+  const taskBodies = [];
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok" },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).includes("/v1/tasks")) {
+          taskBodies.push(JSON.parse(options.body));
+          return { ok: true, status: 201, json: async () => ({ id: "sel-1" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async () => {
+      globalThis.chrome.cookies = {
+        getAllCookieStores: async () => [{ id: "normal", tabIds: [9] }],
+        getAll: async ({ url }) => {
+          cookieUrls.push(url);
+          return url.includes("cdn.example.com") ? [{ name: "dl_auth", value: "ok_1" }] : [];
+        },
+      };
+      const onClicked = globalThis.__bgContextMenuHandlers.at(-1);
+      await onClicked(
+        { menuItemId: "lumaget-selection", selectionText: "请下载（https://cdn.example.com/video_(1080p).mp4）。" },
+        { id: 9, url: "https://cdn.example.com/post", title: "示例" },
+      );
+      assert.equal(cookieUrls[0], "https://cdn.example.com/video_(1080p).mp4");
+      assert.equal(taskBodies.length, 1);
+      assert.equal(taskBodies[0].url, "https://cdn.example.com/video_(1080p).mp4");
+      assert.equal(taskBodies[0].headers.Cookie, "dl_auth=ok_1");
+    },
+  );
 });

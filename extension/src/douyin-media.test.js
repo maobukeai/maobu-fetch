@@ -130,3 +130,38 @@ browserTest("Douyin: 拒绝相似域名与外站推荐链接", async (t) => {
   const page = await fixture(t);
   assert.deepEqual(await page.evaluate(() => [window.MaobuDouyinMedia.isHost("www.douyin.com.evil.test"), window.MaobuDouyinMedia.parseWorkUrl("https://evil.test/video/7702744149895712063")]), [false, null]);
 });
+
+browserTest("Content: X 镜像页与小红书图文页无 video 时也显示 page 模式 FAB", async (t) => {
+  const xPage = await fixture(t, { url: "https://fxtwitter.com/demo/status/1899999999999", html: "<article>X mirror</article>" });
+  assert.ok(await xPage.$("#maobu-fetch-media-fab"), "fxtwitter 帖子页应显示悬浮按钮");
+  await xPage.click("#maobu-fetch-media-fab");
+  await xPage.waitForFunction(() => window.__messages.some((m) => m.type === "download-page-media"));
+  assert.equal((await messages(xPage))[0].url, "https://fxtwitter.com/demo/status/1899999999999");
+
+  const xhsPage = await fixture(t, { url: "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9", html: "<img src='https://sns-webpic.xhscdn.com/pic.webp'>" });
+  assert.ok(await xhsPage.$("#maobu-fetch-media-fab"), "小红书图文笔记页应显示悬浮按钮");
+  await xhsPage.click("#maobu-fetch-media-fab");
+  await xhsPage.waitForFunction(() => window.__messages.some((m) => m.type === "download-page-media"));
+  assert.equal((await messages(xhsPage))[0].url, "https://www.xiaohongshu.com/explore/6411cf99000000001300b6d9");
+});
+
+browserTest("Content: 批量抓取支持 v2 磁力 (urn:btmh) 与 tg:// 链接，且不将 m3u8 视为直链", async (t) => {
+  const page = await fixture(t, {
+    url: "https://www.ixigua.com/7153783872340099592",
+    html: [
+      '<video src="https://cdn.example.test/stream/index.m3u8"></video>',
+      '<a href="magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c">v2</a>',
+      '<a href="tg://resolve?domain=TelegramTips&post=298">tg</a>',
+    ].join(""),
+  });
+  await page.click("#maobu-fetch-media-fab");
+  await page.waitForFunction(() => window.__messages.some((m) => m.type === "download-page-media"));
+  assert.equal((await messages(page))[0].url, "https://www.ixigua.com/7153783872340099592");
+
+  const grabbed = await page.evaluate(() => new Promise((resolve) => {
+    window.__listeners.forEach((cb) => cb({ type: "grab-page-resources" }, {}, resolve));
+  }));
+  const urls = grabbed.items.map((item) => item.url);
+  assert.ok(urls.includes("magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c"));
+  assert.ok(urls.includes("tg://resolve?domain=TelegramTips&post=298"));
+});

@@ -203,10 +203,13 @@ const sendEl = $("send");
 const urlEl = $("url");
 // 磁力徽标 + 剪贴板粘贴（P3）：识别 magnet: 时显示 🧲，粘贴按钮一键填入。
 const magnetBadgeEl = $("magnetBadge");
+const urlWrapEl = $("urlWrap");
 const pasteEl = $("paste");
 const syncMagnetBadge = () => {
   if (!magnetBadgeEl || !urlEl) return;
-  magnetBadgeEl.classList.toggle("hidden", !/^magnet:/i.test(urlEl.value.trim()));
+  const isMagnet = /^magnet:/i.test(urlEl.value.trim());
+  magnetBadgeEl.classList.toggle("hidden", !isMagnet);
+  urlWrapEl?.classList.toggle("has-magnet", isMagnet);
 };
 if (urlEl) urlEl.addEventListener("input", syncMagnetBadge);
 if (pasteEl) {
@@ -564,7 +567,7 @@ if (grabPageResourcesEl) grabPageResourcesEl.onclick = async () => {
     await call({ type: "grab-page-resources", tabId });
     window.close();
   } catch (e) {
-    message("抓取失败: " + String(e));
+    message(`抓取失败：${e?.message || e}`, true);
   }
 };
 const siteClearChoiceEl = $("siteClearChoice");
@@ -736,7 +739,7 @@ async function renderDiag() {
     name.textContent = entry.filename || "未知文件";
     name.title = entry.url || "";
     const meta = document.createElement("small");
-    const sizeText = entry.size > 0 ? `${(entry.size / (1024 * 1024)).toFixed(2)} MB` : "未知大小";
+    const sizeText = formatSize(entry.size) || "未知大小";
     meta.textContent = `${describeIgnoredReason(entry.reason, data.minSizeMb)} · ${sizeText}${formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""}`;
     info.append(name, meta);
     row.append(info);

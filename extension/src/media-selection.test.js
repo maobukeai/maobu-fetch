@@ -54,8 +54,13 @@ test("missing components and missing audio are actionable, never silent automati
 });
 
 test("gallery remains explicit image selection and collection requests desktop episode choices", () => {
-  const image = { id: "image-1", image_url: "https://example.test/image.jpg" };
+  const image = { id: "image-1", image_url: "https://example.test/image.webp" };
   assert.equal(selectBridgeMediaFormat({ media_type: "gallery", formats: [image] }), image);
+  const task = bridgeMediaTask({ title: "小红书笔记", extractor: "Xiaohongshu", media_type: "gallery", formats: [image] });
+  assert.equal(task.fileName, "小红书笔记.webp");
+  assert.equal(task.media.url, "https://example.test/image.webp");
+  const fallbackImg = bridgeMediaTask({ title: "快手图集", extractor: "KuaishouPublic", media_type: "gallery", formats: [{ id: "img-0", image_url: "https://cdn.example.test/pic?id=1" }] });
+  assert.equal(fallbackImg.fileName, "快手图集.jpg");
   assert.throws(() => bridgeMediaTask({ media_type: "collection", formats: [] }), /分集/);
 });
 

@@ -4,8 +4,13 @@ import { describeIgnoredReason, shortReasonLabel, SHORT_IGNORE_REASONS, IGNORE_R
 
 test("describeIgnoredReason: 常见原因映射为中文文案", () => {
   assert.match(describeIgnoredReason("size", 5), /5 MB/);
+  assert.doesNotMatch(describeIgnoredReason("size", 0), /0 MB/);
+  assert.match(describeIgnoredReason("size", 0), /桌面端最小体积限制/);
   assert.match(describeIgnoredReason("offline"), /桌面端离线/);
   assert.match(describeIgnoredReason("error:连接超时"), /连接超时/);
+  assert.match(describeIgnoredReason("error:"), /未知错误/);
+  assert.match(describeIgnoredReason("magnet-disabled"), /磁力/);
+  assert.match(describeIgnoredReason("invalid-magnet"), /btmh/);
   assert.equal(describeIgnoredReason("unknown-reason"), "unknown-reason");
 });
 

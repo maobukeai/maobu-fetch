@@ -5,7 +5,7 @@
 //   3. 按分类芯片（全部/视频/音频/压缩包/软件/图片/文档/磁力）一键过滤
 //   4. 实时关键词 / 正则表达式筛选
 //   5. 全选 / 反选 / 快捷勾选与批量发送到猫步桌面端
-import { isDownloadableMagnet } from "./links.js";
+import { isDownloadableMagnet, isTelegramUrl } from "./links.js";
 
 const CATEGORY_MAP = {
   video: { label: "视频", icon: "🎬", exts: ["mp4", "mkv", "avi", "webm", "mov", "flv", "ts", "m4v", "wmv", "m3u8", "mpd"] },
@@ -18,6 +18,7 @@ const CATEGORY_MAP = {
 
 export function categorizeLink(link) {
   if (isDownloadableMagnet(link)) return { category: "magnet", icon: "🧲", label: "磁力" };
+  if (isTelegramUrl(link)) return { category: "telegram", icon: "✈️", label: "Telegram" };
   let ext = "";
   try {
     const parsed = new URL(link);
@@ -40,7 +41,7 @@ export function categorizeLink(link) {
 }
 
 /// 解析 hash 载荷：`#<encodeURIComponent(JSON.stringify(string[] | object[]))>`。
-/// 返回去重后的 http(s)/magnet 链接数组；载荷无效时返回空数组。
+/// 返回去重后的 http(s)/magnet/tg 链接数组；载荷无效时返回空数组。
 export function parseSelectionHash(hash) {
   const raw = String(hash || "").replace(/^#/, "");
   if (!raw) return [];
@@ -52,7 +53,7 @@ export function parseSelectionHash(hash) {
   for (const item of parsed) {
     const link = typeof item === "string" ? item.trim() : String(item?.url || "").trim();
     if (!link || seen.has(link)) continue;
-    if (!isDownloadableMagnet(link) && !/^https?:\/\//i.test(link)) continue;
+    if (!isDownloadableMagnet(link) && !isTelegramUrl(link) && !/^https?:\/\//i.test(link)) continue;
     seen.add(link);
     links.push(link);
   }
@@ -62,6 +63,20 @@ export function parseSelectionHash(hash) {
 function labelFor(link) {
   const cat = categorizeLink(link);
   if (isDownloadableMagnet(link)) return { icon: "🧲", text: "磁力链接", category: "magnet" };
+  if (isTelegramUrl(link)) {
+    const match = String(link).match(/^tg:\/\/(resolve|privatepost)\?([^#]+)/i);
+    const params = new URLSearchParams(match?.[2] || "");
+    const getParam = (name) => {
+      for (const [k, v] of params.entries()) if (k.toLowerCase() === name) return v.trim();
+      return "";
+    };
+    const kind = (match?.[1] || "").toLowerCase();
+    const post = getParam("post");
+    const target = kind === "resolve"
+      ? `Telegram: ${getParam("domain")}${post ? ` #${post}` : ""}`
+      : `Telegram 私有频道 ${getParam("channel")}${post ? ` #${post}` : ""}`;
+    return { icon: "✈️", text: target, category: "telegram" };
+  }
   let name = "";
   try {
     const url = new URL(link);
@@ -167,6 +182,7 @@ function init() {
     { key: "image", label: "图片", icon: "🖼️" },
     { key: "doc", label: "文档", icon: "📘" },
     { key: "magnet", label: "磁力", icon: "🧲" },
+    { key: "telegram", label: "Telegram", icon: "✈️" },
   ];
 
   if (chipsEl) {

@@ -1,6 +1,6 @@
 import { signedFetch, signedGet, compatFetch, focusDesktop, PROBE_TIMEOUT_MS } from "./protocol.js";
 import { interceptBrowserDownload, evaluateDownload, skipUnpairedDownload, notifyThrottled, recoverStuckTakeovers, recordIgnoredDownload, takeoverRecordUrl, markPendingTakeover, releaseBrowserDownload } from "./interceptor.js";
-import { bridgeMediaTask, selectBridgeMediaFormat } from "./media-selection.js";
+import { bridgeMediaTask } from "./media-selection.js";
 import { requestPageWithTrackingFallback } from "./rules.js";
 import { buildCookieHeader } from "./auth-download.js";
 import { readTargetCookies } from "./cookie-context.js";
@@ -9,7 +9,7 @@ import { createLanDiskApproval } from "./landisk-approval.js";
 import { performBridgeTaskAction } from "./task-action.js";
 const landiskApproval = createLanDiskApproval({ chrome });
 import { matchMediaDomain } from "./domains.js";
-import { extractLinksFromText, isDownloadableMagnet } from "./links.js";
+import { extractLinksFromText, isDownloadableMagnet, normalizeMediaPageUrl } from "./links.js";
 import { attachSniffer, toggleSniffHost } from "./sniffer.js";
 
 const swStartTime = Date.now();
@@ -155,26 +155,54 @@ async function openResourceGrabberForTab(tab) {
   }
 }
 
+// 为已知媒体平台提供规范 Referer（避免防盗链 / 412 / 403）。
+const MEDIA_PROBE_REFERERS = [
+  [["bilibili.com", "b23.tv"], "https://www.bilibili.com/"],
+  [["xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com"], "https://www.xiaohongshu.com/"],
+  [["kuaishou.com", "gifshow.com", "kwai.com"], "https://www.kuaishou.com/"],
+  [["ixigua.com"], "https://www.ixigua.com/"],
+  [["douyin.com", "iesdouyin.com"], "https://www.douyin.com/"],
+  [["weibo.com", "weibo.cn"], "https://weibo.com/"],
+  [["x.com", "twitter.com"], "https://x.com/"],
+];
+
+export function mediaProbeReferer(url) {
+  try {
+    const hostname = new URL(String(url || "")).hostname.toLowerCase();
+    for (const [roots, referer] of MEDIA_PROBE_REFERERS) {
+      if (roots.some((root) => hostname === root || hostname.endsWith(`.${root}`))) {
+        return referer;
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
 // ---- 页面媒体发送（右键"分析当前页面"、悬浮按钮 page 模式、快捷键共用） ----
-// 附带当前页 Cookie：B 站等平台风控要求 buvid 等 Cookie，裸请求会被 412 拦截。
+// 附带当前页 Cookie：B 站/小红书/快手/西瓜等平台风控要求登录或访客 Cookie，裸请求容易拦截。
 // 一次性传递给探针，不持久化（凭证库同步由常规浏览流程负责）。
+// X 第三方预览镜像页（fxtwitter / vxtwitter / fixupx 等）先归一化为 x.com，
+// 确保能复用 x.com 凭证并被桌面端原生引擎准确识别。
 // 根据真实 tab 解析 CookieStore.tabIds；无痕身份不回退普通上下文。
 async function sendPageMedia(url, title, tab) {
-  const pageCookie = buildCookieHeader(await readTargetCookies(chrome.cookies, url, { tab }));
-  const isBili = /bilibili\.com|b23\.tv/i.test(url);
+  const probeUrl = normalizeMediaPageUrl(url);
+  const pageCookie = buildCookieHeader(await readTargetCookies(chrome.cookies, probeUrl, { tab }));
+  const referer = mediaProbeReferer(probeUrl);
+  const userAgent = typeof navigator !== "undefined" && navigator.userAgent ? navigator.userAgent : undefined;
   const response = await withKeepAlive(requestPageWithTrackingFallback(
     (candidate) => signedFetch("/v1/media/probe", {
       url: candidate,
       cookie: pageCookie || undefined,
-      referer: isBili ? "https://www.bilibili.com/" : undefined,
+      referer,
+      user_agent: userAgent,
     }, { timeoutMs: PROBE_TIMEOUT_MS }),
-    url,
+    probeUrl,
   ));
   if (!response.ok) throw new Error(await response.text());
   const probeData = await response.json();
   const { mediaQuality, subtitlePref } = await chrome.storage.local.get(["mediaQuality", "subtitlePref"]);
-  const format = selectBridgeMediaFormat(probeData, mediaQuality || "best");
   const task = bridgeMediaTask(probeData, title, mediaQuality || "best", subtitlePref || "all");
+  const format = task.format;
 
   if (format?.url && probeData?.extractor === "pikpak") {
     const fileName = task.fileName || "PikPak_Video.mp4";
@@ -190,7 +218,7 @@ async function sendPageMedia(url, title, tab) {
     return;
   }
 
-  await sendTask(url, task.fileName, { media: task.media });
+  await sendTask(probeUrl, task.fileName, { media: task.media });
   void focusDesktop();
 }
 
@@ -293,18 +321,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await openResourceGrabberForTab(tab);
     return;
   }
-  // 选中文字链接：提取磁力与 HTTP(S) 链接（最多 5 条）。
+  // 选中文字链接：提取磁力、Telegram 与 HTTP(S) 链接（最多 5 条）。
   // 单条直接发送；多条先打开预览页勾选确认，避免一次性批量添加任务。
   if (info.menuItemId === "lumaget-selection") {
     const { magnets, urls } = extractLinksFromText(info.selectionText || "", 5);
     const links = [...magnets, ...urls];
     if (!links.length) {
-      notify("未发现可下载链接", "选中文本中没有磁力或 HTTP(S) 链接");
+      notify("未发现可下载链接", "选中文本中没有磁力、Telegram 或 HTTP(S) 链接");
       return;
     }
-    const headers = await getTabDownloadHeaders(tab);
     if (links.length === 1) {
       try {
+        const headers = await getTabDownloadHeaders(tab, links[0]);
         const fileName = inferMediaFilename(links[0]);
         await sendTask(links[0], fileName, { headers });
         notify("已发送到猫步下载器", tab?.title || links[0]);
@@ -332,6 +360,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     let failed = 0;
     for (const link of links) {
       try {
+        const headers = await getTabDownloadHeaders(tab, link);
         const fileName = inferMediaFilename(link);
         await sendTask(link, fileName, { headers });
         added += 1;
@@ -792,7 +821,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return { ok: false, error: friendly };
       }
     }
-    if (message.type === "probe") { const response = await signedFetch("/v1/media/probe", { url: message.url }, { timeoutMs: PROBE_TIMEOUT_MS }); if (!response.ok) throw new Error(await response.text()); return { ok: true, result: await response.json() }; }
+    if (message.type === "probe") { const response = await signedFetch("/v1/media/probe", { url: normalizeMediaPageUrl(message.url) }, { timeoutMs: PROBE_TIMEOUT_MS }); if (!response.ok) throw new Error(await response.text()); return { ok: true, result: await response.json() }; }
     // magnet: 链接接管（BT-08）：content script 拦截页面磁力点击后发来。
     // 任何前置条件不满足（扩展开关/桌面端设置/配对/离线）都返回 fallback: true，
     // 由 content script 把链接交还浏览器原生处理（§5 离线回退，不丢失用户下载）。

@@ -25,16 +25,25 @@ export const IGNORE_REASONS = {
   "baidu-size-unknown": "百度网盘文件大小尚未确认，已由浏览器下载",
   "baidu-browser-only": "此百度网盘下载由浏览器处理",
   "baidu-verification-failed": "桌面端未能接管百度网盘下载，已由浏览器继续",
+  "user-bypass": "用户已在确认浮层中选择由浏览器下载",
+  "magnet-disabled": "「接管磁力链接」开关未开启",
+  "desktop-magnet-disabled": "桌面端已关闭磁力链接接管（猫步下载器 → 设置 → BT/磁力）",
+  "invalid-magnet": "磁力链接缺少有效的 infohash（xt=urn:btih: 或 xt=urn:btmh:）",
 };
 
 /// 把 evaluateDownload 的 reason 转为用户可读文案。
 /// `error:` 前缀（发送失败）单独拼接底层原因；`minSizeMb` 用于 size 提示。
 export function describeIgnoredReason(reason, minSizeMb) {
   if (typeof reason === "string" && reason.startsWith("error:")) {
-    return `桌面桥接连接失败（${reason.slice(6)}），已自动回退到浏览器默认下载`;
+    const detail = reason.slice(6).trim() || "未知错误";
+    return `桌面桥接连接失败（${detail}），已自动回退到浏览器默认下载`;
   }
   if (reason === "size") {
-    return `文件体积小于设置的接管大小（当前设为了 ${minSizeMb ?? 1} MB）`;
+    const threshold = Number(minSizeMb);
+    if (Number.isFinite(threshold) && threshold > 0) {
+      return `文件体积小于设置的接管大小（当前阈值 ${threshold} MB）`;
+    }
+    return "文件体积小于设置的接管大小（可能受桌面端最小体积限制）";
   }
   return IGNORE_REASONS[reason] || reason || "未知原因";
 }
@@ -62,6 +71,10 @@ export const SHORT_IGNORE_REASONS = {
   "baidu-size-unknown": "百度网盘大小待确认",
   "baidu-browser-only": "百度网盘浏览器下载",
   "baidu-verification-failed": "百度网盘接管失败",
+  "user-bypass": "手动放行",
+  "magnet-disabled": "磁力接管关闭",
+  "desktop-magnet-disabled": "桌面端关闭磁力",
+  "invalid-magnet": "磁力无效",
 };
 
 /// 分组统计的短标签：`error:` 前缀统一归为"发送失败"；未知 reason 原样返回。

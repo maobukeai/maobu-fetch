@@ -151,16 +151,26 @@ button:hover {
   background: var(--ext-hover);
 }
 
+textarea::placeholder,
+.tester input::placeholder {
+  color: var(--ext-subtle);
+}
+
+button:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
 button.primary {
-  border-color: var(--ext-accent);
+  border-color: var(--ext-accent-solid);
   color: #ffffff;
-  background: var(--ext-accent);
+  background: var(--ext-accent-solid);
   font-weight: 600;
 }
 
-button.primary:hover {
-  background: var(--ext-accent-hover);
-  border-color: var(--ext-accent-hover);
+button.primary:hover:not(:disabled) {
+  background: var(--ext-accent-solid-hover);
+  border-color: var(--ext-accent-solid-hover);
 }
 
 button:focus-visible,

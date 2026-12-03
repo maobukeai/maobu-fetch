@@ -36,16 +36,16 @@
     <section>
       <label for="customMediaDomains">额外 Cookie 同步域名</label>
       <textarea id="customMediaDomains" placeholder="每行一个域名&#10;example.com"></textarea>
-      <small>在这些站点打开页面时，把当前登录 Cookie 同步给桌面端媒体凭证库（内置抖音/B 站/YouTube 等平台之外的自定义站点）。</small>
+      <small>在这些站点打开页面时，把当前登录 Cookie 同步给桌面端媒体凭证库（内置抖音/B 站/YouTube/小红书/快手/西瓜视频及主流网盘之外的自定义站点）。</small>
       <small id="customMediaDomainsHint" class="hint hidden"></small>
     </section>
     <section>
       <label for="testUrl">规则测试器</label>
       <div class="tester">
-        <input id="testUrl" type="url" placeholder="粘贴下载链接，测试是否会被接管">
+        <input id="testUrl" type="url" placeholder="粘贴 http(s):// 或 magnet: 链接，测试是否会被接管">
         <div class="tester-row">
           <input id="testFile" placeholder="文件名（可选）" aria-label="测试用文件名（可选）">
-          <input id="testSize" type="number" min="0" step="1" placeholder="大小 MB（可选）" aria-label="测试用文件大小（MB，可选）">
+          <input id="testSize" type="number" min="0" step="any" placeholder="大小 MB（可选）" aria-label="测试用文件大小（MB，可选）">
           <button id="runTest" class="primary">测试</button>
         </div>
         <p id="testResult" role="status"></p>

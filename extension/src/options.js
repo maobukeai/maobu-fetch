@@ -1,6 +1,7 @@
 import { normalizeExtension, normalizeHost, parseRules } from "./rules.js";
 import { evaluateDownload } from "./interceptor.js";
 import { describeIgnoredReason } from "./reasons.js";
+import { isDownloadableMagnet, isMagnetUrl } from "./links.js";
 
 const $ = (id) => document.getElementById(id);
 const fields = ["allowHosts", "blockHosts", "extensions", "snifferHosts", "customMediaDomains"];
@@ -123,8 +124,37 @@ async function runRuleTest() {
   const resultEl = $("testResult");
   const url = $("testUrl").value.trim();
   resultEl.className = "";
+  if (isMagnetUrl(url)) {
+    if (!isDownloadableMagnet(url)) {
+      resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason("invalid-magnet")}`;
+      resultEl.classList.add("bad");
+      return;
+    }
+    let settings;
+    try {
+      settings = await chrome.storage.local.get({ intercept: true, bypassUntil: 0 });
+    } catch {
+      resultEl.textContent = "无法读取当前接管设置，请重试";
+      resultEl.classList.add("bad");
+      return;
+    }
+    if (!settings.intercept) {
+      resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason("disabled")}`;
+      resultEl.classList.add("bad");
+    } else if (!$("interceptMagnet").checked) {
+      resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason("magnet-disabled")}`;
+      resultEl.classList.add("bad");
+    } else if (Date.now() < Number(settings.bypassUntil || 0)) {
+      resultEl.textContent = `✗ 不会被接管：${describeIgnoredReason("bypass")}`;
+      resultEl.classList.add("bad");
+    } else {
+      resultEl.textContent = "✓ 会被猫步下载器接管（磁力链接）";
+      resultEl.classList.add("ok");
+    }
+    return;
+  }
   if (!/^https?:\/\//i.test(url)) {
-    resultEl.textContent = "请输入以 http:// 或 https:// 开头的链接";
+    resultEl.textContent = "请输入以 http://、https:// 或 magnet: 开头的链接";
     resultEl.classList.add("bad");
     return;
   }

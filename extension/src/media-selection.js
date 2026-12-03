@@ -30,7 +30,7 @@ export function selectBridgeMediaFormat(result, preference = "best") {
     if (String(result?.extractor || "").toLowerCase() !== "pikpak" || originals.length !== 1) throw new Error("请在桌面网盘文件选择器中明确选择原文件");
     return originals[0];
   }
-  if (result?.media_type === "gallery") return formats.find((item) => item.image_url);
+  if (result?.media_type === "gallery") return formats.find((item) => item.image_url) || formats.find((item) => item.url);
   if (result?.media_type === "collection") throw new Error("请在猫步下载器桌面端选择需要下载的分集");
   const ffmpegAvailable = result?.ffmpeg_available === true;
   const bitrate = (item) => typeof item.bitrate_kbps === "number"
@@ -65,11 +65,28 @@ export function selectBridgeMediaFormat(result, preference = "best") {
   throw new Error("未找到已确认带音轨的视频格式，请在桌面端检查并明确选择确定无声视频或纯音频");
 }
 
+function inferMediaExtension(format, isGallery) {
+  if (format.extension) return format.extension;
+  if (format.original_file) return "";
+  if (isGallery || (format.image_url && !format.has_video)) {
+    const candidate = String(format.image_url || format.url || "");
+    try {
+      const path = new URL(candidate).pathname;
+      const match = path.match(/\.(jpe?g|png|webp|gif|avif)$/i);
+      if (match) return match[1].toLowerCase().replace("jpeg", "jpg");
+    } catch {}
+    return "jpg";
+  }
+  if (format.has_audio && !format.has_video) return "m4a";
+  return "mp4";
+}
+
 export function bridgeMediaTask(result, pageTitle = "媒体下载", preference = "best", subtitlePreference = "all") {
   if (result?.drm) throw new Error("检测到 DRM 保护，猫步下载器不会处理此内容");
   const format = selectBridgeMediaFormat(result, preference);
   if (!format) throw new Error("没有找到可下载的媒体格式");
-  const extension = format.extension || (format.original_file ? "" : "mp4");
+  const isGallery = result?.media_type === "gallery";
+  const extension = inferMediaExtension(format, isGallery);
   const baseName = String(result.title || pageTitle || "媒体下载")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     .replace(/[. ]+$/g, "")
@@ -86,7 +103,7 @@ export function bridgeMediaTask(result, pageTitle = "媒体下载", preference =
       subtitles: filterSubtitles(result.subtitles, subtitlePreference),
       thumbnail: result.thumbnail,
       requires_ffmpeg: Boolean(format.requires_ffmpeg),
-      url: format.url || undefined,
+      url: format.url || format.image_url || undefined,
     },
   };
 }
