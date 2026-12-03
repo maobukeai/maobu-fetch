@@ -94,7 +94,9 @@ eq(classifyPlatformCategory("telegram"), "media", "telegram classified as media"
 eq(platformLabel("xiaohongshu"), "小红书", "platform label localized");
 
 // 5. Site sessions & login URLs (zero plaintext cookies)
-eq(DEFAULT_SITE_SESSIONS.length, 11, "default session list covers 11 mainstream login sites");
+eq(DEFAULT_SITE_SESSIONS.length, 12, "default session list covers 12 mainstream login sites");
+eq(DEFAULT_SITE_SESSIONS.filter(s => s.category === "media").length, 8, "8 media/social login sites");
+eq(DEFAULT_SITE_SESSIONS.filter(s => s.category === "drive").length, 4, "4 cloud drive login sites including pan123");
 eq(siteLoginUrl({ key: "twitter", host: "x.com" }), "https://x.com/i/flow/login", "twitter login URL mapped");
 eq(siteLoginUrl({ key: "custom", host: "example.com" }), "https://example.com/", "unknown key falls back to https host");
 

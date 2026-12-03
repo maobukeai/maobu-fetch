@@ -1,6 +1,6 @@
 import { useSettingsPageText } from "./settings-sub-text";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, HardDrive, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Tv } from "lucide-react";
 import { call, message } from "../bridge";
 import { DEFAULT_SITE_SESSIONS, siteLoginUrl, type SiteSession } from "./rules-model";
 import { PlatformNamingSettings } from "./PlatformNamingSettings";
@@ -138,6 +138,39 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
     { key: "drive", label: text("sessionFilterDrive", { count: driveCount }) },
   ];
 
+  const groupedSections = useMemo(() => {
+    const mediaItems = filteredSites.filter(s => s.category !== "drive");
+    const driveItems = filteredSites.filter(s => s.category === "drive");
+    const allMedia = sites.filter(s => s.category !== "drive");
+    const allDrive = sites.filter(s => s.category === "drive");
+    const groups: Array<{
+      key: "media" | "drive";
+      title: string;
+      signed: number;
+      total: number;
+      items: SiteSession[];
+    }> = [];
+    if (mediaItems.length > 0) {
+      groups.push({
+        key: "media",
+        title: text("mediaSites"),
+        signed: allMedia.filter(s => s.logged_in).length,
+        total: allMedia.length,
+        items: mediaItems,
+      });
+    }
+    if (driveItems.length > 0) {
+      groups.push({
+        key: "drive",
+        title: text("driveSites"),
+        signed: allDrive.filter(s => s.logged_in).length,
+        total: allDrive.length,
+        items: driveItems,
+      });
+    }
+    return groups;
+  }, [filteredSites, sites, text]);
+
   return <section className="subPage sessPage" aria-label={text("sessionsTitle")}>
     <header className="subBar">
       <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
@@ -149,7 +182,7 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
     <div className="subScroll">
       <div className="subSectionCard sessSummaryCard">
         <div className="between">
-          <span>
+          <span className="sessSummaryText">
             <strong>{text("sessionTotal", { count: loggedInCount })}</strong>
             <small className="subHint">{text("sessionsPrivacy")}</small>
           </span>
@@ -194,45 +227,72 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
       {error && <p className="error" role="alert">{error}</p>}
 
       {filteredSites.length === 0 ? (
-        <p className="mutedSmall sessEmpty">{text("sessionFilterEmpty")}</p>
+        <div className="subEmptyCard sessEmptyCard">
+          <span className="subEmptyIcon"><ShieldCheck /></span>
+          <p className="mutedSmall">{text("sessionFilterEmpty")}</p>
+        </div>
       ) : (
-        <div className="sessTileGrid">
-          {filteredSites.map(site => {
-            const itemBusy = busyKey === site.key || busyKey === "__all__";
-            const siteName = settingsSiteLabel(site.key, site.name);
-            const badge = siteBadge(site.key, siteName);
-            return <div className="sessionRow sessTile" key={site.key}>
-              <div className="sessTileTop">
-                <span className="sessMono" style={{ background: badge.color }}>
-                  {badge.mono}
-                  <i className={"sessDot" + (site.logged_in ? " on" : "")} aria-hidden="true" />
+        <div className="sessGroups">
+          {groupedSections.map(group => (
+            <section className="sessGroupSection" key={group.key} aria-label={group.title}>
+              <div className="sessGroupHead">
+                <h3>
+                  {group.key === "drive" ? <HardDrive aria-hidden="true" /> : <Tv aria-hidden="true" />}
+                  <span>{group.title}</span>
+                </h3>
+                <span className={`sessGroupBadge num${group.signed > 0 ? " hasSigned" : ""}`}>
+                  {text("sessionGroupCount", { signed: group.signed, total: group.total })}
                 </span>
-                <div className="sessTileInfo">
-                  <strong>{siteName}</strong>
-                  <small className="sessHost">{site.host}</small>
-                </div>
               </div>
-              <div className="sessTileFoot">
-                <span className={`sessionStatus ${site.logged_in ? "loggedIn" : "guest"}`}>
-                  {site.logged_in ? text("signedIn") : text("guest")}
-                </span>
-                <div className="sessionActions">
-                  <button type="button" className="sessActionBtn" disabled={itemBusy} onClick={() => void openLogin(site)}>
-                    <ExternalLink /><span>{site.logged_in ? text("officialPage") : text("signIn")}</span>
-                  </button>
-                  {site.logged_in && <button
-                    type="button"
-                    className="icon sessTrashBtn"
-                    aria-label={text("clearSession", { name: siteName })}
-                    disabled={itemBusy}
-                    onClick={() => void clearSite(site)}
-                  >
-                    <Trash2 />
-                  </button>}
-                </div>
+              <div className="sessTileGrid">
+                {group.items.map(site => {
+                  const itemBusy = busyKey === site.key || busyKey === "__all__";
+                  const siteName = settingsSiteLabel(site.key, site.name);
+                  const badge = siteBadge(site.key, siteName);
+                  return <div className={`sessionRow sessTile${site.logged_in ? " isSignedIn" : ""}${itemBusy ? " isBusy" : ""}`} key={site.key}>
+                    <div className="sessTileTop">
+                      <span
+                        className={`sessMono${badge.mono.length >= 3 ? " isCompactMono" : ""}`}
+                        style={{ background: badge.color }}
+                      >
+                        {badge.mono}
+                        <i className={"sessDot" + (site.logged_in ? " on" : "")} aria-hidden="true" />
+                      </span>
+                      <div className="sessTileInfo">
+                        <strong>{siteName}</strong>
+                        <small className="sessHost">{site.host}</small>
+                      </div>
+                    </div>
+                    <div className="sessTileFoot">
+                      <span className={`sessionStatus ${site.logged_in ? "loggedIn" : "guest"}`}>
+                        {site.logged_in ? text("signedIn") : text("guest")}
+                      </span>
+                      <div className="sessionActions">
+                        <button
+                          type="button"
+                          className={`sessActionBtn${site.logged_in ? "" : " isSignIn"}`}
+                          disabled={itemBusy}
+                          onClick={() => void openLogin(site)}
+                        >
+                          {itemBusy ? <LoaderCircle className="spin" /> : <ExternalLink />}
+                          <span>{site.logged_in ? text("officialPage") : text("signIn")}</span>
+                        </button>
+                        {site.logged_in && <button
+                          type="button"
+                          className="icon sessTrashBtn"
+                          aria-label={text("clearSession", { name: siteName })}
+                          disabled={itemBusy}
+                          onClick={() => void clearSite(site)}
+                        >
+                          <Trash2 />
+                        </button>}
+                      </div>
+                    </div>
+                  </div>;
+                })}
               </div>
-            </div>;
-          })}
+            </section>
+          ))}
         </div>
       )}
 

@@ -190,7 +190,7 @@ export function PlayerDrawers({
     });
   }
 
-  const drawerCls = `mpDrawer ${POP_CLASS[drawer]}${placement.fromRail ? " mpPopFromRail" : ""}`;
+  const drawerCls = `mpDrawer ${POP_CLASS[drawer]}${placement.fromRail ? " mpPopFromRail" : ""}${drawer === "actions" ? " mpPopFromTop" : ""}`;
 
   return (
     <div className="mpDrawerMask" role="dialog" aria-label={titles[drawer]} onClick={close}>

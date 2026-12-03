@@ -89,12 +89,12 @@ body.native-player-active .app > :not(.mpOverlay) {
 
 .mpToast, .mpGestureHud {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 4;
-  padding: 6px 13px; border-radius: 8px; pointer-events: none;
-  background: var(--p-surface-pop); border: 1px solid var(--p-border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  padding: 6px 13px; border-radius: 10px; pointer-events: none;
+  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.54);
   font-size: 12.5px; color: #f3f4f6; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
-.mpToast { top: 56px; animation: mpFadeIn 160ms ease-out; }
+.mpToast { top: max(56px, calc(env(safe-area-inset-top) + 46px)); animation: mpToastPop 180ms cubic-bezier(0.22, 1, 0.36, 1); }
 .mpToast.aboveDock { top: auto; bottom: 136px; }
 .mpOverlay.isLandscape .mpToast.aboveDock { bottom: 94px; }
 .mpSkipAnnouncement {
@@ -107,6 +107,7 @@ body.native-player-active .app > :not(.mpOverlay) {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px;
   padding: 4px 6px 4px 10px; border: 1px solid #475569; border-radius: 10px;
   background: var(--p-surface-pop); color: #f3f4f6; font-size: 13px; font-variant-numeric: tabular-nums;
+  animation: mpSkipReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mpSkipCountdown, .mpSkipActions { display: flex; align-items: center; gap: 6px; }
 .mpSkipCountdown [role="timer"] { min-width: 27px; color: #bfdbfe; }
@@ -119,14 +120,16 @@ body.native-player-active .app > :not(.mpOverlay) {
 .mpGestureHud {
   top: 50%; transform: translate(-50%, -50%);
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 9px 15px; font-size: 14px; font-weight: 600;
+  padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600;
+  animation: mpHudPop 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.mpGestureHud svg { color: var(--p-accent-fg); }
 
 /* Top clean fade bar */
 .mpTopBar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 3;
   display: flex; align-items: center; gap: 4px;
-  padding: 8px 10px 14px;
+  padding: max(8px, env(safe-area-inset-top)) 10px 14px;
   background: linear-gradient(180deg, rgba(7, 9, 13, 0.86) 0%, rgba(7, 9, 13, 0.36) 62%, transparent 100%);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
@@ -168,7 +171,7 @@ body.native-player-active .app > :not(.mpOverlay) {
 
 /* Bottom Floating Precision Cinema Dock */
 .mpDock {
-  position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 3;
+  position: absolute; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 3;
   display: grid; gap: 7px; padding: 8px 10px 9px;
   border-radius: 14px; background: var(--p-surface);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -185,29 +188,50 @@ body.native-player-active .app > :not(.mpOverlay) {
   font-variant-numeric: tabular-nums;
 }
 .mpTimeEnd { text-align: right; }
-.mpRangeWrap { position: relative; flex: 1; min-width: 64px; display: flex; align-items: center; height: 22px; }
+.mpRangeWrap { position: relative; flex: 1; min-width: 64px; display: flex; align-items: center; height: 24px; }
 .mpRange {
   width: 100%; height: 4px; margin: 0; border-radius: 999px; cursor: pointer; outline: none;
   -webkit-appearance: none; appearance: none;
   background: linear-gradient(to right, var(--p-accent) var(--mp-pct, 0%), rgba(255, 255, 255, 0.22) var(--mp-pct, 0%));
+  transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpRange:focus-visible {
+  outline: 2px solid #81bcff;
+  outline-offset: 4px;
+}
+.mpRangeWrap.isDragging .mpRange {
+  height: 6px;
 }
 .mpRange::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
-  width: 12px; height: 12px; border-radius: 50%;
+  width: 13px; height: 13px; border-radius: 50%;
   background: #ffffff; border: 2px solid var(--p-accent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+.mpRangeWrap.isDragging .mpRange::-webkit-slider-thumb,
+.mpRange:active::-webkit-slider-thumb {
+  transform: scale(1.36);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28), 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 .mpRange::-moz-range-thumb {
-  width: 12px; height: 12px; border-radius: 50%;
+  width: 13px; height: 13px; border-radius: 50%;
   background: #ffffff; border: 2px solid var(--p-accent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+}
+.mpRangeWrap.isDragging .mpRange::-moz-range-thumb,
+.mpRange:active::-moz-range-thumb {
+  transform: scale(1.36);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28), 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 .mpSeekTip {
-  position: absolute; top: -28px; transform: translateX(-50%);
-  padding: 3px 8px; border-radius: 6px;
-  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  position: absolute; top: -30px; transform: translateX(-50%);
+  padding: 3px 9px; border-radius: 7px;
+  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  animation: mpTipPop 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mpControlsRow {
@@ -239,9 +263,9 @@ body.native-player-active .app > :not(.mpOverlay) {
   background: rgba(255, 255, 255, 0.05); color: #dbe3ee;
   font-size: 12px; gap: 3px; flex-shrink: 0; white-space: nowrap;
   display: inline-flex; align-items: center; justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpBtn:active { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+.mpBtn:active { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: scale(0.94); }
 .mpBtn[aria-pressed="true"] {
   background: var(--p-accent-soft); color: var(--p-accent-fg); border-color: var(--p-accent-border);
 }
@@ -253,9 +277,9 @@ body.native-player-active .app > :not(.mpOverlay) {
   font-size: 11px; font-weight: 600; gap: 4px;
   display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0; white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpPill:active { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+.mpPill:active { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: scale(0.95); }
 .mpPill.isActive,
 .mpPill[aria-pressed="true"] {
   background: var(--p-accent-soft); color: var(--p-accent-fg); border-color: var(--p-accent-border);
@@ -275,9 +299,9 @@ body.native-player-active .app > :not(.mpOverlay) {
 .mpPlayBtn {
   width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
   border-radius: 50%; border: 0; background: var(--p-accent); color: #ffffff;
-  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.4);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.42);
 }
-.mpPlayBtn:active { background: var(--p-accent-hover); }
+.mpPlayBtn:active { background: var(--p-accent-hover); transform: scale(0.92); }
 .mpOverlay.isLandscape .mpPlayBtn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
 
 /* Floating Volume Boost Popover (Scheme A) */
@@ -288,7 +312,8 @@ body.native-player-active .app > :not(.mpOverlay) {
   background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
   display: grid; gap: 9px;
-  animation: mpPopUp 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: bottom right;
+  animation: mpPopUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mpOverlay.isLandscape .mpVolPopover { right: 58px; bottom: 90px; }
 .mpVolHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
@@ -301,9 +326,11 @@ body.native-player-active .app > :not(.mpOverlay) {
 .mpVolSliderRow input { flex: 1; min-width: 0; accent-color: var(--p-accent); }
 .mpVolPresets { display: flex; align-items: center; gap: 6px; }
 .mpVolPresets button {
-  flex: 1; min-height: 28px; padding: 2px 6px; font-size: 11.5px; border-radius: 6px;
+  flex: 1; min-height: 30px; padding: 2px 6px; font-size: 11.5px; border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05); color: #cbd5e1;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, border-color 120ms ease;
 }
+.mpVolPresets button:active { transform: scale(0.95); }
 .mpVolPresets button[aria-pressed="true"] {
   background: var(--p-accent-soft); border-color: var(--p-accent-border); color: var(--p-accent-fg);
 }
@@ -311,8 +338,8 @@ body.native-player-active .app > :not(.mpOverlay) {
 /* Scheme A Upward Floating Option Popovers (No Heavy Backdrop Drawer) */
 .mpDrawerMask {
   position: absolute; inset: 0; z-index: 7;
-  background: rgba(4, 6, 10, 0.16);
-  animation: mpFadeIn 140ms ease-out;
+  background: rgba(4, 6, 10, 0.2);
+  animation: mpFadeIn 150ms ease-out;
 }
 .mpDrawer {
   position: absolute; bottom: 132px; left: 8px;
@@ -321,9 +348,18 @@ body.native-player-active .app > :not(.mpOverlay) {
   background: var(--p-surface-pop); color: #f3f4f6;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 13px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.66);
   display: flex; flex-direction: column; overflow: visible;
-  animation: mpPopUp 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: bottom center;
+  animation: mpPopUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpDrawer.mpPopFromRail {
+  transform-origin: right center;
+  animation: mpPopFromRight 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpDrawer.mpPopFromTop {
+  transform-origin: top right;
+  animation: mpPopDown 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mpOverlay.isLandscape .mpDrawer {
   max-height: calc(100% - 102px);
@@ -336,11 +372,11 @@ body.native-player-active .app > :not(.mpOverlay) {
 
 .mpDrawerHead {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 8px 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 7px 8px 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   flex-shrink: 0;
 }
-.mpDrawerHead strong { font-size: 12px; color: #cbd5e1; font-weight: 650; }
-.mpDrawerHead .mpBtn { width: 24px; height: 24px; min-width: 24px; min-height: 24px; border-radius: 6px; padding: 0; }
+.mpDrawerHead strong { font-size: 12.5px; color: #dce3ee; font-weight: 650; }
+.mpDrawerHead .mpBtn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; border-radius: 7px; padding: 0; }
 .mpDrawerBody {
   overflow: auto; min-height: 0; flex: 1;
   padding: 9px 10px 10px;
@@ -443,12 +479,36 @@ body.native-player-active .app > :not(.mpOverlay) {
 
 @keyframes mpFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes mpPopUp {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
   to { opacity: 1; transform: none; }
+}
+@keyframes mpPopFromRight {
+  from { opacity: 0; transform: translateX(12px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes mpPopDown {
+  from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes mpHudPop {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.9); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes mpToastPop {
+  from { opacity: 0; transform: translate(-50%, -6px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes mpSkipReveal {
+  from { opacity: 0; transform: translate(-50%, -6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes mpTipPop {
+  from { opacity: 0; transform: translate(-50%, 4px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 .mpActionList {
   display: grid;
-  gap: 4px;
+  gap: 5px;
 }
 
 .mpActionList button {
@@ -457,13 +517,19 @@ body.native-player-active .app > :not(.mpOverlay) {
   justify-content: flex-start;
   gap: 10px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 11px;
   text-align: start;
   color: #f3f4f6;
   background: #232833;
   border-color: var(--p-border);
+  transition: background-color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpActionList button:active { background: #303949; }
+.mpActionList button:active { background: #303949; transform: scale(0.97); }
+.mpChip, .mpQueueItem {
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpChip:active { transform: scale(0.96); }
+.mpQueueItem:active { transform: scale(0.985); }
 .mpQueueFilters {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
@@ -492,3 +558,34 @@ body.native-player-active .app > :not(.mpOverlay) {
 }
 
 .mpQueueEmpty { padding: 6px 2px; color: #aeb8c8; font-size: 12.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mpOverlay,
+  .mpToast,
+  .mpSkipToast,
+  .mpGestureHud,
+  .mpSeekTip,
+  .mpVolPopover,
+  .mpDrawerMask,
+  .mpDrawer,
+  .mpDrawer.mpPopFromRail,
+  .mpDrawer.mpPopFromTop {
+    animation: none !important;
+  }
+  .mpDimmer,
+  .mpSubtitle,
+  .mpTopBar,
+  .mpRightRail,
+  .mpDock,
+  .mpRange,
+  .mpRange::-webkit-slider-thumb,
+  .mpRange::-moz-range-thumb,
+  .mpBtn,
+  .mpPill,
+  .mpVolPresets button,
+  .mpActionList button,
+  .mpChip,
+  .mpQueueItem {
+    transition: none !important;
+  }
+}

@@ -4,6 +4,7 @@ import { singleTaskMediaFile, taskMediaFiles, type TaskMediaFile } from "../task
 export type MediaKind = "video" | "image" | "audio";
 export type MediaFilter = "all" | MediaKind;
 export type MediaLayout = "grid" | "list";
+export type MediaSort = "newest" | "name" | "size";
 
 const VIDEO_EXTS = new Set(["mp4", "m4v", "webm", "mkv", "mov", "flv", "ts", "avi"]);
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"]);
@@ -77,6 +78,29 @@ export function filterMediaItems(
       || (item.task.media?.extractor || "").toLowerCase().includes(needle)
       || item.ext.toLowerCase().includes(needle);
   });
+}
+
+export function sortMediaItems(
+  items: readonly MediaLibraryItem[],
+  sort: MediaSort,
+): MediaLibraryItem[] {
+  const sorted = [...items];
+  const naturalCompare = (a: MediaLibraryItem, b: MediaLibraryItem) =>
+    a.task.file_name.localeCompare(b.task.file_name, undefined, { numeric: true, sensitivity: "base" });
+  const newestCompare = (a: MediaLibraryItem, b: MediaLibraryItem) =>
+    (b.task.completed_at || b.task.created_at) - (a.task.completed_at || a.task.created_at);
+
+  if (sort === "name") {
+    sorted.sort((a, b) => naturalCompare(a, b) || newestCompare(a, b));
+  } else if (sort === "size") {
+    sorted.sort((a, b) => {
+      const sizeDiff = (b.task.total_bytes || b.task.downloaded_bytes) - (a.task.total_bytes || a.task.downloaded_bytes);
+      return sizeDiff || newestCompare(a, b) || naturalCompare(a, b);
+    });
+  } else {
+    sorted.sort((a, b) => newestCompare(a, b) || naturalCompare(a, b));
+  }
+  return sorted;
 }
 
 export function countByMediaKind(items: readonly MediaLibraryItem[]): Record<MediaFilter, number> {

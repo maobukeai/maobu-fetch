@@ -5,7 +5,10 @@ import {
   countByMediaKind,
   filterMediaItems,
   formatShortDuration,
+  sortMediaItems,
 } from "./library-model";
+import mediaEn from "../locales/media.en.json";
+import mediaZh from "../locales/media.zh-CN.json";
 import {
   clampVolumeBoost,
   computeNextIndex,
@@ -84,10 +87,12 @@ const tasks: DownloadTask[] = [
     id: "v1",
     file_name: "番剧第一集 S01E01.mp4",
     completed_at: 3000,
+    total_bytes: 5000,
+    downloaded_bytes: 5000,
     media: { extractor: "Bilibili", format_label: "1080p", subtitles: [] },
   }),
-  mockTask({ id: "i1", file_name: "cover.webp", completed_at: 4000 }),
-  mockTask({ id: "a1", file_name: "ost.flac", completed_at: 2500 }),
+  mockTask({ id: "i1", file_name: "cover.webp", completed_at: 4000, total_bytes: 800, downloaded_bytes: 800 }),
+  mockTask({ id: "a1", file_name: "ost.flac", completed_at: 2500, total_bytes: 2000, downloaded_bytes: 2000 }),
   mockTask({ id: "z1", file_name: "archive.zip", completed_at: 5000 }),
   mockTask({ id: "v2", file_name: "downloading.mp4", status: "downloading", completed_at: undefined }),
 ];
@@ -100,6 +105,19 @@ equal(classifyMediaTask(tasks[4]), null, "classify downloading ignored");
 
 const collected = collectMediaItems(tasks);
 equal(collected.map(i => i.task.id), ["i1", "v1", "a1"], "sorted by completed_at desc");
+equal(sortMediaItems(collected, "newest").map(i => i.task.id), ["i1", "v1", "a1"], "sortMediaItems newest");
+equal(sortMediaItems(collected, "size").map(i => i.task.id), ["v1", "a1", "i1"], "sortMediaItems size desc");
+const naturalItems = collectMediaItems([
+  mockTask({ id: "ep10", file_name: "Episode 10.mp4", completed_at: 1000, total_bytes: 900 }),
+  mockTask({ id: "ep2", file_name: "episode 2.mp4", completed_at: 2000, total_bytes: 300 }),
+  mockTask({ id: "ep1", file_name: "Episode 1.mp4", completed_at: 1500, total_bytes: 500 }),
+]);
+equal(sortMediaItems(naturalItems, "name").map(i => i.task.id), ["ep1", "ep2", "ep10"], "sortMediaItems natural name asc");
+equal(naturalItems.map(i => i.task.id), ["ep2", "ep1", "ep10"], "sortMediaItems does not mutate source array");
+equal(Object.keys(mediaEn).sort(), Object.keys(mediaZh).sort(), "media locale catalogs have matching keys");
+if (Object.values(mediaEn).some(value => /\p{Script=Han}/u.test(value))) {
+  throw new Error("media.en.json must not contain Han characters");
+}
 equal(collected[1].qualityLabel, "1080p", "quality label");
 equal(formatShortDuration(1450), "24:10", "duration label");
 equal(formatShortDuration(3661), "1:01:01", "duration with hours");

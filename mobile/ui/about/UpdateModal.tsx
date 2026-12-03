@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Copy, Download, ExternalLink, LoaderCircle, PackageCheck, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Copy, Download, ExternalLink, LoaderCircle, PackageCheck, ShieldCheck } from "lucide-react";
 import { call, copyToClipboard, message } from "../bridge";
 import { getMobileLocale, mobileText, useMobileText, type MobileMessage } from "../locale";
 import { bytes } from "../model";
@@ -43,6 +43,7 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
   const [verifiedSha, setVerifiedSha] = useState("");
   const [error, setError] = useState<UpdateError | null>(null);
   const [installHint, setInstallHint] = useState<InstallHint | null>(null);
+  const [copiedSha, setCopiedSha] = useState(false);
 
   const latest = result.latest;
   const apk = result.selected_apk;
@@ -134,6 +135,8 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
     if (!sha256) return;
     try {
       await copyToClipboard(mobileText("update.clipboardLabel"), sha256);
+      setCopiedSha(true);
+      window.setTimeout(() => setCopiedSha(false), 1800);
       onNotify(mobileText("update.copied"));
     } catch (e) {
       onNotify(message(e));
@@ -193,8 +196,13 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
       </div>
       {hasValidSha ? <div className="updateHashRow">
         <span className="hash" title={sha256}>SHA-256: {formatShortSha256(sha256)}</span>
-        <button type="button" className="miniBtn" aria-label={t("update.copyChecksum")} onClick={() => void copySha()}>
-          <Copy />{t("common.copy")}
+        <button
+          type="button"
+          className={`miniBtn updateCopyBtn${copiedSha ? " isCopied" : ""}`}
+          aria-label={t("update.copyChecksum")}
+          onClick={() => void copySha()}
+        >
+          {copiedSha ? <Check /> : <Copy />}{t("common.copy")}
         </button>
       </div> : <p className="warnText">{t("update.missingChecksum")}</p>}
     </div>
@@ -205,7 +213,9 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
           {t(progress?.stage === "verifying" ? "update.verifying" : "update.downloadingProgress")}</span>
         <strong className="num">{percent}%</strong>
       </div>
-      <div className="updateBar"><i style={{ width: `${percent}%` }} /></div>
+      <div className={`updateBar isActive${progress?.stage === "verifying" ? " isVerifying" : ""}`}>
+        <i style={{ width: `${Math.max(4, percent)}%` }} />
+      </div>
       <div className="between mutedSmall num">
         <span>
           {progress ? bytes(progress.downloaded) : "0 B"}
@@ -219,7 +229,7 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
       <CheckCircle2 />
       <div>
         <strong>{t("update.verified")}</strong>
-        {verifiedSha && <div className="hash">{formatShortSha256(verifiedSha)}</div>}
+        {verifiedSha && <div className="hash updateShaPill">SHA-256 · {formatShortSha256(verifiedSha)}</div>}
         {hintText && <div className="mutedSmall">{hintText}</div>}
       </div>
     </div>}

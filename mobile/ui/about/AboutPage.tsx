@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle2, ExternalLink, FileDown, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { ArrowLeft, CheckCircle2, ChevronDown, ExternalLink, FileDown, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import icon from "../../../src-tauri/icons/app-icon.svg";
 import { call, message, type PlatformCompatibility } from "../bridge";
 import { mobileText, useMobileText, type MobileMessage } from "../locale";
@@ -223,7 +223,7 @@ export function AboutPage({
     </div>
     <div className="subScroll">
       {aboutTab === "overview" ? <>
-        <div className="aboutCard">
+        <div className="aboutCard aboutHeroCard">
           <div className="aboutHero">
             <img className="aboutLogo" src={icon} alt="" aria-hidden="true" />
             <div className="aboutHeroText">
@@ -342,7 +342,7 @@ export function AboutPage({
               const rec = item.verification;
               const expanded = expandedKey === key;
               const busyThis = verifyingKey === key;
-              return <div className="compatItem" key={key}>
+              return <div className={"compatItem" + (expanded ? " isExpanded" : "")} key={key}>
                 <div className="compatRow">
                   <button
                     type="button"
@@ -350,8 +350,16 @@ export function AboutPage({
                     aria-expanded={expanded}
                     onClick={() => setExpandedKey(expanded ? "" : key)}
                   >
-                    <span className="compatName">{label}</span>
-                    <span className="compatTag" style={{ borderLeftColor: badge.color }}>{badge.label}</span>
+                    <span className="compatNameWrap">
+                      <ChevronDown className="compatChevron" aria-hidden="true" />
+                      <span className="compatName">{label}</span>
+                    </span>
+                    <span
+                      className="compatTag"
+                      style={{ "--compat-color": badge.color, borderLeftColor: badge.color } as CSSProperties}
+                    >
+                      {badge.label}
+                    </span>
                   </button>
                   <button
                     type="button"

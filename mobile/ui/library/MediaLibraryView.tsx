@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Download, FileAudio, Film, Folder, FolderOpen, Image as ImageIcon, Info,
+  ArrowUpDown, Download, FileAudio, Film, Folder, FolderOpen, Image as ImageIcon, Info,
   LayoutGrid, List, Play, Search, X,
 } from "lucide-react";
 import { call, type DownloadTask, type PreviewInfo } from "../bridge";
@@ -8,8 +8,8 @@ import { bytes } from "../model";
 import { useMediaText } from "../media-text";
 import { SegmentedSlider } from "../components/SegmentedSlider";
 import {
-  collectMediaItems, countByMediaKind, filterMediaItems, formatShortDuration,
-  type MediaFilter, type MediaLayout, type MediaLibraryItem,
+  collectMediaItems, countByMediaKind, filterMediaItems, formatShortDuration, sortMediaItems,
+  type MediaFilter, type MediaLayout, type MediaLibraryItem, type MediaSort,
 } from "./library-model";
 import "./media-library.css";
 import { mediaFileFolder, taskFileArgs, taskMediaKey, type TaskMediaFile } from "../task-media-file";
@@ -44,8 +44,47 @@ export interface MediaLibraryViewProps {
 }
 
 const MEDIA_FILTERS = ["all", "video", "image", "audio"] as const;
+const MEDIA_SORTS: ReadonlyArray<{ value: MediaSort; key: "library.sortNewest" | "library.sortName" | "library.sortSize" }> = [
+  { value: "newest", key: "library.sortNewest" },
+  { value: "name", key: "library.sortName" },
+  { value: "size", key: "library.sortSize" },
+];
 const MAX_THUMBS = 24;
 const itemKey = ({ task }: MediaLibraryItem) => taskMediaKey(task.id, task.fileRelative);
+
+function MediaThumbImage({
+  src,
+  alt,
+  fallback,
+}: {
+  src?: string;
+  alt: string;
+  fallback: React.ReactNode;
+}) {
+  const [loadedSrc, setLoadedSrc] = useState("");
+  const isLoaded = Boolean(src && loadedSrc === src);
+  const onRef = useCallback((node: HTMLImageElement | null) => {
+    if (node && src && node.complete && node.naturalWidth > 0) {
+      setLoadedSrc(src);
+    }
+  }, [src]);
+
+  return <>
+    <span className={`mlThumbFallback${isLoaded ? " isHidden" : ""}`} aria-hidden={isLoaded || undefined}>
+      {fallback}
+    </span>
+    {src && (
+      <img
+        ref={onRef}
+        className={`mlThumbImg${isLoaded ? " isLoaded" : ""}`}
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setLoadedSrc(src)}
+      />
+    )}
+  </>;
+}
 
 export function MediaLibraryView({
   tasks, onOpenPlayer, onOpenViewer, onExport, onInspectTask, onGoTasks,
@@ -54,6 +93,7 @@ export function MediaLibraryView({
 }: MediaLibraryViewProps) {
   const viewText = useMediaText();
   const [filter, setFilter] = useState<MediaFilter>("all");
+  const [sort, setSort] = useState<MediaSort>("newest");
   const [query, setQuery] = useState("");
   const [innerLayout, setInnerLayout] = useState<MediaLayout>("grid");
   const layout = controlledLayout ?? innerLayout;
@@ -64,15 +104,16 @@ export function MediaLibraryView({
 
   const allItems = useMemo(() => collectMediaItems(tasks), [tasks]);
   const counts = useMemo(() => countByMediaKind(allItems), [allItems]);
-  const visible = useMemo(() => filterMediaItems(allItems, filter, query), [allItems, filter, query]);
+  const sortedAll = useMemo(() => sortMediaItems(allItems, sort), [allItems, sort]);
+  const visible = useMemo(() => filterMediaItems(sortedAll, filter, query), [sortedAll, filter, query]);
 
   const playableQueue = useMemo(
-    () => allItems.filter(item => item.kind === "video" || item.kind === "audio").map(item => item.task),
-    [allItems]
+    () => sortedAll.filter(item => item.kind === "video" || item.kind === "audio").map(item => item.task),
+    [sortedAll]
   );
   const imageGallery = useMemo(
-    () => allItems.filter(item => item.kind === "image").map(item => item.task),
-    [allItems]
+    () => sortedAll.filter(item => item.kind === "image").map(item => item.task),
+    [sortedAll]
   );
 
   // Lazily fetch real thumbnails & metadata via media_thumb (with preview_prepare fallback for images).
@@ -201,27 +242,52 @@ export function MediaLibraryView({
       />
     </div>
 
+    <div className="mlSortBar">
+      <span className="mlSortMeta num">
+        <ArrowUpDown size={12} aria-hidden="true" />
+        <span>{viewText("library.summaryCount", { count: visible.length })}</span>
+      </span>
+      <div className="mlSortPills" role="group" aria-label={viewText("library.sort")}>
+        {MEDIA_SORTS.map(option => (
+          <button
+            key={option.value}
+            type="button"
+            className={`mlSortPill${sort === option.value ? " isActive" : ""}`}
+            aria-pressed={sort === option.value}
+            onClick={() => setSort(option.value)}
+          >
+            {viewText(option.key)}
+          </button>
+        ))}
+      </div>
+    </div>
+
     <div className="mlBody">
       {!allItems.length ? (
         <div className="mlEmpty">
-          <div className="emptyIcon"><Film size={32} /></div>
-          <h2>{viewText("library.empty")}</h2>
-          <p>{viewText("library.emptyHint")}</p>
-          {onGoTasks && (
-            <button type="button" className="textBtn" onClick={onGoTasks}>{viewText("library.goTasks")}</button>
-          )}
+          <div className="mlEmptyCard">
+            <div className="emptyIcon"><Film size={30} /></div>
+            <h2>{viewText("library.empty")}</h2>
+            <p>{viewText("library.emptyHint")}</p>
+            {onGoTasks && (
+              <button type="button" className="primary mlEmptyCta" onClick={onGoTasks}>{viewText("library.goTasks")}</button>
+            )}
+          </div>
         </div>
       ) : !visible.length ? (
         <div className="mlEmpty">
-          <h2>{viewText("library.noMatches")}</h2>
-          <p>{viewText("library.noMatchesHint")}</p>
-          <button
-            type="button"
-            className="textBtn"
-            onClick={() => { setFilter("all"); setQuery(""); }}
-          >
-            {viewText("library.reset")}
-          </button>
+          <div className="mlEmptyCard">
+            <div className="emptyIcon"><Search size={26} /></div>
+            <h2>{viewText("library.noMatches")}</h2>
+            <p>{viewText("library.noMatchesHint")}</p>
+            <button
+              type="button"
+              className="primary mlEmptyCta"
+              onClick={() => { setFilter("all"); setQuery(""); }}
+            >
+              {viewText("library.reset")}
+            </button>
+          </div>
         </div>
       ) : layout === "grid" ? (
         <div className="mlGrid" aria-label={viewText("library.grid")}>
@@ -240,11 +306,11 @@ export function MediaLibraryView({
                   aria-label={viewText("library.openNamed", { kind: viewText(`library.${item.kind}`), name: item.task.fileRelative || item.task.file_name })}
                   onClick={() => openItem(item)}
                 >
-                  {thumb?.url ? (
-                    <img className="mlThumbImg" src={thumb.url} alt={item.task.file_name} loading="lazy" />
-                  ) : (
-                    renderIcon(item.kind)
-                  )}
+                  <MediaThumbImage
+                    src={thumb?.url}
+                    alt={item.task.file_name}
+                    fallback={renderIcon(item.kind)}
+                  />
                   <span className="mlKindBadge">{badge}</span>
                   {duration && <span className="mlThumbBadge">{duration}</span>}
                 </button>
@@ -298,13 +364,11 @@ export function MediaLibraryView({
                   onClick={() => openItem(item)}
                 >
                   <span className="mlListThumb">
-                    {thumb?.url ? (
-                      <img className="mlThumbImg" src={thumb.url} alt="" loading="lazy" />
-                    ) : item.kind === "video" ? (
-                      <Play size={18} />
-                    ) : (
-                      renderIcon(item.kind)
-                    )}
+                    <MediaThumbImage
+                      src={thumb?.url}
+                      alt=""
+                      fallback={item.kind === "video" ? <Play size={18} /> : renderIcon(item.kind)}
+                    />
                     {duration && <span className="mlListDur num">{duration}</span>}
                   </span>
                   <span className="mlListText">

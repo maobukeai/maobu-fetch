@@ -297,13 +297,16 @@ export function RulesAndPresetsPage({
         </div>
 
         {loading ? <p className="mutedSmall">{text("cleanupLoading")}</p> : rules.length === 0 ? (
-          <p className="mutedSmall">{text("cleanupEmpty")}</p>
+          <div className="subEmptyCard">
+            <span className="subEmptyIcon"><Sparkles /></span>
+            <p className="mutedSmall">{text("cleanupEmpty")}</p>
+          </div>
         ) : (
           <div className="ruleList rulesCardList">
             {rules.map(rule => {
               const isBuiltin = BUILTIN_CLEANUP_RULE_IDS.has(rule.id);
               const name = cleanupRuleLabel(rule);
-              return <div className="ruleRow rulesItemCard" key={rule.id}>
+              return <div className={`ruleRow rulesItemCard${rule.enabled ? "" : " isDisabled"}`} key={rule.id}>
                 <div className="ruleMeta">
                   <div className="ruleTitle">
                     <strong>{name}</strong>

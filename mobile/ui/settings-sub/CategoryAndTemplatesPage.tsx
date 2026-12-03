@@ -290,13 +290,16 @@ export function CategoryAndTemplatesPage({
           </div>}
 
           {loading ? <p className="mutedSmall">{text("archiveLoading")}</p> : rules.length === 0 ? (
-            <p className="mutedSmall">{text("archiveEmpty")}</p>
+            <div className="subEmptyCard">
+              <span className="subEmptyIcon"><Layers /></span>
+              <p className="mutedSmall">{text("archiveEmpty")}</p>
+            </div>
           ) : (
             <div className="ruleList catCardList">
               {rules.map(rule => {
                 const visual = ruleVisual(rule.rule_type);
                 return (
-                  <div className="ruleRow catRuleCard" key={rule.id}>
+                  <div className={`ruleRow catRuleCard${rule.enabled ? "" : " isDisabled"}`} key={rule.id}>
                     <span className={`catRuleIcon ${visual.tone}`}>{visual.icon}</span>
                     <div className="ruleMeta">
                       <div className="ruleTitle">
@@ -378,7 +381,10 @@ export function CategoryAndTemplatesPage({
           </div>}
 
           {loading ? <p className="mutedSmall">{text("taskTemplatesLoading")}</p> : templates.length === 0 ? (
-            <p className="mutedSmall">{text("taskTemplatesEmpty")}</p>
+            <div className="subEmptyCard">
+              <span className="subEmptyIcon"><Zap /></span>
+              <p className="mutedSmall">{text("taskTemplatesEmpty")}</p>
+            </div>
           ) : (
             <div className="ruleList catCardList">
               {templates.map(tpl => (

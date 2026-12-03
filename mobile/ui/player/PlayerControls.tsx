@@ -150,7 +150,7 @@ export function PlayerBottomBar({
     `mpPill${active ? " isActive" : ""}${activeDrawer === key && drawerOrigin === "dock" ? " isPopOpen" : ""}`;
 
   const seekBar = (
-    <div className="mpRangeWrap">
+    <div className={`mpRangeWrap${draggingTime !== null ? " isDragging" : ""}`}>
       {draggingTime !== null && duration > 0 && (
         <span
           className="mpSeekTip"

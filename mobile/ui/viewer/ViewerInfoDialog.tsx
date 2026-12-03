@@ -1,4 +1,5 @@
-import { Copy, Download, ExternalLink, Share2, X } from "lucide-react";
+import { useState } from "react";
+import { Check, Copy, Download, ExternalLink, Share2, X } from "lucide-react";
 import { call, copyToClipboard, message, type PreviewInfo } from "../bridge";
 import { useMobileLocale } from "../locale";
 import { useMediaText } from "../media-text";
@@ -47,6 +48,7 @@ export function ViewerInfoDialog({
 }: ViewerInfoDialogProps) {
   const viewText = useMediaText();
   const locale = useMobileLocale();
+  const [copiedHash, setCopiedHash] = useState(false);
   const formatText = fileInfo?.ext?.toUpperCase()
     || activeInfo?.mime?.replace(/^image\//i, "").toUpperCase()
     || viewText("viewer.unknown");
@@ -96,13 +98,17 @@ export function ViewerInfoDialog({
                   <span>{hash}</span>
                   <button
                     type="button"
-                    className="mvBtn"
+                    className={`mvBtn${copiedHash ? " isCopied" : ""}`}
                     aria-label={viewText("viewer.copyHash")}
                     onClick={() => void copyToClipboard("SHA-256", hash)
-                      .then(() => onFeedback({ text: viewText("viewer.copiedHash"), error: false }))
+                      .then(() => {
+                        setCopiedHash(true);
+                        window.setTimeout(() => setCopiedHash(false), 1800);
+                        onFeedback({ text: viewText("viewer.copiedHash"), error: false });
+                      })
                       .catch(e => onFeedback({ text: message(e), error: true }))}
                   >
-                    <Copy size={13} />{viewText("viewer.copy")}
+                    {copiedHash ? <Check size={13} /> : <Copy size={13} />}{viewText("viewer.copy")}
                   </button>
                 </dd>
               </div>

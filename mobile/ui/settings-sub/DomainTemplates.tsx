@@ -129,7 +129,12 @@ export function DomainTemplates({ onNotify }: { onNotify: (message: string) => v
         <button className="primary" type="button" disabled={busy || !draft.name.trim() || !draft.domain_pattern.trim()} onClick={save}>{text("saveDomain")}</button></div>
     </div>}
     {items === undefined ? (error ? <button type="button" onClick={() => void run(reload)}>{text("retryTemplates")}</button> : <p className="mutedSmall">{text("domainsLoading")}</p>)
-      : items.length === 0 ? <p className="mutedSmall">{text("domainsEmpty")}</p> : <div className="ruleList catCardList">{items.map(item => <div className="ruleRow catRuleCard" key={item.id}>
+      : items.length === 0 ? (
+        <div className="subEmptyCard">
+          <span className="subEmptyIcon"><Globe2 /></span>
+          <p className="mutedSmall">{text("domainsEmpty")}</p>
+        </div>
+      ) : <div className="ruleList catCardList">{items.map(item => <div className={`ruleRow catRuleCard${item.enabled ? "" : " isDisabled"}`} key={item.id}>
         <span className={"catRuleIcon " + (item.directory_authorized === false ? "tileTone-bad" : "tileTone-blue")}><Globe2 /></span>
         <div className="ruleMeta"><div className="ruleTitle"><strong>{item.name}</strong><span className={"ruleBuiltin" + (item.enabled ? " catDirPill" : "")}>{item.enabled ? text("enabled") : text("disabled")}</span>{item.directory_authorized === false && <span className="ruleBuiltin catWarnPill">{text("folderReauthorize").replace(/^\s*·\s*/, "")}</span>}</div>
           <span className="rulePattern">{item.domain_pattern}{item.save_dir_label ? ` · ${item.save_dir_label}` : ""}</span>

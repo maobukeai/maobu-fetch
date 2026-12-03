@@ -1,6 +1,6 @@
 import { useSettingsPageText } from "./settings-sub-text";
 import { useMemo, useState } from "react";
-import { ArrowLeft, CalendarClock, Pause, Play } from "lucide-react";
+import { ArrowLeft, BarChart3, CalendarClock, Pause, Play } from "lucide-react";
 import { call, message, type DownloadTask } from "../bridge";
 import { bytes, matchesFileType, taskName, type FileTypeTab } from "../model";
 import { SegmentedSlider } from "../components/SegmentedSlider";
@@ -24,7 +24,7 @@ const TYPE_LABELS = { "视频": "typeVideo", "图片": "typeImage", "音频": "t
 const TYPE_COLORS: Record<TypeBucketKey, string> = {
   "视频": "var(--blue)",
   "图片": "var(--ok)",
-  "音频": "#0f766e",
+  "音频": "var(--sched-audio)",
   "压缩包": "var(--amber)",
   "BT": "var(--indigo)",
   "其他": "var(--muted)",
@@ -272,29 +272,43 @@ export function ScheduleAndStatsPage({
                   <small className="subHint">{text("localCompletionRecords")}</small>
                 )}
               </div>
-              <svg className="schedChartSvg" viewBox="0 0 280 106" role="img" aria-label={text("downloadChart")}>
-                <line x1="8" y1="24" x2="272" y2="24" stroke="var(--line)" strokeWidth="0.7" strokeDasharray="3 3" />
-                <line x1="8" y1="52" x2="272" y2="52" stroke="var(--line)" strokeWidth="0.7" strokeDasharray="3 3" />
+              <svg className="schedChartSvg" viewBox="0 0 280 110" role="img" aria-label={text("downloadChart")}>
+                <defs>
+                  <linearGradient id="schedBarActiveGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--blue)" stopOpacity="1" />
+                    <stop offset="100%" stopColor="var(--blue)" stopOpacity="0.72" />
+                  </linearGradient>
+                </defs>
+                <line x1="8" y1="22" x2="272" y2="22" stroke="var(--line)" strokeWidth="0.75" strokeDasharray="3 3" />
+                <line x1="8" y1="51" x2="272" y2="51" stroke="var(--line)" strokeWidth="0.75" strokeDasharray="3 3" />
                 <line x1="8" y1="80" x2="272" y2="80" stroke="var(--line)" strokeWidth="1" />
                 {stats.days.map((d, i) => {
                   const x = 14 + i * 38;
                   const ratio = stats.useCountScale ? d.count / stats.maxDayCount : d.bytes / stats.maxDayBytes;
-                  const h = d.count > 0 ? Math.max(6, Math.round(ratio * 54)) : 2;
+                  const h = d.count > 0 ? Math.max(8, Math.round(ratio * 56)) : 3;
                   const y = 80 - h;
                   const isSel = i === activeDayIdx && stats.weekCount > 0;
                   return (
-                    <g key={d.start} className="schedBarHit" onClick={() => setSelectedDay(i)}>
-                      <rect x={x} y={y} width="24" height={h} rx="4"
-                        fill={d.count > 0 ? "var(--blue)" : "var(--soft)"}
-                        opacity={stats.weekCount > 0 && d.count > 0 && !isSel ? 0.52 : 1} />
+                    <g key={d.start} className={`schedBarHit${isSel ? " isSelected" : ""}`} onClick={() => setSelectedDay(i)}>
+                      <rect
+                        className="schedBarRect"
+                        x={x}
+                        y={y}
+                        width="24"
+                        height={h}
+                        rx="5"
+                        fill={d.count > 0 ? (isSel ? "url(#schedBarActiveGrad)" : "var(--blue)") : "var(--soft)"}
+                        opacity={stats.weekCount > 0 && d.count > 0 && !isSel ? 0.42 : 1}
+                      />
                       {d.count > 0 && (
-                        <text x={x + 12} y={Math.max(12, y - 4)} textAnchor="middle"
+                        <text x={x + 12} y={Math.max(12, y - 5)} textAnchor="middle"
                           fontSize="9.5" fontWeight={isSel ? "700" : "500"}
                           fill={isSel ? "var(--blue)" : "var(--muted)"}>{d.count}</text>
                       )}
                       <text x={x + 12} y="96" textAnchor="middle" fontSize="9.5"
                         fontWeight={isSel ? "700" : "500"}
                         fill={isSel ? "var(--ink)" : "var(--muted)"}>{d.label}</text>
+                      {isSel && <circle cx={x + 12} cy="104" r="2.2" fill="var(--blue)" />}
                     </g>
                   );
                 })}
@@ -341,7 +355,10 @@ export function ScheduleAndStatsPage({
                   </div>
                 </>
               ) : (
-                <p className="muted">{text("noCompletedStats")}</p>
+                <div className="subEmptyCard">
+                  <span className="subEmptyIcon"><BarChart3 /></span>
+                  <p className="mutedSmall">{text("noCompletedStats")}</p>
+                </div>
               )}
             </div>
           </>

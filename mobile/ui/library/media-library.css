@@ -44,9 +44,9 @@
 }
 
 .mlSearch .searchClear {
-  width: 26px;
-  height: 26px;
-  min-height: 26px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
 }
 
 .mlLocalActions {
@@ -88,10 +88,82 @@
 .mlFilters {
   display: flex;
   align-items: center;
+  padding: 2px 8px 4px;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.mlSortBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   padding: 2px 8px 6px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.mlSortMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mlSortMeta svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0.8;
+}
+
+.mlSortPills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mlSortPills::-webkit-scrollbar {
+  display: none;
+}
+
+.mlSortPill {
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mlSortPill:active {
+  transform: scale(0.95);
+}
+
+.mlSortPill.isActive {
+  background: var(--blueSoft);
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 36%, transparent);
+}
+
+@media (max-width: 340px) {
+  .mlSortPill {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
 }
 
 .mlFilters .mbSeg.mbSeg-pill {
@@ -153,10 +225,15 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--card);
   box-shadow: var(--cardShadow);
   overflow: hidden;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.mlCard:active {
+  transform: scale(0.985);
 }
 
 .mlThumbBtn {
@@ -166,44 +243,70 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--soft);
+  background: linear-gradient(135deg, var(--soft) 0%, color-mix(in srgb, var(--line) 45%, var(--soft)) 100%);
   overflow: hidden;
   display: grid;
   place-items: center;
   color: var(--muted);
 }
 
+.mlThumbFallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: opacity 200ms ease-out;
+}
+
+.mlThumbFallback.isHidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .mlThumbImg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  opacity: 0;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mlThumbImg.isLoaded {
+  opacity: 1;
 }
 
 .mlThumbBadge {
   position: absolute;
+  z-index: 2;
   right: 5px;
   bottom: 5px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 9.5px;
   font-weight: 650;
   line-height: 14px;
   font-variant-numeric: tabular-nums;
-  background: rgba(13, 16, 23, 0.78);
+  background: rgba(11, 14, 21, 0.8);
   color: #f4f5f7;
 }
 
 .mlKindBadge {
   position: absolute;
+  z-index: 2;
   left: 5px;
   top: 5px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 9.5px;
   font-weight: 650;
   line-height: 14px;
-  background: rgba(13, 16, 23, 0.72);
+  background: rgba(11, 14, 21, 0.76);
   color: #f4f5f7;
 }
 
@@ -273,36 +376,48 @@
 .mlCardMeta .mlCardActions { margin-inline-start: auto; }
 
 .mlMiniIcon {
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mlMiniIcon:active {
+  background: var(--soft);
+  color: var(--ink);
+  transform: scale(0.92);
 }
 
 .mlMiniIcon svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 .mlList {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .mlListRow {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 6px 5px 7px;
-  border-radius: 10px;
+  padding: 6px 6px 6px 7px;
+  border-radius: 11px;
   border: 1px solid var(--line);
   background: var(--card);
   box-shadow: var(--cardShadow);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.mlListRow:active {
+  transform: scale(0.988);
 }
 
 .mlListMain {
@@ -321,10 +436,10 @@
 
 .mlListThumb {
   position: relative;
-  width: 50px;
-  height: 34px;
-  border-radius: 6px;
-  background: var(--soft);
+  width: 54px;
+  height: 36px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--soft) 0%, color-mix(in srgb, var(--line) 45%, var(--soft)) 100%);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -332,16 +447,22 @@
   flex-shrink: 0;
 }
 
+.mlListThumb .mlThumbFallback {
+  color: var(--blue);
+}
+
 .mlListDur {
   position: absolute;
+  z-index: 2;
   right: 2px;
   bottom: 2px;
-  padding: 0 3px;
-  border-radius: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 8.5px;
   font-weight: 700;
   line-height: 12px;
-  background: rgba(13, 16, 23, 0.78);
+  background: rgba(11, 14, 21, 0.8);
   color: #ffffff;
 }
 
@@ -384,12 +505,51 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 10px;
-  padding: 28px 18px;
+  padding: 20px 14px;
   color: var(--muted);
 }
 
+.mlEmptyCard {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 24px 18px;
+  border-radius: 14px;
+  border: 1px dashed var(--line);
+  background: var(--card);
+  box-shadow: var(--cardShadow);
+}
+
 .mlEmpty h2 {
-  font-size: 16.5px;
+  font-size: 15.5px;
+  font-weight: 650;
   color: var(--ink);
+}
+
+.mlEmpty p {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.mlEmptyCta {
+  margin-top: 4px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mlSortPill,
+  .mlCard,
+  .mlThumbFallback,
+  .mlThumbImg,
+  .mlMiniIcon,
+  .mlListRow {
+    transition: none !important;
+  }
 }

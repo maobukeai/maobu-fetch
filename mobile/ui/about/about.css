@@ -1,25 +1,73 @@
+@keyframes subPageSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes subFormReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes subPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes updateBarFlow {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(220%);
+  }
+}
+
 .subPage {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--surface);
+  background: var(--page);
+  animation: subPageSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .subBar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 50px;
-  padding: 6px 10px 6px 8px;
-  background: var(--page);
+  gap: 6px;
+  min-height: 48px;
+  padding: 5px 10px 5px 6px;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .03);
   flex-shrink: 0;
+}
+.subBar .icon {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, color 120ms ease;
+}
+.subBar .icon:active {
+  transform: scale(0.93);
 }
 .subBar h2 {
   flex: 1;
   min-width: 0;
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 650;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -31,8 +79,8 @@
   overscroll-behavior: contain;
   display: grid;
   align-content: start;
-  gap: 12px;
-  padding: 14px 16px 28px;
+  gap: 11px;
+  padding: 12px 12px 26px;
 }
 
 .aboutCard {
@@ -41,7 +89,11 @@
   padding: 13px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--page);
+  background: var(--card);
+  box-shadow: var(--cardShadow);
+}
+.aboutHeroCard {
+  gap: 11px;
 }
 .aboutHero {
   display: flex;
@@ -49,17 +101,18 @@
   gap: 12px;
 }
 .aboutLogo {
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
   flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  padding: 4px;
+  box-shadow: 0 2px 8px rgba(8, 102, 190, .12);
+  padding: 5px;
 }
 .aboutHeroText {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   flex: 1;
 }
@@ -71,12 +124,13 @@
 }
 .aboutHeroTitle strong {
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 .aboutBadges {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 .aboutPill {
   display: inline-flex;
@@ -87,39 +141,49 @@
   font-size: 11.5px;
   font-weight: 600;
   background: var(--soft);
+  border: 1px solid var(--line);
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .aboutPillAccent {
   background: var(--blueSoft);
+  border-color: color-mix(in srgb, var(--blue) 28%, transparent);
   color: var(--blue);
 }
 .aboutEngine {
   font-size: 12.5px;
   color: var(--muted);
   line-height: 1.5;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--soft);
 }
 .aboutStats {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 9px;
   border-top: 1px solid var(--line);
 }
 .aboutStatCell {
   display: grid;
-  gap: 2px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--surface);
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--soft);
   border: 1px solid var(--line);
 }
 .aboutStatCell small {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
+  font-weight: 550;
 }
 .aboutStatCell strong {
-  font-size: 13.5px;
+  font-size: 13px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .aboutUpdateRow {
@@ -135,9 +199,11 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
   background: var(--blueSoft);
   color: var(--blue);
+  animation: subPopIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .aboutUpdateBannerText {
   display: grid;
@@ -145,7 +211,14 @@
   min-width: 0;
 }
 .aboutUpdateBannerText strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 13.5px;
+}
+.aboutUpdateBannerText strong svg {
+  width: 15px;
+  height: 15px;
 }
 .aboutUpdateBannerText small {
   font-size: 12px;
@@ -161,6 +234,7 @@
 .compatItem {
   border-bottom: 1px solid var(--line);
   padding: 8px 0;
+  transition: background-color 140ms ease;
 }
 .compatItem:last-child {
   border-bottom: 0;
@@ -175,13 +249,37 @@
 .compatToggle {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
-  padding: 3px 4px 3px 0;
+  min-height: 36px;
+  padding: 3px 6px 3px 2px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   justify-content: space-between;
   text-align: left;
   color: var(--ink);
+  transition: background-color 130ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.compatToggle:active {
+  background: var(--soft);
+  transform: scale(0.99);
+}
+.compatNameWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.compatChevron {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+}
+.compatToggle[aria-expanded="true"] .compatChevron {
+  transform: rotate(180deg);
+  color: var(--blue);
 }
 .compatName {
   font-size: 13.5px;
@@ -191,29 +289,52 @@
   white-space: nowrap;
 }
 .compatTag {
-  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid color-mix(in srgb, var(--compat-color, var(--line)) 32%, var(--line));
   border-left-width: 3px;
+  border-left-color: var(--compat-color, var(--line));
+  color: var(--ink);
   white-space: nowrap;
   flex-shrink: 0;
 }
+.compatTag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--compat-color, var(--muted));
+  flex-shrink: 0;
+}
 .compatVerifyBtn {
-  min-height: 28px;
+  min-height: 29px;
   padding: 2px 8px;
   font-size: 11.5px;
+  border-radius: 8px;
   flex-shrink: 0;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease, background-color 120ms ease;
+}
+.compatVerifyBtn:active {
+  transform: scale(0.95);
 }
 .compatBody {
   display: grid;
   gap: 6px;
-  padding: 6px 0 2px;
+  padding: 8px 10px;
+  margin-top: 5px;
+  border-radius: 9px;
+  background: var(--soft);
+  border: 1px solid var(--line);
   font-size: 12.5px;
   color: var(--muted);
   line-height: 1.5;
+  animation: subFormReveal 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .compatIssues {
   margin: 0;
@@ -292,40 +413,83 @@
 }
 .updateProgressBox {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   padding: 11px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--page);
+  animation: subFormReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .updateBar {
-  height: 7px;
-  border-radius: 4px;
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
   background: var(--soft);
+  border: 1px solid var(--line);
   overflow: hidden;
 }
 .updateBar i {
+  position: relative;
   display: block;
   height: 100%;
+  border-radius: 999px;
   background: var(--blue);
-  transition: width 140ms ease-out;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+  overflow: hidden;
+}
+.updateBar.isActive i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  animation: updateBarFlow 1.4s ease-in-out infinite;
+}
+.updateBar.isVerifying i {
+  background: var(--ok);
 }
 .updateVerified {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 9px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--ok) 36%, var(--line));
   border-left: 3px solid var(--ok);
-  border-radius: 9px;
-  background: var(--page);
+  border-radius: 10px;
+  background: var(--okSoft);
   color: var(--ok);
   font-size: 13px;
   line-height: 1.5;
+  animation: subPopIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.updateVerified svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.updateShaPill {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--ok) 26%, var(--line));
+  color: var(--ink);
+  font-size: 11px;
 }
 .updateActions {
   display: grid;
   gap: 8px;
+}
+.updateCopyBtn {
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.updateCopyBtn:active {
+  transform: scale(0.95);
+}
+.updateCopyBtn.isCopied {
+  background: var(--okSoft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
 }
 
 /* P8 About & Update Dialog (Scheme B: Overview + Matrix Tabs & Centered Dialog) */
@@ -359,32 +523,40 @@
 }
 .aboutPage .aboutStatCell {
   background: var(--soft);
-  border-color: transparent;
+  border-color: var(--line);
 }
 .aboutPage .compatItem {
   padding: 7px 0;
 }
+.aboutPage .compatItem.isExpanded {
+  padding-bottom: 9px;
+}
 .aboutPage .compatTag {
   border-radius: 999px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--compat-color, var(--line)) 32%, var(--line));
   border-left-width: 3px;
+  border-left-color: var(--compat-color, var(--line));
   background: var(--soft);
-  padding: 1px 8px;
+  padding: 2px 8px;
   font-size: 11px;
 }
 .aboutPage .compatBody {
-  padding: 7px 9px;
-  margin-top: 4px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  margin-top: 5px;
+  border-radius: 9px;
   background: var(--soft);
 }
 .updateDialog .updateNotesBox,
 .updateDialog .updateAssetBox,
-.updateDialog .updateProgressBox,
-.updateDialog .updateVerified {
+.updateDialog .updateProgressBox {
   background: var(--soft);
   border-color: var(--line);
-  padding: 8px 10px;
+  padding: 9px 11px;
+}
+.updateDialog .updateVerified {
+  background: var(--okSoft);
+  border-color: color-mix(in srgb, var(--ok) 36%, var(--line));
+  padding: 9px 11px;
 }
 .updateDialog .updateNotesBox {
   max-height: 22vh;
@@ -394,5 +566,36 @@
 @media (max-width: 340px) {
   .aboutPage .subScroll {
     padding: 8px 8px 22px;
+  }
+  .aboutUpdateBanner {
+    flex-wrap: wrap;
+  }
+  .aboutUpdateBanner button {
+    width: 100%;
+  }
+  .compatRow {
+    gap: 4px;
+  }
+  .compatVerifyBtn {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .subPage,
+  .aboutUpdateBanner,
+  .compatBody,
+  .updateProgressBox,
+  .updateVerified,
+  .updateBar.isActive i::after {
+    animation: none !important;
+  }
+  .subBar .icon,
+  .compatToggle,
+  .compatChevron,
+  .compatVerifyBtn,
+  .updateBar i,
+  .updateCopyBtn {
+    transition: none !important;
   }
 }
