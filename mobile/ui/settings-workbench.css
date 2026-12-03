@@ -51,8 +51,11 @@
   color: var(--ink);
   outline: none;
 }
-.settingsSearchBox input:focus-visible {
+.settingsPage .settingsSearchBox input:focus,
+.settingsPage .settingsSearchBox input:focus-visible {
   outline: none;
+  box-shadow: none;
+  border-color: transparent;
 }
 .settingsSearchBox input::placeholder {
   color: var(--muted);
