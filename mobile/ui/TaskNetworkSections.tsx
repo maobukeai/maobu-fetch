@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RefreshCw, SearchCheck } from "lucide-react";
 import type { BackoffStrategy, RetryPolicy } from "../../src/types";
 import { call, message, type MobileAppSettings, type PrecheckResult } from "./bridge";
 import { bytes, retryPolicyFromSettings } from "./model";
@@ -66,7 +67,7 @@ export function TaskRetrySection({ policy, busy, onSave }: {
   }
 
   return <details className="taskNetworkSection">
-    <summary>{detailText("network.retryTimeout")}</summary>
+    <summary><RefreshCw size={15} aria-hidden="true" />{detailText("network.retryTimeout")}</summary>
     <p className="mutedSmall">{policy ? detailText("network.policySummary", { timeout: policy.connection_timeout_secs, retries: policy.max_retries, strategy: detailText(policy.backoff === "fixed" ? "network.fixed" : "network.exponential") }) : detailText("network.followGlobal")}</p>
     {draft ? <form onSubmit={e => { e.preventDefault(); void save(draft); }}>
       <div className="taskNetworkGrid">
@@ -112,7 +113,7 @@ export function TaskPrecheckSection({ id, disabled }: { id: string; disabled: bo
   }
 
   return <details className="taskNetworkSection">
-    <summary>{detailText("network.precheck")}</summary>
+    <summary><SearchCheck size={15} aria-hidden="true" />{detailText("network.precheck")}</summary>
     <div className="tools"><button type="button" disabled={disabled || checking} onClick={() => void check()}>
       {checking ? detailText("network.checking") : detailText("network.check")}
     </button></div>

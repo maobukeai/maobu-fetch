@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  ArrowDownToLine, ArrowLeft, Calendar, CheckCircle2, ExternalLink, FileText,
+  Film, FolderInput, Image, Music, Search, Send,
+} from "lucide-react";
 import { call } from "./bridge";
 import { ComposerError, useComposerText } from "./composer-text";
 import { bytes } from "./model";
 import { telegramMessageLink, telegramScopeUrl } from "../../src/media-page-url";
 import { normalizeTelegramUrl } from "../../src/telegram-downloads";
+import "./composer.css";
 
 interface Attachment {
   id: number;
@@ -74,15 +79,29 @@ function postAttachments(posts: readonly Post[]): Attachment[] {
   return attachments;
 }
 
+function AttachmentKindIcon({ kind }: { kind: Attachment["kind"] }) {
+  switch (kind) {
+    case "video": return <Film size={15} aria-hidden="true" />;
+    case "image": return <Image size={15} aria-hidden="true" />;
+    case "audio": return <Music size={15} aria-hidden="true" />;
+    default: return <FileText size={15} aria-hidden="true" />;
+  }
+}
+
 function OpenPost({ post, review, busy, work, fetched }: Pick<Props, "busy" | "work"> & {
   post: Post; review: Review; fetched: (message: string) => void;
 }) {
   const tr = useComposerText();
   if (!post.canOpen) return null;
-  return <button type="button" className="textBtn" disabled={busy} onClick={() => void work(async () => {
-    const result = await call<{ message?: string }>("telegram_open", { key: review.key, post: post.id });
-    if (result?.message) fetched(result.message);
-  })}>{tr("telegram.open")}</button>;
+  return (
+    <button type="button" className="miniBtn tgOpenBtn" disabled={busy} onClick={() => void work(async () => {
+      const result = await call<{ message?: string }>("telegram_open", { key: review.key, post: post.id });
+      if (result?.message) fetched(result.message);
+    })}>
+      <ExternalLink size={13} aria-hidden="true" />
+      {tr("telegram.open")}
+    </button>
+  );
 }
 
 export function TelegramBatch({ urls, busy, work, options, added, resumeMessage }: Props) {
@@ -104,8 +123,14 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
   const [imported, setImported] = useState(0);
 
   const available = review ? postAttachments(review.posts).filter(file => !submitted.includes(file.id)) : [];
+  const selectedBytes = useMemo(() => {
+    if (!review || !selected.length) return 0;
+    const picked = new Set(selected);
+    return postAttachments(review.posts).reduce((sum, file) => picked.has(file.id) ? sum + Math.max(0, file.bytes || 0) : sum, 0);
+  }, [review, selected]);
   const made = submitted.length + imported;
   const issues = !!review?.error || !!review?.posts.some(post => !!post.error);
+  const today = localDaysAgo(0);
 
   async function readMessages(messages: string[]) {
     const published = await call<Review>("telegram_scan", { urls: messages.map(normalizeTelegramUrl) });
@@ -151,98 +176,265 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
   }
 
   const shareHelp = tr("telegram.shareHelp");
-  const returnFromTelegram = pendingMessage && <div className="telegramPost" aria-label={tr("telegram.importGroup")}>
-    <p>{shareHelp}</p>
-    <div className="tools">
-      <button type="button" className="textBtn" disabled={busy} onClick={() => void work(async () => {
-        if (!await call<boolean | null>("telegram_pick_saved", { message: pendingMessage })) return;
-        setPendingMessage("");
-        if (!available.length) added(made + 1);
-        else {
-          setImported(count => count + 1);
-          setNotice({ key: "telegram.imported" });
-        }
-      })}>{tr("telegram.pickSaved")}</button>
-      <button type="button" className="textBtn" disabled={busy} onClick={() => void work(async () => {
-        await call("telegram_cancel_import", { message: pendingMessage });
-        setPendingMessage("");
-      })}>{tr("telegram.cancelImport")}</button>
-    </div>
-  </div>;
-
-  if (review) return <section aria-label={tr("telegram.attachments")} className="mediaPicker" aria-busy={busy}>
-    {review.error && <p className="error" role="alert">{review.error}</p>}
-    {notice && <p role="status">{tr(notice.key, "params" in notice ? notice.params : undefined)}</p>}
-    {returnFromTelegram}
-    {!pendingMessage && review.posts.some(post => post.canOpen) && <p className="muted">{shareHelp}</p>}
-    {available.length > 0 && <div className="between"><strong>{tr("telegram.selected", { count: selected.length, total: available.length })}</strong>
-      <button className="textBtn" disabled={busy} onClick={() => setSelected(selected.length === available.length
-        ? [] : available.map(file => file.id))}>{tr(selected.length === available.length ? "files.deselectAll" : "telegram.selectAll")}</button></div>}
-    <div className="choices" aria-label={tr("telegram.downloadable")}>
-      {review.posts.map(post => <div className="telegramPost" key={post.id}>
-        {review.posts.length > 1 && <strong>{post.title}</strong>}
-        {post.error && <p>{post.error}</p>}
-        <OpenPost post={post} review={review} busy={busy} work={work} fetched={setPendingMessage}/>
-        {post.attachments.map(file => <label key={file.id}>
-          <input type="checkbox" checked={selected.includes(file.id)} disabled={busy || submitted.includes(file.id)}
-            onChange={event => setSelected(toggle(selected, file.id, event.target.checked))}/>
-          <span>{file.filename}<small>{tr(`page.${file.kind}`)}{file.bytes ? ` · ${bytes(file.bytes)}` : ""}
-            {submitted.includes(file.id) ? ` · ${tr("telegram.submitted")}` : ""}</small></span>
-        </label>)}
-      </div>)}
-    </div>
-    {!!selected.length && <button className="primary full composeAction" disabled={busy} onClick={() => void work(queue)}>
-      {tr(busy ? "telegram.adding" : selected.length === available.length ? "telegram.downloadAll" : "telegram.downloadSelected", { count: selected.length })}</button>}
-    {datePage && <button className="textBtn" disabled={busy} onClick={backToMessages}>{tr("telegram.backDates")}</button>}
-    {made > 0 && <button className="textBtn" disabled={busy} onClick={() => added(made)}>{tr("telegram.done")}</button>}
-  </section>;
-
-  return <section aria-label={tr("telegram.downloads")} className="mediaPicker" aria-busy={busy}>
-    {returnFromTelegram}
-    {range ? <>
-      <div className="pair">
-        <label className="field">{tr("telegram.dateFrom")}<input type="date" disabled={busy} value={from} onChange={event => {
-          setFrom(event.target.value); setDatePage(undefined);
-        }}/></label>
-        <label className="field">{tr("telegram.dateTo")}<input type="date" disabled={busy} value={to} min={from} onChange={event => {
-          setTo(event.target.value); setDatePage(undefined);
-        }}/></label>
+  const returnFromTelegram = pendingMessage && (
+    <div className="tgCard tgImportCard" aria-label={tr("telegram.importGroup")}>
+      <div className="tgImportBody">
+        <FolderInput size={16} aria-hidden="true" />
+        <p>{shareHelp}</p>
       </div>
-      <div className="tools" aria-label={tr("telegram.datePresets")}>
-        <button type="button" className="textBtn" disabled={busy} onClick={() => applyPreset(0)}>{tr("telegram.today")}</button>
-        <button type="button" className="textBtn" disabled={busy} onClick={() => applyPreset(7)}>{tr("telegram.lastWeek")}</button>
-        <button type="button" className="textBtn" disabled={busy} onClick={() => applyPreset(30)}>{tr("telegram.lastMonth")}</button>
+      <div className="tools tgImportActions">
+        <button type="button" className="primary" disabled={busy} onClick={() => void work(async () => {
+          if (!await call<boolean | null>("telegram_pick_saved", { message: pendingMessage })) return;
+          setPendingMessage("");
+          if (!available.length) added(made + 1);
+          else {
+            setImported(count => count + 1);
+            setNotice({ key: "telegram.imported" });
+          }
+        })}>{tr("telegram.pickSaved")}</button>
+        <button type="button" disabled={busy} onClick={() => void work(async () => {
+          await call("telegram_cancel_import", { message: pendingMessage });
+          setPendingMessage("");
+        })}>{tr("telegram.cancelImport")}</button>
       </div>
-      <button className="primary full" disabled={busy || !from || !to || from > to} onClick={() => void work(() => readDates())}>
-        {tr(busy ? "telegram.readingHistory" : "telegram.searchPublic")}</button>
-      {datePage && <>
-        {datePage.error && <p role="alert" className="error">{datePage.error}</p>}
-        {!pendingMessage && datePage.posts.some(post => post.canOpen) && <p className="muted">{shareHelp}</p>}
-        {!datePage.posts.length && <p>{tr("telegram.noInRange")}</p>}
-        <div className="choices" aria-label={tr("telegram.inRange")}>
-          {datePage.posts.map(post => <div className="telegramPost" key={post.id}>
-            {post.error ? <><p>{post.error}</p><OpenPost post={post} review={datePage} busy={busy} work={work} fetched={setPendingMessage}/></> :
-              <label><input type="checkbox" disabled={busy} checked={dateSelected.includes(post.id)}
-                onChange={event => setDateSelected(toggle(dateSelected, post.id, event.target.checked))}/>
-              <span>{post.title}<small>{post.date}</small></span></label>}
-          </div>)}
+    </div>
+  );
+
+  if (review) return (
+    <section aria-label={tr("telegram.attachments")} className="mediaPicker tgBatch" aria-busy={busy}>
+      {review.error && <p className="error" role="alert">{review.error}</p>}
+      {notice && <p className="notice" role="status">{tr(notice.key, "params" in notice ? notice.params : undefined)}</p>}
+      {returnFromTelegram}
+      {!pendingMessage && review.posts.some(post => post.canOpen) && (
+        <p className="tgHintCard">{shareHelp}</p>
+      )}
+      <div className="tgSectionCard">
+        {available.length > 0 && (
+          <div className="tgBatchHead">
+            <span className="tgCountBadge num" aria-live="polite">
+              <strong>{tr("telegram.selected", { count: selected.length, total: available.length })}</strong>
+              {selectedBytes > 0 ? ` · ${bytes(selectedBytes)}` : ""}
+            </span>
+            <button type="button" className="tgQuickBtn" disabled={busy} onClick={() => setSelected(selected.length === available.length
+              ? [] : available.map(file => file.id))}>
+              {tr(selected.length === available.length ? "files.deselectAll" : "telegram.selectAll")}
+            </button>
+          </div>
+        )}
+        <div className="choices tgAttachmentList" aria-label={tr("telegram.downloadable")}>
+          {review.posts.map(post => (
+            <article className="tgPostCard" key={post.id}>
+              {(review.posts.length > 1 || post.date || post.canOpen) && (
+                <div className="tgPostHeader">
+                  <div className="tgPostTitleGroup">
+                    {review.posts.length > 1 && <strong className="tgPostTitle">{post.title}</strong>}
+                    {post.date && <span className="tgDateTag num">{post.date}</span>}
+                  </div>
+                  <OpenPost post={post} review={review} busy={busy} work={work} fetched={setPendingMessage} />
+                </div>
+              )}
+              {post.error && <p className="tgPostError">{post.error}</p>}
+              {post.attachments.length > 0 && (
+                <div className="tgFileRows">
+                  {post.attachments.map(file => {
+                    const isChecked = selected.includes(file.id);
+                    const isSubmitted = submitted.includes(file.id);
+                    return (
+                      <label
+                        key={file.id}
+                        className={"tgAttachmentRow" + (isChecked ? " isSelected" : "") + (isSubmitted ? " isSubmitted" : "")}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={busy || isSubmitted}
+                          onChange={event => setSelected(toggle(selected, file.id, event.target.checked))}
+                        />
+                        <span className={`fileKindIcon kind-${file.kind}`} aria-hidden="true">
+                          <AttachmentKindIcon kind={file.kind} />
+                        </span>
+                        <span className="tgAttachmentMeta">
+                          <span className="tgAttachmentName">{file.filename}</span>
+                          <small className="tgAttachmentSub">
+                            <span className={`fileKindBadge kind-${file.kind}`}>{tr(`page.${file.kind}`)}</span>
+                            {file.bytes ? <span className="num">{bytes(file.bytes)}</span> : null}
+                            {isSubmitted && (
+                              <span className="tgSubmittedBadge">
+                                <CheckCircle2 size={11} aria-hidden="true" />
+                                {tr("telegram.submitted")}
+                              </span>
+                            )}
+                          </small>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </article>
+          ))}
         </div>
-        {!!dateSelected.length && <button className="primary full" disabled={busy} onClick={() => void work(() => readMessages(
-          datePage.posts.filter(post => dateSelected.includes(post.id)).map(post => post.url)))}>
-          {tr(busy ? "telegram.readingAttachments" : "telegram.viewMultiple", { count: dateSelected.length })}</button>}
-        {datePage.next_before != null && <button className="textBtn" disabled={busy} onClick={() => void work(() => readDates(datePage.next_before))}>
-          {tr("telegram.searchEarlier")}</button>}
-        {datePage.truncated && datePage.next_before == null && <p>{tr("telegram.historyLimit")}</p>}
-      </>}
-      <button className="textBtn" disabled={busy} onClick={() => void work(async () => {
-        await call("resolve_page", { url: scope });
-      })}>{tr("telegram.open")}</button>
-      {!scopeOnly && <button className="textBtn" disabled={busy} onClick={() => setRange(false)}>{tr("telegram.backLinks")}</button>}
-    </> : <>
-      <small>{tr(authorizedOnly ? "telegram.private" : "telegram.public")}</small>
-      <button className="primary full composeAction" disabled={busy} onClick={() => void work(() => readMessages(normalizedUrls))}>
-        {tr(busy ? "telegram.readingAttachments" : normalizedUrls.length > 1 ? "telegram.viewMultiple" : "telegram.viewOne", { count: normalizedUrls.length })}</button>
-      {scope && <button className="textBtn" disabled={busy} onClick={() => setRange(true)}>{tr("telegram.searchDate")}</button>}
-    </>}
-  </section>;
+      </div>
+
+      {(!!selected.length || datePage || made > 0) && (
+        <div className="tgActionBar">
+          {!!selected.length && (
+            <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => void work(queue)}>
+              <ArrowDownToLine size={16} aria-hidden="true" />
+              {tr(busy ? "telegram.adding" : selected.length === available.length ? "telegram.downloadAll" : "telegram.downloadSelected", { count: selected.length })}
+            </button>
+          )}
+          {(datePage || made > 0) && (
+            <div className="tgSecondaryBar">
+              {datePage && (
+                <button type="button" className="textBtn" disabled={busy} onClick={backToMessages}>
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  {tr("telegram.backDates")}
+                </button>
+              )}
+              {made > 0 && (
+                <button type="button" className="textBtn" disabled={busy} onClick={() => added(made)}>
+                  {tr("telegram.done")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+
+  const datePresets = [
+    { days: 0, key: "telegram.today" as const },
+    { days: 7, key: "telegram.lastWeek" as const },
+    { days: 30, key: "telegram.lastMonth" as const },
+  ];
+
+  return (
+    <section aria-label={tr("telegram.downloads")} className="mediaPicker tgBatch" aria-busy={busy}>
+      {returnFromTelegram}
+      {range ? (
+        <>
+          <div className="tgCard tgDateCard">
+            <div className="pair">
+              <label className="field">{tr("telegram.dateFrom")}
+                <input type="date" disabled={busy} value={from} onChange={event => {
+                  setFrom(event.target.value); setDatePage(undefined);
+                }} />
+              </label>
+              <label className="field">{tr("telegram.dateTo")}
+                <input type="date" disabled={busy} value={to} min={from} onChange={event => {
+                  setTo(event.target.value); setDatePage(undefined);
+                }} />
+              </label>
+            </div>
+            <div className="tgPresetStrip" role="group" aria-label={tr("telegram.datePresets")}>
+              {datePresets.map(preset => {
+                const isActive = to === today && from === localDaysAgo(preset.days);
+                return (
+                  <button
+                    key={preset.days}
+                    type="button"
+                    className={"tgPresetChip" + (isActive ? " active" : "")}
+                    aria-pressed={isActive}
+                    disabled={busy}
+                    onClick={() => applyPreset(preset.days)}
+                  >
+                    {tr(preset.key)}
+                  </button>
+                );
+              })}
+            </div>
+            <button type="button" className="primary full tgPrimaryBtn" disabled={busy || !from || !to || from > to} onClick={() => void work(() => readDates())}>
+              <Search size={15} aria-hidden="true" />
+              {tr(busy ? "telegram.readingHistory" : "telegram.searchPublic")}
+            </button>
+          </div>
+
+          {datePage && (
+            <div className="tgSectionCard">
+              {datePage.error && <p role="alert" className="error">{datePage.error}</p>}
+              {!pendingMessage && datePage.posts.some(post => post.canOpen) && <p className="tgHintCard">{shareHelp}</p>}
+              {!datePage.posts.length && <p className="mutedSmall">{tr("telegram.noInRange")}</p>}
+              {datePage.posts.length > 0 && (
+                <div className="choices tgDateList" aria-label={tr("telegram.inRange")}>
+                  {datePage.posts.map(post => {
+                    const isChecked = dateSelected.includes(post.id);
+                    return (
+                      <article className={"tgPostCard" + (!post.error && isChecked ? " isSelected" : "")} key={post.id}>
+                        {post.error ? (
+                          <div className="tgPostRestricted">
+                            <p className="tgPostError">{post.error}</p>
+                            <OpenPost post={post} review={datePage} busy={busy} work={work} fetched={setPendingMessage} />
+                          </div>
+                        ) : (
+                          <label className="tgDateRow">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={isChecked}
+                              onChange={event => setDateSelected(toggle(dateSelected, post.id, event.target.checked))}
+                            />
+                            <span className="tgAttachmentMeta">
+                              <span className="tgAttachmentName">{post.title}</span>
+                              {post.date && <small className="tgDateTag num">{post.date}</small>}
+                            </span>
+                          </label>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              {!!dateSelected.length && (
+                <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => void work(() => readMessages(
+                  datePage.posts.filter(post => dateSelected.includes(post.id)).map(post => post.url)))}>
+                  {tr(busy ? "telegram.readingAttachments" : "telegram.viewMultiple", { count: dateSelected.length })}
+                </button>
+              )}
+              {datePage.next_before != null && (
+                <button type="button" className="textBtn" disabled={busy} onClick={() => void work(() => readDates(datePage.next_before))}>
+                  {tr("telegram.searchEarlier")}
+                </button>
+              )}
+              {datePage.truncated && datePage.next_before == null && <p className="mutedSmall">{tr("telegram.historyLimit")}</p>}
+            </div>
+          )}
+
+          <div className="tgSecondaryBar">
+            <button type="button" className="textBtn" disabled={busy} onClick={() => void work(async () => {
+              await call("resolve_page", { url: scope });
+            })}>
+              <ExternalLink size={14} aria-hidden="true" />
+              {tr("telegram.open")}
+            </button>
+            {!scopeOnly && (
+              <button type="button" className="textBtn" disabled={busy} onClick={() => setRange(false)}>
+                <ArrowLeft size={14} aria-hidden="true" />
+                {tr("telegram.backLinks")}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="tgCard tgIntroCard">
+          <div className="tgIntroHead">
+            <span className="tgBrandIcon" aria-hidden="true"><Send size={15} /></span>
+            <small className="tgModeHint">{tr(authorizedOnly ? "telegram.private" : "telegram.public")}</small>
+          </div>
+          <div className="tgActionBar isInline">
+            <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => void work(() => readMessages(normalizedUrls))}>
+              {tr(busy ? "telegram.readingAttachments" : normalizedUrls.length > 1 ? "telegram.viewMultiple" : "telegram.viewOne", { count: normalizedUrls.length })}
+            </button>
+            {scope && (
+              <button type="button" className="tgSecondaryActionBtn" disabled={busy} onClick={() => setRange(true)}>
+                <Calendar size={14} aria-hidden="true" />
+                {tr("telegram.searchDate")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }

@@ -111,6 +111,7 @@
   "files.deselectAll": "Deselect all",
   "files.selectResults": "Select results",
   "files.selectAll": "Select all",
+  "files.invert": "Invert",
   "files.noMatchingSelected": "No selected files match",
   "files.noMatching": "No files match",
   "files.showMore": "Show more files",

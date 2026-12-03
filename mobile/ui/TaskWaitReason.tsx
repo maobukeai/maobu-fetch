@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Clock } from "lucide-react";
 import type { WaitReason } from "../../src/types";
 import { call, type DownloadTask } from "./bridge";
 import { useMobileLocale, type MobileLocale } from "./locale";
@@ -56,5 +57,5 @@ export function TaskWaitReason({ task, queueKey }: { task: DownloadTask; queueKe
   }, [id, status, scheduled_at, waiting, queueKey]);
 
   const text = waiting && result?.id === id && result.status === status ? reasonText(result.reason, detailText, locale) : "";
-  return text && <p className="mutedSmall" role="status" aria-label={detailText("wait.aria")}>{text}</p>;
+  return text && <p className="taskWaitBanner" role="status" aria-label={detailText("wait.aria")}><Clock size={14} aria-hidden="true" /><span>{text}</span></p>;
 }

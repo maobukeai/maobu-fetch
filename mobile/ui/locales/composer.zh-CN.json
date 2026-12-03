@@ -111,6 +111,7 @@
   "files.deselectAll": "取消全选",
   "files.selectResults": "全选结果",
   "files.selectAll": "全选",
+  "files.invert": "反选",
   "files.noMatchingSelected": "当前没有符合条件的已选文件",
   "files.noMatching": "没有找到符合条件的文件",
   "files.showMore": "显示更多文件",

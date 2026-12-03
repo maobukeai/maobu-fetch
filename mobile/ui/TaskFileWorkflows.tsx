@@ -19,7 +19,7 @@ export function TaskTemplateSection({ host, task, busy, onSave }: {
   const trimmed = name.trim();
   const valid = trimmed.length > 0 && Array.from(trimmed).length <= 64;
   return <details>
-    <summary><Bookmark size={15} /> {detailText("file.saveAsTemplate")}</summary>
+    <summary><Bookmark size={15} aria-hidden="true" />{detailText("file.saveAsTemplate")}</summary>
     <form className="taskTemplateForm" onSubmit={event => {
       event.preventDefault();
       if (valid && !busy) void onSave(trimmed).then(ok => { if (ok) setName(""); });

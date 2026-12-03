@@ -72,7 +72,7 @@ export function TaskRefreshSection({
   }
 
   return <details className="taskRefresh" open={autoOpen}>
-    <summary><Link2 size={15} /> {detailText("refresh.title")}</summary>
+    <summary><Link2 size={15} aria-hidden="true" />{detailText("refresh.title")}</summary>
     <p className="muted">{working ? detailText("refresh.pauseHint") : detailText("refresh.resumeHint")}</p>
     {validRefreshUrl(originalUrl) && <div className="tools">
       <button type="button" disabled={busy || openingSource} onClick={() => void openSource()}><ExternalLink />{detailText("refresh.openOriginal")}</button>

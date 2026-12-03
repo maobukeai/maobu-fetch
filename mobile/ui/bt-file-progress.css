@@ -1,47 +1,91 @@
 .btFilesSection .choices {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  border-block: 0;
+  padding: 2px 0;
+}
+
+.btFilesSection .btPreviewChoice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
   min-width: 0;
 }
 
 .btFileChoiceBody {
   flex: 1;
   min-width: 0;
-  padding: 7px 0;
+  padding: 0;
 }
 
 .btFilesSection .btFileChoiceBody > label {
   align-items: flex-start;
   padding: 0;
+  border: 0;
+  gap: 8px;
 }
 
 .btFileChoiceBody > label > span {
   min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ink);
   overflow-wrap: break-word;
   overflow-wrap: anywhere;
 }
 
 .btFileMetrics {
-  padding-left: 24px;
+  padding-left: 28px;
+  margin-top: 4px;
 }
 
 .btFileProgress {
   display: block;
   width: 100%;
-  height: 4px;
+  height: 5px;
   margin-top: 4px;
   appearance: none;
   -webkit-appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
 }
 
 .btFileProgress::-webkit-progress-bar {
-  border-radius: 2px;
-  background: var(--line);
+  border-radius: 999px;
+  background: var(--soft);
 }
 
 .btFileProgress::-webkit-progress-value {
-  border-radius: 2px;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.btFileProgress::-moz-progress-bar {
+  border-radius: 999px;
   background: var(--blue);
 }
 
 .btFileProgressText {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
   line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 340px) {
+  .btFilesSection .btPreviewChoice {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+  .btFileMetrics {
+    padding-left: 24px;
+  }
 }

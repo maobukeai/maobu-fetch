@@ -17,8 +17,8 @@ interface Props {
 
 export function ComposerBtOptions(props: Props) {
   const tr = useComposerText();
-  return <details>
-    <summary><SlidersHorizontal size={15} /> {tr("bt.options")}</summary>
+  return <details className="composerBtFold">
+    <summary><SlidersHorizontal size={15} aria-hidden="true" /> {tr("bt.options")}</summary>
     <fieldset className="composer-options" disabled={props.busy}>
       <div className="pair">
         <label className="field">{tr("speedLimit")}<input type="number" min="0" inputMode="decimal" value={props.limit}

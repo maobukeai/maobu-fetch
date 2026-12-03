@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, ArrowUpToLine, CircleStop, Copy, Eye, ExternalLink,
-  FolderOutput, LoaderCircle, Pause, Pencil, Play, RotateCw, Share2, ShieldCheck, SlidersHorizontal, Trash2,
+  AlertCircle, ArrowUpToLine, ChevronDown, CircleStop, Copy, Eye, ExternalLink,
+  FolderOutput, Gauge, Info, LoaderCircle, MoreHorizontal, Pause, Pencil, Play, RotateCw, Share2, ShieldCheck, SlidersHorizontal, Trash2,
 } from "lucide-react";
 import { MAX_PRIORITY, MIN_PRIORITY, TASK_PRIORITY_PRESETS } from "../../src/priority";
 import {
@@ -381,13 +381,17 @@ export function TaskDetail({
       <div><strong>{detailText("detail.tempAuthTitle")}</strong><p>{detailText("detail.tempAuthHint")}</p></div>
     </aside>}
 
-    {tab === "progress" && <div className="detailPane">
+    {tab === "progress" && <div key="progress" className="detailPane">
       <div className="statusSummary">
         <div className="between">
-          <span className={`detailStatusPill${working ? " isActive" : ""}`}>{statusBadgeText}</span>
+          <span className={`detailStatusPill${working ? " isActive" : t.status === "failed" || t.status === "interrupted" || t.status === "remote-changed" ? " isFailed" : ""}`}>{statusBadgeText}</span>
           <strong className="num detailPctText">{fetchingMeta ? detailText("detail.searchingPeers") : percent !== null ? `${percent}%` : bytes(t.downloaded_bytes)}</strong>
         </div>
-        {!done && percent !== null && <span className="progress"><i style={{ width: percent + "%" }} /></span>}
+        {!done && percent !== null && (
+          <span className={`progress${working ? " isActive" : t.status === "failed" || t.status === "interrupted" || t.status === "remote-changed" ? " isFailed" : t.status.startsWith("paused") ? " isPaused" : ""}`}>
+            <i style={{ width: percent + "%" }} />
+          </span>
+        )}
         <div className="detailMetricsStrip num">
           <div className="detailMetricCell">
             <small>{detailText("detail.size")}</small>
@@ -474,22 +478,24 @@ export function TaskDetail({
       </details>}
 
       {diagnosis ? <section className="diagBox" aria-label={detailText("detail.diagnosis")}>
-        <div className="diagHead"><AlertCircle /><strong>{diagnosis.title}</strong></div>
-        <p className="muted">{diagnosis.description}</p>
-        {diagnosis.suggested_actions?.length > 0 && <div className="tools">
-          {diagnosis.suggested_actions.map((a, idx) => <button key={idx} type="button" disabled={busy}
+        <div className="diagHead"><AlertCircle size={17} aria-hidden="true" /><strong>{diagnosis.title}</strong></div>
+        <p className="diagDesc">{diagnosis.description}</p>
+        {diagnosis.suggested_actions?.length > 0 && <div className="tools diagActions">
+          {diagnosis.suggested_actions.map((a, idx) => <button key={idx} type="button" className={idx === 0 ? "diagPrimaryAction" : ""} disabled={busy}
             onClick={() => void runDiagnosisAction(a)}>{a.label}</button>)}
         </div>}
-        {diagnosis.raw_error_redacted && <button type="button" className="textBtn compactBtn" onClick={() => setShowRawErr(v => !v)}>
-          {showRawErr ? detailText("detail.hideRaw") : detailText("detail.showRaw")}</button>}
-        {showRawErr && <>
+        {diagnosis.raw_error_redacted && <button type="button" className="textBtn compactBtn diagRawToggle" aria-expanded={showRawErr} onClick={() => setShowRawErr(v => !v)}>
+          <span>{showRawErr ? detailText("detail.hideRaw") : detailText("detail.showRaw")}</span>
+          <ChevronDown size={14} className={"diagRawChevron" + (showRawErr ? " isOpen" : "")} aria-hidden="true" />
+        </button>}
+        {showRawErr && <div className="rawErrWrap">
           <pre className="rawErr">{diagnosis.raw_error_redacted}</pre>
-          <div className="tools"><button type="button" onClick={() => void copy(detailText("detail.redactedDiagnosis"), [diagnosis.title, diagnosis.description, diagnosis.raw_error_redacted].join("\n"), detailText("detail.diagnosisCopied"))}><Copy />{detailText("detail.copyDiagnosis")}</button></div>
-        </>}
+          <div className="tools"><button type="button" onClick={() => void copy(detailText("detail.redactedDiagnosis"), [diagnosis.title, diagnosis.description, diagnosis.raw_error_redacted].join("\n"), detailText("detail.diagnosisCopied"))}><Copy size={14} aria-hidden="true" />{detailText("detail.copyDiagnosis")}</button></div>
+        </div>}
       </section> : t.error && <p className="error">{t.error}</p>}
     </div>}
 
-    {tab === "info" && <div className="detailPane">
+    {tab === "info" && <div key="info" className="detailPane">
       <div className="detailKpiGrid">
         <div className="detailKpiCard">
           <small>{detailText("detail.size")}</small>
@@ -529,7 +535,7 @@ export function TaskDetail({
         </dl>
       </div>
 
-      {hasRespMeta && <details><summary>{detailText("detail.responseMetadata")}</summary>
+      {hasRespMeta && <details><summary><Info size={15} aria-hidden="true" />{detailText("detail.responseMetadata")}</summary>
         <dl className="facts metaFacts">
           {t.response_status != null && <div><dt>{detailText("detail.httpStatus")}</dt><dd className="num">{t.response_status}</dd></div>}
           {t.content_type && <div><dt>Content-Type</dt><dd className="hash">{t.content_type}</dd></div>}
@@ -543,7 +549,7 @@ export function TaskDetail({
       <TaskTagEditor taskId={t.id} allTags={allTags} taskTags={taskTags} busy={busy} onBusyChange={setBusy}
         onTagsChanged={onTagsChanged} onTagCreated={onTagCreated} />
 
-      {canRename && <details><summary><Pencil size={15} /> {detailText("detail.rename")}</summary>
+      {canRename && <details><summary><Pencil size={15} aria-hidden="true" />{detailText("detail.rename")}</summary>
         <label className="field">{detailText("detail.newFilename")}<input value={renameText} onChange={e => setRenameText(e.target.value)} placeholder={detailText("detail.newFilenameHint")} /></label>
         <div className="tools"><button type="button" disabled={busy || !renameText.trim() || renameText.trim() === taskName(t)}
           onClick={() => act("task_rename", { file_name: renameText.trim(), new_filename: renameText.trim() }, detailText("detail.filenameSaved"))}>{detailText("detail.saveFilename")}</button></div>
@@ -565,7 +571,7 @@ export function TaskDetail({
       {!done && !bt && !telegramImport && <TaskRetrySection key={`retry:${t.id}`} policy={t.retry_policy_override} busy={busy}
         onSave={policy => act("task_update_advanced", { retry_policy: policy }, policy ? detailText("detail.retrySaved") : detailText("detail.retryReset"))} />}
 
-      {!done && <details><summary>{detailText("detail.transferOptions")}</summary>
+      {!done && <details><summary><Gauge size={15} aria-hidden="true" />{detailText("detail.transferOptions")}</summary>
         <label className="field">{detailText("detail.limitRate")}<input type="number" min="0" value={limit} onChange={e => setLimit(e.target.value)} /><small>{detailText("detail.limitRateHint")}</small></label>
         <div className="tools">
           <button disabled={busy || Number(limit) < 0} onClick={() => act("task_set_limit", { bytesPerSecond: Math.round(Number(limit) * 1024) }, detailText("detail.limitRateSaved"))}>{detailText("detail.limitApply")}</button>
@@ -579,7 +585,7 @@ export function TaskDetail({
         </>}
       </details>}
 
-      {!done && !telegramImport && <details><summary><SlidersHorizontal size={15} /> {detailText("detail.advancedQueue")}</summary>
+      {!done && !telegramImport && <details><summary><SlidersHorizontal size={15} aria-hidden="true" />{detailText("detail.advancedQueue")}</summary>
         <div className="pair">
           <label className="field">{detailText("detail.priority")}<input aria-label={detailText("detail.priority")} type="number" step={1}
             min={MIN_PRIORITY} max={MAX_PRIORITY} value={priority} onChange={e => setPriority(e.target.value)} />
@@ -616,7 +622,7 @@ export function TaskDetail({
         </div>
       </details>}
 
-      {canRedownloadCompletedTask(t) && <details><summary>{detailText("detail.moreActions")}</summary>
+      {canRedownloadCompletedTask(t) && <details><summary><MoreHorizontal size={15} aria-hidden="true" />{detailText("detail.moreActions")}</summary>
         <button disabled={busy} onClick={() => setRestart(true)}>{detailText("detail.redownload")}</button></details>}
     </div>}
 

@@ -598,19 +598,23 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
         {!allBt && schedule && <small className="mutedSmall" role="status">{tr("scheduledAt", { time: schedule.replace("T", " ") })}</small>}
 
         {precheck && <section className="precheckBox" aria-label={tr("precheckResult")}>
-          <div className="between">
+          <div className="between precheckHead">
             <strong className="precheckName">{precheck.file_name || tr("unknownFile")}</strong>
-            <small className="num">{precheck.file_size ? bytes(precheck.file_size) : tr("unknownSize")}</small>
+            <small className="precheckSizeBadge num">{precheck.file_size ? bytes(precheck.file_size) : tr("unknownSize")}</small>
           </div>
-          <small className="mutedSmall">
-            {precheck.accepts_ranges ? tr("rangeSupport", { count: precheck.suggested_connections || 8 }) : tr("singleConnection")}
-            {precheck.available_disk_bytes > 0 ? ` · ${tr("available", { size: bytes(precheck.available_disk_bytes) })}` : ""}
-          </small>
-          {diskShortage && <small className="badText">{tr("diskHint")}</small>}
+          <div className="precheckMetaRow">
+            <small className="precheckMetaChip">
+              {precheck.accepts_ranges ? tr("rangeSupport", { count: precheck.suggested_connections || 8 }) : tr("singleConnection")}
+            </small>
+            {precheck.available_disk_bytes > 0 && (
+              <small className="precheckMetaChip num">{tr("available", { size: bytes(precheck.available_disk_bytes) })}</small>
+            )}
+          </div>
+          {diskShortage && <small className="badText precheckAlertLine">{tr("diskHint")}</small>}
           {precheckConflicts && <ComposerConflicts conflicts={precheckConflicts} fromPrecheck busy={busy} locate={onLocateTask} />}
-          {precheck.warnings?.map((w, i) => <small key={i} className="warnText">{w}</small>)}
+          {precheck.warnings?.map((w, i) => <small key={i} className="warnText precheckWarnLine">{w}</small>)}
         </section>}
-        {!precheckConflicts && !!conflicts?.length && <section className="precheckBox" aria-label={tr("localDuplicate")}>
+        {!precheckConflicts && !!conflicts?.length && <section className="precheckBox precheckConflictOnly" aria-label={tr("localDuplicate")}>
           <ComposerConflicts conflicts={conflicts} fromPrecheck={false} busy={busy} locate={onLocateTask} />
         </section>}
         {showMedia && !media.view && <div className="between"><small>

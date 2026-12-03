@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CheckCircle2 } from "lucide-react";
 import { call, message } from "./bridge";
 import { useTaskDetailText } from "./task-detail-text";
 
@@ -24,7 +25,7 @@ export function TaskCompletionSection({ id, busy, onSave }: {
     return () => { cancelled = true; };
   }, [id]);
 
-  return <details><summary>{detailText("completion.title")}</summary>
+  return <details><summary><CheckCircle2 size={15} aria-hidden="true" />{detailText("completion.title")}</summary>
     {error ? <p role="alert" className="error">{error}</p> : <label className="field">{detailText("completion.afterTask")}
       <select aria-label={detailText("completion.aria")} value={draft} disabled={busy || saved === undefined}
         onChange={event => setDraft(event.target.value as CompletionAction)}>

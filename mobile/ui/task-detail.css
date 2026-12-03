@@ -1,4 +1,14 @@
 /* Scheme B · 居中弹窗 + 紧凑监控合一卡 + 2×2 规格网格 + 底栏图标快捷坞 */
+@keyframes detailPaneFade {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes detailFoldIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .taskDetailSheet.sheetDialog {
   max-height: min(88dvh, 720px);
 }
@@ -19,16 +29,73 @@
 .taskDetailSheet .detailPane {
   display: grid;
   gap: 10px;
+  animation: detailPaneFade 160ms ease-out;
+}
+
+/* Wait Reason Banner */
+.taskWaitBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: var(--blueSoft);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.taskWaitBanner svg {
+  width: 14px;
+  height: 14px;
+  color: var(--blue);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.taskWaitBanner span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Status Dashboard Card */
 .taskDetailSheet .statusSummary {
+  position: relative;
   background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 11px 12px;
   display: grid;
   gap: 9px;
+}
+
+.taskDetailSheet .statusSummary .progress {
+  position: static;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  overflow: hidden;
+}
+
+.taskDetailSheet .statusSummary .progress i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+  transition: width 200ms ease;
+}
+
+.taskDetailSheet .statusSummary .progress.isPaused i {
+  background: var(--warn);
+}
+
+.taskDetailSheet .statusSummary .progress.isFailed i {
+  background: var(--bad);
 }
 
 .detailStatusPill {
@@ -47,6 +114,12 @@
   background: var(--blueSoft);
   color: var(--blue);
   border-color: color-mix(in srgb, var(--blue) 32%, transparent);
+}
+
+.detailStatusPill.isFailed {
+  background: var(--badSoft);
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 32%, transparent);
 }
 
 .detailPctText {
@@ -114,7 +187,7 @@
   background: var(--line);
 }
 
-/* Info Tab: 2-Column KPI Strip + Cardized Facts & Accordions */
+/* Info Tab: 2-Column KPI Strip + Cardized Facts & Unified Accordions */
 .detailKpiGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -150,8 +223,8 @@
 
 .detailFactsCard,
 .taskDetailSheet .btFilesSection,
-.taskDetailSheet .diagBox,
-.taskDetailSheet .detailPane > details {
+.taskDetailSheet .detailPane > details,
+.taskDetailSheet .tagAssign {
   background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -163,14 +236,229 @@
   border-top: 1px solid var(--line);
 }
 
-.taskDetailSheet .detailPane > details > summary {
+/* Unified Accordion Styling (all <details> inside TaskDetail) */
+.taskDetailSheet details > summary {
+  position: relative;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-height: 34px;
-  line-height: 34px;
+  line-height: 1.35;
+  padding: 2px 24px 2px 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
+  cursor: pointer;
+  user-select: none;
 }
 
+.taskDetailSheet details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.taskDetailSheet details > summary::marker {
+  content: "";
+  display: none;
+}
+
+.taskDetailSheet details > summary svg {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: color 160ms ease;
+}
+
+.taskDetailSheet details[open] > summary svg {
+  color: var(--blue);
+}
+
+.taskDetailSheet details > summary::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--muted);
+  border-bottom: 1.75px solid var(--muted);
+  transform: translateY(-60%) rotate(-45deg);
+  transition: transform 170ms ease, border-color 170ms ease;
+}
+
+.taskDetailSheet details[open] > summary::after {
+  transform: translateY(-65%) rotate(45deg);
+  border-color: var(--blue);
+}
+
+.taskDetailSheet .detailPane > details[open] > summary,
+.taskDetailSheet .btFilesSection[open] > summary {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+
+.taskDetailSheet details[open] > :not(summary) {
+  animation: detailFoldIn 160ms ease-out;
+}
+
+.taskDetailSheet .segDetails {
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
+  padding-top: 4px;
+}
+
+.taskDetailSheet .segDetails > summary {
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.taskDetailSheet .taskRefreshFields {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.taskDetailSheet .taskRefreshFields > summary {
+  min-height: 38px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.taskDetailSheet .taskRefreshFields[open] > summary {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+
+/* Error Diagnosis Card */
+.taskDetailSheet .diagBox {
+  display: grid;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 36%, var(--line));
+  border-left: 3px solid var(--bad);
+  background: color-mix(in srgb, var(--badSoft) 35%, var(--page));
+  min-width: 0;
+}
+
+.taskDetailSheet .diagHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--bad);
+  font-size: 13.5px;
+}
+
+.taskDetailSheet .diagHead strong {
+  overflow-wrap: anywhere;
+}
+
+.taskDetailSheet .diagDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.taskDetailSheet .diagActions {
+  margin: 0;
+}
+
+.taskDetailSheet .diagActions .diagPrimaryAction {
+  background: var(--blueSoft);
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.taskDetailSheet .diagRawToggle {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  margin: -2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.diagRawChevron {
+  width: 14px;
+  height: 14px;
+  transition: transform 170ms ease;
+}
+
+.diagRawChevron.isOpen {
+  transform: rotate(180deg);
+}
+
+.rawErrWrap {
+  display: grid;
+  gap: 8px;
+  animation: detailFoldIn 160ms ease-out;
+}
+
+.taskDetailSheet .rawErr {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* TaskTagEditor Card */
+.taskDetailSheet .tagAssign {
+  display: grid;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.taskDetailSheet .tagAssign .chipWrap {
+  min-width: 0;
+}
+
+.taskDetailSheet .tagAssign .chipBtn {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.taskDetailSheet .tagAssign .taskTagName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.3;
+}
+
+.taskDetailSheet .tagAssignForm {
+  display: grid;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  animation: detailFoldIn 160ms ease-out;
+}
+
+/* Facts Table */
 .detailFactsCard .facts {
   margin: 0;
 }
@@ -255,6 +543,7 @@
   text-align: left;
   font-weight: 400;
   line-height: 1.45;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .checksumDigestBox:active {
@@ -351,10 +640,6 @@
 .taskAuthContext > svg { color: var(--blue); }
 .taskAuthContext p { margin: 2px 0 0; color: var(--muted); overflow-wrap: break-word; }
 
-.taskRefreshFields > summary {
-  min-height: 44px;
-}
-
 .taskRefreshHeaderGrid,
 .taskNetworkGrid {
   display: grid;
@@ -386,6 +671,10 @@
 }
 
 @media (max-width: 340px) {
+  .taskDetailSheet .pair {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .detailMetricsStrip { gap: 4px; }
   .detailMetricCell { padding: 5px 4px; }
   .detailMetricCell strong { font-size: 11px; }
@@ -394,4 +683,26 @@
   .taskNetworkGrid { grid-template-columns: minmax(0, 1fr); }
   .detailIconBtn { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
   .detailPrimaryActions button { min-height: 34px; padding: 0 10px; }
+  .detailFactsCard,
+  .taskDetailSheet .btFilesSection,
+  .taskDetailSheet .detailPane > details,
+  .taskDetailSheet .tagAssign,
+  .taskDetailSheet .diagBox {
+    padding: 9px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskDetailSheet .detailPane,
+  .taskDetailSheet details[open] > :not(summary),
+  .rawErrWrap,
+  .taskDetailSheet .tagAssignForm {
+    animation: none;
+  }
+  .taskDetailSheet details > summary::after,
+  .taskDetailSheet details > summary svg,
+  .diagRawChevron,
+  .taskDetailSheet .statusSummary .progress i {
+    transition: none;
+  }
 }
