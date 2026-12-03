@@ -24,6 +24,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Trash2,
 } from "lucide-react";
 import { api } from "../../api";
@@ -43,6 +44,7 @@ import {
 } from "../modals/light-modals-model";
 import { isImageFile, isMediaTask, isVideoFile } from "./TaskRow";
 import { useHttpDownloadPreview } from "../player/http-download-preview";
+import { collectSendableTaskLinks } from "../modals/lan-drop-links";
 
 export function ContextMenu({
   x,
@@ -56,6 +58,7 @@ export function ContextMenu({
   onDelete,
   onViewDetails,
   onRefreshUrl,
+  onSendToPhone,
 }: {
   x: number;
   y: number;
@@ -68,6 +71,7 @@ export function ContextMenu({
   onDelete: (taskIds: Set<string>, deleteFile: boolean) => void;
   onViewDetails?: () => void;
   onRefreshUrl?: (task: DownloadTask) => void;
+  onSendToPhone?: (links: string[]) => void;
 }) {
   useLocale();
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -308,7 +312,7 @@ export function ContextMenu({
               }}
             >
               <ImageIcon size={13} className="text-sky-400" />
-              {"内置看图器查看"}
+              {t("contextMenu.viewWithBuiltin")}
             </button>
           );
         }
@@ -559,6 +563,10 @@ export function ContextMenu({
     );
   }
 
+  const sendableLinks = collectSendableTaskLinks(
+    targetTasks.length > 0 ? targetTasks : [task]
+  );
+
   if (sections.length > 0) pushSep();
   sections.push(
     <button key="copy-url" onClick={() => void copyUrls()}>
@@ -570,6 +578,23 @@ export function ContextMenu({
       <kbd className="context-menu-kbd">Ctrl+C</kbd>
     </button>
   );
+  if (onSendToPhone && sendableLinks.length > 0) {
+    sections.push(
+      <button
+        key="send-to-phone"
+        onClick={() => {
+          onSendToPhone(sendableLinks);
+          close();
+        }}
+      >
+        <Smartphone size={13} />
+        <span className="context-menu-item-label">
+          {t("contextMenu.sendToPhone")}
+          {countTag}
+        </span>
+      </button>
+    );
+  }
 
   const isHistoryOrCancelled = task.status === "cancelled";
   pushSep();

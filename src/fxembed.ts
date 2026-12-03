@@ -8,13 +8,27 @@ function webUrl(value: string) {
   } catch { return undefined; }
 }
 
-export function xPostId(input: string, resolved?: string | null): string | undefined {
+const X_POST_HOST = /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$|^(?:(?:www|mobile|m|d|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/;
+const X_POST_PATH = /^\/(\w+|i\/web)\/status(?:es)?\/([1-9]\d{0,19})(?:\/(?:video|photo)\/\d+)?\/?$/;
+
+export function parseXPost(input: string, resolved?: string | null): { author: string; id: string; canonicalUrl: string } | undefined {
   let url = webUrl(input);
   if (url?.hostname === "t.co" && resolved) url = webUrl(resolved);
-  if (!url || !/^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/.test(url.hostname)) return;
+  if (!url || !X_POST_HOST.test(url.hostname)) return;
   let path: string;
   try { path = decodeURI(url.pathname).replace(/[.,!?)，。！？）]+$/u, ""); } catch { return; }
-  return /^\/(?:\w+|i\/web)\/status(?:es)?\/([1-9]\d{0,19})(?:\/(?:video|photo)\/\d+)?\/?$/.exec(path)?.[1];
+  const match = X_POST_PATH.exec(path);
+  if (!match) return;
+  const [, author, id] = match;
+  return { author, id, canonicalUrl: `https://x.com/${author}/status/${id}` };
+}
+
+export function xPostId(input: string, resolved?: string | null): string | undefined {
+  return parseXPost(input, resolved)?.id;
+}
+
+export function normalizeXPostUrl(input: string, resolved?: string | null): string | undefined {
+  return parseXPost(input, resolved)?.canonicalUrl;
 }
 
 export function isXShortLink(input: string) { return webUrl(input)?.hostname === "t.co"; }
@@ -22,7 +36,7 @@ export function isXShortLink(input: string) { return webUrl(input)?.hostname ===
 export function isXSpacePage(input: string, resolved?: string | null): boolean {
   let url = webUrl(input);
   if (url?.hostname === "t.co" && resolved) url = webUrl(resolved);
-  return !!url && /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/.test(url.hostname)
+  return !!url && X_POST_HOST.test(url.hostname)
     && /^\/i\/spaces\/[A-Za-z0-9]{13,64}(?:\/peek)?\/?$/.test(url.pathname);
 }
 

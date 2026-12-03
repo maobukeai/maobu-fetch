@@ -8,6 +8,7 @@ export function Pan123Picker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
 }: {
@@ -15,6 +16,7 @@ export function Pan123Picker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
 }) {
@@ -69,6 +71,7 @@ export function Pan123Picker({
         selectedIds={selectedIds}
         onChange={onChange}
         onVerifyPassCode={onVerifyPassCode}
+        initialPassCode={initialPassCode}
         verifyingPassCode={verifyingPassCode}
         passCodeError={passCodeError}
         tipText="优先尝试匿名下载。123云盘要求登录时，可展开下方填写本机凭证。"
@@ -76,36 +79,45 @@ export function Pan123Picker({
 
       <div
         style={{
-          border: "1px solid var(--border-color, #e5e7eb)",
+          border: "1px solid var(--border-color)",
           borderRadius: 6,
           padding: "8px 12px",
-          background: "var(--bg-subtle, rgba(0,0,0,0.02))",
+          background: "var(--bg-alt)",
           fontSize: 12,
         }}
       >
-        <div
+        <button
+          type="button"
+          aria-expanded={showCredForm}
           style={{
             display: "flex",
+            width: "100%",
             justifyContent: "space-between",
             alignItems: "center",
             cursor: "pointer",
             userSelect: "none",
+            background: "transparent",
+            border: "none",
+            padding: 0,
+            color: "inherit",
+            font: "inherit",
+            textAlign: "left",
           }}
           onClick={() => setShowCredForm((v) => !v)}
         >
-          <span style={{ color: "var(--text-secondary, #6b7280)", display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: 4 }}>
             <span>🔑</span>
             <span>123云盘登录凭据配置（解决 5112 受限下载）</span>
             {hasStoredCred && (
-              <span style={{ color: "#16a34a", fontSize: 11, background: "rgba(22,163,74,0.1)", padding: "1px 6px", borderRadius: 4 }}>
+              <span style={{ color: "var(--success)", fontSize: 11, background: "var(--success-bg)", padding: "1px 6px", borderRadius: 4 }}>
                 已配置
               </span>
             )}
           </span>
-          <span style={{ color: "var(--text-tertiary, #9ca3af)", fontSize: 11 }}>
+          <span style={{ color: "var(--text-tertiary)", fontSize: 11 }}>
             {showCredForm ? "收起 ▲" : "展开配置 ▼"}
           </span>
-        </div>
+        </button>
 
         {showCredForm && (
           <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>

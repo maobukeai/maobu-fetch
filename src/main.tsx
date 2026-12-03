@@ -10,6 +10,7 @@ import "./styles/modal-motion.css";
 import "./styles/settings-fusion.css";
 import "./styles/filter-precision.css";
 import "./styles/modals-context-precision.css";
+import "./styles/lan-drop-modal.css";
 import { installGlobalMagneticSwitch } from "./components/common/magnetic-switch/engine";
 import { installGlobalModalMotion } from "./components/common/modal-motion/engine";
 

@@ -1,3 +1,22 @@
+import { normalizeXPostUrl, xPostId } from "./fxembed";
+
+export { normalizeXPostUrl };
+
+export function isXMirrorUrl(input: string): boolean {
+  try {
+    const url = new URL(input);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
+    return /^(?:(?:www|mobile|m|d|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/.test(url.hostname)
+      && !!xPostId(input);
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeMediaPageUrl(input: string): string {
+  return normalizeXPostUrl(input) ?? input;
+}
+
 /** 只识别抖音的具体作品页与分享短链；CDN 文件和其他域名继续普通下载。 */
 export function isDouyinMediaPage(input: string): boolean {
   try {
@@ -6,11 +25,12 @@ export function isDouyinMediaPage(input: string): boolean {
     const host = url.hostname.toLowerCase();
     if (host === "v.douyin.com") return true;
     if (["douyin.com", "www.douyin.com", "m.douyin.com"].includes(host)) {
-      return /^\/(?:video|note)\/\d+(?:\/|$)/.test(url.pathname)
-        || /^\d+$/.test(url.searchParams.get("modal_id") ?? "");
+      return /^\/(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname)
+        || /^\d+$/.test(url.searchParams.get("modal_id") ?? "")
+        || /^\d+$/.test(url.searchParams.get("vid") ?? "");
     }
     return ["iesdouyin.com", "www.iesdouyin.com"].includes(host)
-      && /^\/share\/(?:video|note)\/\d+(?:\/|$)/.test(url.pathname);
+      && /^\/share\/(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname);
   } catch {
     return false;
   }
@@ -96,10 +116,10 @@ export function isBilibiliMediaPage(input: string): boolean {
   try {
     const url = new URL(input);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
-    if (url.hostname === "b23.tv") return /^\/(?:[0-9A-Za-z_-]+)\/?$/.test(url.pathname);
+    if (["b23.tv", "bili2233.cn"].includes(url.hostname)) return /^\/(?:[0-9A-Za-z_-]+)\/?$/.test(url.pathname);
     if (url.hostname === "live.bilibili.com") return /^\/\d+\/?$/.test(url.pathname);
     if (!["bilibili.com", "www.bilibili.com", "m.bilibili.com"].includes(url.hostname)) return false;
-    return /^\/(?:zh-Hans\/)?video\/(?:BV[0-9A-Za-z]{10}|av\d+)\/?$/.test(url.pathname)
+    return /^\/(?:zh-(?:Hans|Hant)\/)?video\/(?:BV[0-9A-Za-z]{10}|av\d+)\/?$/.test(url.pathname)
       || /^\/bangumi\/play\/(?:ep|ss)\d+\/?$/.test(url.pathname);
   } catch {
     return false;
@@ -114,7 +134,7 @@ export function isXiaohongshuMediaPage(input: string): boolean {
     if (["xhslink.com", "www.xhslink.com", "xhslink.cn", "www.xhslink.cn"].includes(url.hostname))
       return /^\/(?:[ao]\/)?[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
     const domestic = ["www.xiaohongshu.com", "xiaohongshu.com"].includes(url.hostname);
-    const international = ["www.rednote.com", "rednote.com"].includes(url.hostname);
+    const international = ["www.rednote.com", "rednote.com", "www.redbook.com", "redbook.com"].includes(url.hostname);
     const path = international ? url.pathname.replace(/^\/[a-z]{2}(?:-[a-zA-Z]{2})?(?=\/)/, "") : url.pathname;
     return (domestic || international)
       && /^\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/[a-zA-Z0-9_-]{1,96}\/?$/.test(path);

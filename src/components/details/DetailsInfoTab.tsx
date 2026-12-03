@@ -12,6 +12,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from "lucide-react";
 import { api, isDesktop } from "../../api";
 import { listen } from "@tauri-apps/api/event";
@@ -42,6 +43,7 @@ import {
   stripCredentialHeaders,
 } from "../../task-headers";
 import { getDetailsStatusTone } from "./details-motion";
+import { collectSendableTaskLinks } from "../modals/lan-drop-links";
 
 export function DetailValue({
   label,
@@ -144,6 +146,7 @@ export function DetailsInfoTab({
   notify,
   action,
   onTagsChanged,
+  onSendToPhone,
 }: {
   task: DownloadTask;
   showMore: boolean;
@@ -151,6 +154,7 @@ export function DetailsInfoTab({
   notify: (text: string, kind?: "ok" | "error") => void;
   action: (value: string) => Promise<void>;
   onTagsChanged?: () => void;
+  onSendToPhone?: (task: DownloadTask) => void;
 }) {
   useLocale();
   const statusText = getStatusText();
@@ -666,6 +670,15 @@ export function DetailsInfoTab({
             >
               <ShieldCheck size={13} />
               {t("details.verifyFile")}
+            </button>
+          )}
+          {onSendToPhone && collectSendableTaskLinks([task]).length > 0 && (
+            <button
+              onClick={() => onSendToPhone(task)}
+              title={t("details.sendToPhoneTitle")}
+            >
+              <Smartphone size={13} />
+              {t("details.sendToPhone")}
             </button>
           )}
           <button

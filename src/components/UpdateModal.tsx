@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Modal } from "./common/Modal";
 import { api } from "../api";
 import { formatBytes } from "../formatters";
+import { t, useLocale } from "../i18n";
 import type { UpdateInfo, UpdateProgressPayload } from "../types";
 import {
   Download,
@@ -20,31 +21,52 @@ interface UpdateModalProps {
 }
 
 export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
+  useLocale();
   const [status, setStatus] = useState<"idle" | "downloading" | "installing" | "error">("idle");
   const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const activeRef = useRef(false);
+  const installTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) {
+      activeRef.current = false;
+      if (installTimerRef.current !== null) {
+        window.clearTimeout(installTimerRef.current);
+        installTimerRef.current = null;
+      }
       setStatus("idle");
       setProgress(null);
       setErrorMessage(null);
       return;
     }
 
+    activeRef.current = true;
+    let active = true;
     let unlisten: (() => void) | undefined;
     void api
       .subscribeUpdateProgress((payload) => {
-        if (payload.kind === "app") {
+        if (active && payload.kind === "app") {
           setProgress(payload);
         }
       })
       .then((fn) => {
+        if (!active) {
+          fn?.();
+          return;
+        }
         unlisten = fn;
-      });
+      })
+      .catch(() => {});
 
     return () => {
-      if (unlisten) unlisten();
+      active = false;
+      activeRef.current = false;
+      if (installTimerRef.current !== null) {
+        window.clearTimeout(installTimerRef.current);
+        installTimerRef.current = null;
+      }
+      unlisten?.();
     };
   }, [open]);
 
@@ -58,20 +80,22 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
     try {
       // 1. 下载并强制校验 SHA-256
       const result = await api.appUpdateDownload();
+      if (!activeRef.current) return;
 
       // 2. 校验通过，立即进入极速静默安装并自动重启流程（无需人为点击）
       setStatus("installing");
 
       // 稍作停顿向用户展示已校验状态并提醒即将自动重启
-      setTimeout(async () => {
-        try {
-          await api.appUpdateRunInstaller(result.path, true);
-        } catch (err) {
+      installTimerRef.current = window.setTimeout(() => {
+        installTimerRef.current = null;
+        void api.appUpdateRunInstaller(result.path, true).catch((err) => {
+          if (!activeRef.current) return;
           setStatus("error");
-          setErrorMessage(`启动安装器失败：${String(err)}`);
-        }
+          setErrorMessage(t("updateModal.launchInstallerFailed", { error: String(err) }));
+        });
       }, 800);
     } catch (err) {
+      if (!activeRef.current) return;
       setStatus("error");
       setErrorMessage(String(err));
     }
@@ -92,7 +116,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
 
   return (
     <Modal
-      title="发现新版本"
+      title={t("updateModal.title")}
       onClose={handleDismiss}
       escapeClosable={status !== "downloading" && status !== "installing"}
       style={{ width: "480px", maxWidth: "90vw" }}
@@ -105,7 +129,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
             alignItems: "center",
             justifyContent: "space-between",
             padding: "10px 12px",
-            background: "var(--bg-alt, rgba(0,0,0,0.03))",
+            background: "var(--bg-alt)",
             borderRadius: "8px",
             border: "1px solid var(--border)",
           }}
@@ -119,7 +143,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                 width: "28px",
                 height: "28px",
                 borderRadius: "6px",
-                background: "var(--accent-subtle, rgba(59,130,246,0.12))",
+                background: "var(--accent-light)",
                 color: "var(--accent)",
               }}
             >
@@ -127,20 +151,24 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
             </div>
             <div>
               <div style={{ fontWeight: 600, fontSize: "13px", color: "var(--text)" }}>
-                猫步下载器 v{updateInfo.version}
+                {t("updateModal.appVersion", { version: updateInfo.version })}
               </div>
               <div style={{ fontSize: "11px", color: "var(--muted)" }}>
-                {updateInfo.release_date ? `发布于 ${updateInfo.release_date}` : "官方最新版本"}
+                {updateInfo.release_date
+                  ? t("updateModal.releasedAt", { date: updateInfo.release_date })
+                  : t("updateModal.officialLatest")}
               </div>
             </div>
           </div>
           <button
+            type="button"
             className="input-button"
             onClick={() => {
-              const targetUrl = updateInfo.download_url || "https://github.com/maobukeai/maobu-fetch/releases";
+              const targetUrl =
+                updateInfo.download_url || "https://github.com/maobukeai/maobu-fetch/releases";
               void openUrl(targetUrl).catch(() => {});
             }}
-            title="在浏览器中查看 GitHub Release 页面"
+            title={t("updateModal.openReleaseTitle")}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -156,7 +184,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
             }}
           >
             <ExternalLink size={11} />
-            网页说明
+            {t("updateModal.webNotes")}
           </button>
         </div>
 
@@ -164,7 +192,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
         {updateInfo.release_notes ? (
           <div>
             <div style={{ fontSize: "11px", fontWeight: 500, color: "var(--text)", marginBottom: "4px" }}>
-              更新日志：
+              {t("updateModal.changelog")}
             </div>
             <div
               style={{
@@ -175,7 +203,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                 lineHeight: 1.6,
                 color: "var(--text)",
                 padding: "8px 10px",
-                background: "var(--card-bg, rgba(0,0,0,0.02))",
+                background: "var(--control)",
                 borderRadius: "6px",
                 border: "1px solid var(--border)",
               }}
@@ -188,15 +216,16 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
         {/* 错误提示 */}
         {status === "error" && errorMessage && (
           <div
+            role="alert"
             style={{
               display: "flex",
               alignItems: "flex-start",
               gap: "6px",
               padding: "8px 10px",
               borderRadius: "6px",
-              background: "rgba(239, 68, 68, 0.08)",
-              border: "1px solid rgba(239, 68, 68, 0.2)",
-              color: "#ef4444",
+              background: "color-mix(in srgb, var(--danger) 10%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--danger) 28%, transparent)",
+              color: "var(--danger)",
               fontSize: "11px",
             }}
           >
@@ -208,12 +237,13 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
         {/* 下载中进度 */}
         {status === "downloading" && (
           <div
+            role="status"
             style={{
               display: "flex",
               flexDirection: "column",
               gap: "6px",
               padding: "10px",
-              background: "var(--bg-alt, rgba(0,0,0,0.03))",
+              background: "var(--bg-alt)",
               borderRadius: "6px",
               border: "1px solid var(--border)",
             }}
@@ -221,15 +251,17 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text)" }}>
                 <LoaderCircle size={12} className="spin" />
-                正在下载更新安装包...
+                {t("updateModal.downloading")}
               </span>
-              <span style={{ fontWeight: 600, color: "var(--accent)" }}>{percent}%</span>
+              <span style={{ fontWeight: 600, color: "var(--accent)", fontVariantNumeric: "tabular-nums" }}>
+                {percent}%
+              </span>
             </div>
             <div
               style={{
                 height: "6px",
                 borderRadius: "3px",
-                background: "var(--border)",
+                background: "var(--progress-track)",
                 overflow: "hidden",
               }}
             >
@@ -247,7 +279,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                 {progress ? formatBytes(progress.downloaded) : "0 B"}
                 {progress && progress.total > 0 ? ` / ${formatBytes(progress.total)}` : ""}
               </span>
-              <span>下载完成后将自动静默安装并重启</span>
+              <span>{t("updateModal.autoInstallHint")}</span>
             </div>
           </div>
         )}
@@ -255,21 +287,22 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
         {/* 安装中状态 */}
         {status === "installing" && (
           <div
+            role="status"
             style={{
               display: "flex",
               alignItems: "center",
               gap: "8px",
               padding: "10px 12px",
               borderRadius: "6px",
-              background: "rgba(34, 197, 94, 0.08)",
-              border: "1px solid rgba(34, 197, 94, 0.25)",
-              color: "#16a34a",
+              background: "var(--success-bg)",
+              border: "1px solid color-mix(in srgb, var(--success) 32%, transparent)",
+              color: "var(--success)",
               fontSize: "12px",
               fontWeight: 500,
             }}
           >
             <Check size={16} style={{ flexShrink: 0 }} />
-            <div>安装包 SHA-256 校验通过，正在极速安装并自动重启...</div>
+            <div>{t("updateModal.verifiedInstalling")}</div>
           </div>
         )}
 
@@ -287,6 +320,7 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
           {status === "idle" || status === "error" ? (
             <>
               <button
+                type="button"
                 className="input-button"
                 onClick={handleDismiss}
                 style={{
@@ -300,9 +334,10 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                   cursor: "pointer",
                 }}
               >
-                稍后提醒
+                {t("updateModal.remindLater")}
               </button>
               <button
+                type="button"
                 className="input-button"
                 onClick={() => void handleStartUpdate()}
                 style={{
@@ -316,16 +351,17 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                   borderRadius: "6px",
                   border: "1px solid var(--accent)",
                   background: "var(--accent)",
-                  color: "white",
+                  color: "#ffffff",
                   cursor: "pointer",
                 }}
               >
                 <Download size={13} />
-                极速更新（无需点击）
+                {t("updateModal.quickUpdate")}
               </button>
             </>
           ) : status === "downloading" ? (
             <button
+              type="button"
               className="input-button"
               disabled
               style={{
@@ -338,16 +374,17 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                 fontWeight: 500,
                 borderRadius: "6px",
                 border: "1px solid var(--border)",
-                background: "var(--bg-alt, rgba(0,0,0,0.05))",
+                background: "var(--bg-alt)",
                 color: "var(--muted)",
                 cursor: "not-allowed",
               }}
             >
               <LoaderCircle size={12} className="spin" />
-              正在更新中…
+              {t("updateModal.updating")}
             </button>
           ) : (
             <button
+              type="button"
               className="input-button"
               disabled
               style={{
@@ -359,13 +396,13 @@ export function UpdateModal({ open, updateInfo, onClose }: UpdateModalProps) {
                 fontSize: "12px",
                 fontWeight: 500,
                 borderRadius: "6px",
-                border: "1px solid rgba(34,197,94,0.3)",
-                background: "rgba(34,197,94,0.1)",
-                color: "#16a34a",
+                border: "1px solid color-mix(in srgb, var(--success) 35%, transparent)",
+                background: "var(--success-bg)",
+                color: "var(--success)",
                 cursor: "wait",
               }}
             >
-              正在重启…
+              {t("updateModal.restarting")}
             </button>
           )}
         </div>

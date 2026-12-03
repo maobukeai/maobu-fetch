@@ -1,0 +1,310 @@
+/* ==========================================================================
+   LAN Drop Modal (Desktop <-> Mobile) — Compact Windows 11 Efficiency Style
+   ========================================================================== */
+
+.lan-drop-root {
+  display: grid;
+  gap: 12px;
+}
+
+.lan-drop-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lan-drop-nic-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lan-drop-nic-label {
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.lan-drop-nic-select {
+  min-width: 158px;
+}
+
+.lan-drop-status-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.lan-drop-ttl-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+.lan-drop-ttl-pill.is-expired {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.lan-drop-layout {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 680px) {
+  .lan-drop-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lan-drop-qr-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-alt) 58%, var(--surface));
+}
+
+/* Always crisp white surface with dark border so QR remains high-contrast in dark mode */
+.lan-drop-qr-frame {
+  width: 212px;
+  height: 212px;
+  background: #ffffff;
+  border: 1px solid rgba(17, 24, 39, 0.14);
+  padding: 8px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="dark"] .lan-drop-qr-frame {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.lan-drop-qr-placeholder {
+  color: #374151;
+  font-size: 12px;
+  text-align: center;
+  padding: 0 8px;
+}
+
+.lan-drop-qr-title {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.lan-drop-qr-note {
+  color: var(--muted);
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.lan-drop-manual {
+  width: 100%;
+  font-size: 11px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.lan-drop-manual-summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+  user-select: none;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.lan-drop-manual-summary:hover {
+  color: var(--text);
+}
+
+.lan-drop-manual-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lan-drop-manual-body {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lan-drop-manual-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.lan-drop-manual-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--control);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 11px;
+}
+
+.lan-drop-panels {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lan-drop-section {
+  display: grid;
+  gap: 6px;
+}
+
+.lan-drop-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lan-drop-section-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lan-drop-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lan-drop-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-alt);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lan-drop-sync-badge.is-ready {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.lan-drop-sync-badge.is-syncing {
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+.lan-drop-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  box-sizing: border-box;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.lan-drop-textarea::placeholder {
+  color: var(--subtle);
+}
+
+.lan-drop-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-light);
+}
+
+.lan-drop-extract-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lan-drop-extract-meta .is-warn {
+  color: var(--warning);
+}
+
+.lan-drop-received-list {
+  display: grid;
+  gap: 6px;
+  max-height: 168px;
+  overflow: auto;
+}
+
+.lan-drop-received-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--control);
+  font-size: 12px;
+}
+
+.lan-drop-received-info {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.lan-drop-received-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lan-drop-received-preview {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  margin-top: 2px;
+}

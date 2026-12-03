@@ -111,6 +111,7 @@ import {
 } from "./components/modals/DeleteConfirmDialog";
 import { NewTaskDialog } from "./components/modals/NewTaskDialog";
 import { LanDropModal } from "./components/modals/LanDropModal";
+import { collectSendableTaskLinks } from "./components/modals/lan-drop-links";
 import { RenameDialog } from "./components/modals/RenameDialog";
 import { RefreshUrlDialog } from "./components/modals/RefreshUrlDialog";
 import { SpeedLimitDialog } from "./components/modals/SpeedLimitDialog";
@@ -331,6 +332,23 @@ export default function App() {
   const [detectedUpdate, setDetectedUpdate] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [lanDropOpen, setLanDropOpen] = useState(false);
+  const [lanDropInitialLinks, setLanDropInitialLinks] = useState<string[] | undefined>(
+    undefined
+  );
+
+  const openLanDropWithLinks = (links: string[]) => {
+    const valid = collectSendableTaskLinks(links.map((url) => ({ url })));
+    if (valid.length === 0) {
+      notifyRef.current(t("lanDrop.noSendableLinks"), "error");
+      return;
+    }
+    setLanDropInitialLinks(valid);
+    setLanDropOpen(true);
+  };
+
+  const openLanDropForTasks = (targetTasks: DownloadTask[]) => {
+    openLanDropWithLinks(targetTasks.map((task) => task.url));
+  };
 
   const dragRef = useRef<{
     taskId: string;
@@ -1968,9 +1986,12 @@ export default function App() {
 
               <button
                 className={`action-btn-standalone${lanDropOpen ? " active" : ""}`}
-                onClick={() => setLanDropOpen(true)}
-                title="局域网传链接（电脑 ↔ 手机）"
-                aria-label="局域网传链接"
+                onClick={() => {
+                  setLanDropInitialLinks(undefined);
+                  setLanDropOpen(true);
+                }}
+                title={t("toolbar.lanDrop")}
+                aria-label={t("toolbar.lanDropAria")}
                 aria-pressed={lanDropOpen}
               >
                 <Smartphone size={14} />
@@ -2512,6 +2533,7 @@ export default function App() {
                   }
                   onOpenRefreshUrl={setRefreshUrlTarget}
                   onTagsChanged={refreshTags}
+                  onSendToPhone={(task) => openLanDropForTasks([task])}
                 />
               )}
             </div>
@@ -2520,6 +2542,11 @@ export default function App() {
             selectedCount={visibleSelection.ids.size}
             onStartAll={() => void bulk("resume")}
             onPauseAll={() => void bulk("pause")}
+            onSendToPhone={() =>
+              openLanDropForTasks(
+                tasks.filter((task) => visibleSelection.ids.has(task.id))
+              )
+            }
             onDeleteRecords={() =>
               requestDeleteConfirmation(visibleSelection.ids, false)
             }
@@ -2531,6 +2558,7 @@ export default function App() {
         </main>
         {dragOverlay &&
           !newOpen &&
+          !lanDropOpen &&
           !settingsOpen &&
           !renameTarget &&
           !speedLimitTarget &&
@@ -2577,9 +2605,14 @@ export default function App() {
         )}
         {lanDropOpen && (
           <LanDropModal
-            onClose={() => setLanDropOpen(false)}
+            initialLinks={lanDropInitialLinks}
+            onClose={() => {
+              setLanDropOpen(false);
+              setLanDropInitialLinks(undefined);
+            }}
             onOpenNewTask={(links) => {
               setLanDropOpen(false);
+              setLanDropInitialLinks(undefined);
               setInitialUrlFromClipboard(links.join("\n"));
               setNewOpen(true);
             }}
@@ -2601,6 +2634,7 @@ export default function App() {
               notify={notify}
               onSetSpeedLimit={setSpeedLimitTarget}
               onRefreshUrl={setRefreshUrlTarget}
+              onSendToPhone={openLanDropWithLinks}
               onDelete={(taskIds, deleteFile) =>
                 requestDeleteConfirmation(taskIds, deleteFile)
               }

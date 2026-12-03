@@ -1,4 +1,5 @@
-import { fxFiles, fxGroups, isXSpacePage, xPostId } from "./fxembed";
+import { fxFiles, fxGroups, isXSpacePage, normalizeXPostUrl, xPostId } from "./fxembed";
+import { isXMirrorUrl, normalizeMediaPageUrl } from "./media-page-url";
 import type { MediaFormat, MediaProbeResult } from "./types";
 
 function equal(actual: unknown, expected: unknown, input = "") {
@@ -9,11 +10,25 @@ const post = "2012345678901234567";
 for (const input of [
   `https://x.com/author/status/${post}?s=21`, `https://mobile.twitter.com/i/web/status/${post}`,
   `https://www.x.com/i/status/${post}/photo/2`, `https://twitter.com/author/status/${post}。`,
-]) equal(xPostId(input), post);
+  `https://fxtwitter.com/author/status/${post}?s=20`, `https://vxtwitter.com/author/status/${post}`,
+  `https://fixupx.com/i/web/status/${post}`, `https://fixvx.com/author/status/${post}/video/1`,
+  `https://twittpr.com/author/status/${post}`, `https://d.fxtwitter.com/author/status/${post}`,
+]) equal(xPostId(input), post, input);
+equal(normalizeXPostUrl(`https://fxtwitter.com/author/status/${post}?s=20`), `https://x.com/author/status/${post}`);
+equal(normalizeXPostUrl(`https://vxtwitter.com/author/status/${post}/photo/1`), `https://x.com/author/status/${post}`);
+equal(normalizeXPostUrl(`https://fixupx.com/i/web/status/${post}`), `https://x.com/i/web/status/${post}`);
+equal(normalizeXPostUrl(`https://fixvx.com/author/status/${post}`), `https://x.com/author/status/${post}`);
+equal(normalizeXPostUrl(`https://twittpr.com/author/status/${post}`), `https://x.com/author/status/${post}`);
+equal(isXMirrorUrl(`https://fxtwitter.com/author/status/${post}`), true);
+equal(isXMirrorUrl(`https://x.com/author/status/${post}`), false);
+equal(normalizeMediaPageUrl(`https://vxtwitter.com/author/status/${post}`), `https://x.com/author/status/${post}`);
+equal(normalizeMediaPageUrl("https://example.com/file.mp4"), "https://example.com/file.mp4");
 const original = `https://x.com/author/status/${post}`;
 equal(xPostId("https://t.co/example", original), post);
 for (const input of [
   "https://not-x.example/status/42", "https://x.com.example/status/42", "https://x.com/author",
+  "https://fxtwitter.com.evil.example/author/status/42", "https://user@fixupx.com/author/status/42",
+  "https://vxtwitter.com:8443/author/status/42",
   "https://x.com@other.example/author/status/42", "https://user@x.com/author/status/42",
   "https://x.com:8443/author/status/42", "https://x.com/i/spaces/42",
   "https://x.com/author/status/42malformed", "https://x.com/author/status/42/other",

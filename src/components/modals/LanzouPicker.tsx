@@ -6,6 +6,7 @@ export function LanzouPicker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
 }: {
@@ -13,6 +14,7 @@ export function LanzouPicker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
 }) {
@@ -45,6 +47,7 @@ export function LanzouPicker({
       selectedIds={selectedIds}
       onChange={onChange}
       onVerifyPassCode={onVerifyPassCode}
+      initialPassCode={initialPassCode}
       verifyingPassCode={verifyingPassCode}
       passCodeError={passCodeError}
       tipText="如果分享需要访问验证，请在蓝奏云官方页面确认后重试。"

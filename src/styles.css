@@ -30,6 +30,9 @@
   --bg: #ffffff;
   --bg-alt: rgba(0, 0, 0, 0.04);
   --success-bg: rgba(21, 128, 61, 0.12);
+  --warning-bg: rgba(180, 83, 9, 0.09);
+  --warning-border: rgba(180, 83, 9, 0.32);
+  --warning-text: #92400e;
   /* Task 22.2：行高变量。标准 36px / 紧凑 32px，由 body.row-compact 覆盖。
      只影响 .task-row 行高、padding 和字号，不破坏整体布局。 */
   --task-row-height: 36px;
@@ -67,7 +70,7 @@
   --border-strong: #3b3f4a;
   --text: #f3f4f6;
   --muted: #9ca3af;
-  --subtle: #6b7280;
+  --subtle: #94a3b8;
   --accent: #5b9bff;
   --accent-hover: #7bb0ff;
   --accent-light: rgba(91, 155, 255, 0.18);
@@ -82,6 +85,9 @@
   --bg: #22242b;
   --bg-alt: rgba(255, 255, 255, 0.06);
   --success-bg: rgba(52, 211, 153, 0.15);
+  --warning-bg: rgba(251, 191, 36, 0.12);
+  --warning-border: rgba(251, 191, 36, 0.34);
+  --warning-text: #fcd34d;
 }
 
 :root[data-accent="system"] { --accent: AccentColor; --accent-hover: color-mix(in srgb, AccentColor 82%, black); --accent-light: color-mix(in srgb, AccentColor 16%, transparent); }

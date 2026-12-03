@@ -6,6 +6,7 @@ export function BaiduPanPicker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
 }: {
@@ -13,6 +14,7 @@ export function BaiduPanPicker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
 }) {
@@ -32,6 +34,7 @@ export function BaiduPanPicker({
       selectedIds={selectedIds}
       onChange={onChange}
       onVerifyPassCode={onVerifyPassCode}
+      initialPassCode={initialPassCode}
       verifyingPassCode={verifyingPassCode}
       passCodeError={passCodeError}
       tipText="💡 百度网盘 SVIP 账号可享受满速下载；普通账号受百度官方限速限制。"

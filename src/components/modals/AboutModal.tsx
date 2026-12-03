@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { open as openUrl } from "@tauri-apps/plugin-shell";
 import { ExternalLink, LoaderCircle } from "lucide-react";
 import { api, isDesktop } from "../../api";
-import { t } from "../../i18n";
+import { t, useLocale } from "../../i18n";
 import type { AppSettings, UpdateInfo } from "../../types";
 import { CatDownloadMark } from "../common/EmptyState";
 import { Modal } from "../common/Modal";
 
 const REPO_URL = "https://github.com/maobukeai/maobu-fetch";
 const RELEASES_URL = "https://github.com/maobukeai/maobu-fetch/releases";
-const FALLBACK_VERSION = "0.10.30";
+const FALLBACK_VERSION = "0.10.31";
 
 export interface AboutModalProps {
   settings: AppSettings;
@@ -31,6 +31,7 @@ export function AboutModal({
   onNotify,
   onClose,
 }: AboutModalProps) {
+  useLocale();
   const [version, setVersion] = useState(FALLBACK_VERSION);
   const [checking, setChecking] = useState(false);
   const [checkedLatest, setCheckedLatest] = useState(false);

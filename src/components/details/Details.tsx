@@ -35,6 +35,7 @@ export function Details({
   onOpenYouTubeModal,
   onOpenRefreshUrl,
   onTagsChanged,
+  onSendToPhone,
 }: {
   task?: DownloadTask;
   onClose: () => void;
@@ -44,6 +45,7 @@ export function Details({
   onOpenYouTubeModal?: () => void;
   onOpenRefreshUrl?: (task: DownloadTask) => void;
   onTagsChanged?: () => void;
+  onSendToPhone?: (task: DownloadTask) => void;
 }) {
   useLocale();
   const [showMore, setShowMore] = useState(false);
@@ -276,6 +278,7 @@ export function Details({
                 notify={notify}
                 action={action}
                 onTagsChanged={onTagsChanged}
+                onSendToPhone={onSendToPhone}
               />
             </>
           )}

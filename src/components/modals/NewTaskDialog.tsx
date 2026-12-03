@@ -27,7 +27,7 @@ import {
   telegramMessageLink, telegramScopeUrl,
 } from "../../media-page-url";
 import { telegramInput } from "../../telegram-downloads";
-import { fxFiles, fxGroups, isXShortLink, isXSpacePage, xPostId, type FxSelection } from "../../fxembed";
+import { fxFiles, fxGroups, isXShortLink, isXSpacePage, normalizeXPostUrl, xPostId, type FxSelection } from "../../fxembed";
 import { FxMediaPicker } from "./FxMediaPicker";
 import { t, useLocale } from "../../i18n";
 import type {
@@ -107,6 +107,7 @@ import { BaiduPanPicker } from "./BaiduPanPicker";
 import { LanzouPicker } from "./LanzouPicker";
 import { Pan123Picker } from "./Pan123Picker";
 import { baiduEnterpriseSharePage, isLanzouUrl, isPan123Url, officialCloudSharePage, pan123SharePassword } from "../../services/share-url";
+import { extractPassCodeFromText } from "../../services/share-passcode";
 
 export function NewTaskDialog({
   settings,
@@ -337,35 +338,43 @@ export function NewTaskDialog({
       setConnections(current => Math.max(current, connectionsForShare));
     }
   };
+  const detectedPassCode = useMemo(
+    () => extractPassCodeFromText(urls, singleUrl),
+    [urls, singleUrl]
+  );
   const pikpak = useShareFiles(
     isPikPakShareUrl(singleUrl) ? singleUrl : "", inspectPikPakShare,
     share => share.passCodeRequired ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
-    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError,
+    detectedPassCode ?? parsePikPakShareUrl(urls)?.passCode
   );
   const quark = useShareFiles(
     isQuarkUrl(singleUrl) ? singleUrl : "", inspectQuarkShare,
     share => share.pass_code_required ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
-    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError,
+    detectedPassCode ?? parseQuarkUrl(urls)?.passCode
   );
   const [quarkSaveSelection, setQuarkSaveSelection] = useState<Set<string>>();
   const allowQuarkSave = quark.open && quarkSaveSelection === quark.selectedIds;
   const baidu = useShareFiles(
     isBaiduUrl(singleUrl) ? singleUrl : "", inspectBaiduShare,
     share => share.pass_code_required ? [] : share.files.filter(file => file.kind === "drive#file").map(file => file.id),
-    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError, parseBaiduUrl(urls)?.passCode
+    (share, hasFiles) => applyShareDefaults(share.title, 16, hasFiles), notifyError,
+    detectedPassCode ?? parseBaiduUrl(urls)?.passCode
   );
   const lanzou = useShareFiles(
     isLanzouUrl(singleUrl) ? singleUrl : "",
     (url, pass_code) => api.lanzouInspectShare({ url, pass_code }),
     share => share.files.map(file => file.id),
-    (share, hasFiles) => applyShareDefaults(share.title, 32, hasFiles), notifyError
+    (share, hasFiles) => applyShareDefaults(share.title, 32, hasFiles), notifyError,
+    detectedPassCode
   );
   const pan123 = useShareFiles(
     isPan123Url(singleUrl) ? singleUrl : "",
     (url, pass_code) => api.pan123InspectShare({ url, pass_code }),
     share => share.files.filter(file => file.kind !== "folder").map(file => String(file.id)),
     (share, hasFiles) => applyShareDefaults(share.title, 32, hasFiles), notifyError,
-    pan123SharePassword(singleUrl)
+    detectedPassCode ?? pan123SharePassword(singleUrl)
   );
 
   const updateSource = (value: string) => {
@@ -831,7 +840,8 @@ export function NewTaskDialog({
     setMedia(undefined);
     setMediaSelectionNotice(undefined);
     try {
-      const result = await api.probeMedia(lines[0], {
+      const probeTarget = normalizeXPostUrl(lines[0], normalizedUrlPreview) ?? lines[0];
+      const result = await api.probeMedia(probeTarget, {
         cookie: cookie || undefined,
         referer: referer || undefined,
         include_collection: true,
@@ -2328,6 +2338,7 @@ ${String(cause)}`);
                     shareInfo={pikpak.info}
                     selectedIds={pikpak.selectedIds}
                     onChange={pikpak.setSelectedIds}
+                    initialPassCode={detectedPassCode}
                     verifyingPassCode={pikpak.loading}
                     passCodeError={pikpak.error}
                     onVerifyPassCode={pikpak.inspect}
@@ -2342,6 +2353,7 @@ ${String(cause)}`);
                     shareInfo={quark.info}
                     selectedIds={quark.selectedIds}
                     onChange={quark.setSelectedIds}
+                    initialPassCode={detectedPassCode}
                     verifyingPassCode={quark.loading}
                     passCodeError={quark.error}
                     onVerifyPassCode={quark.inspect}
@@ -2359,6 +2371,7 @@ ${String(cause)}`);
                     shareInfo={baidu.info}
                     selectedIds={baidu.selectedIds}
                     onChange={baidu.setSelectedIds}
+                    initialPassCode={detectedPassCode}
                     verifyingPassCode={baidu.loading}
                     passCodeError={baidu.error}
                     onVerifyPassCode={baidu.inspect}
@@ -2373,6 +2386,7 @@ ${String(cause)}`);
                     shareInfo={lanzou.info}
                     selectedIds={lanzou.selectedIds}
                     onChange={lanzou.setSelectedIds}
+                    initialPassCode={detectedPassCode}
                     verifyingPassCode={lanzou.loading}
                     passCodeError={lanzou.error}
                     onVerifyPassCode={lanzou.inspect}
@@ -2387,6 +2401,7 @@ ${String(cause)}`);
                     shareInfo={pan123.info}
                     selectedIds={pan123.selectedIds}
                     onChange={pan123.setSelectedIds}
+                    initialPassCode={detectedPassCode}
                     verifyingPassCode={pan123.loading}
                     passCodeError={pan123.error}
                     onVerifyPassCode={pan123.inspect}

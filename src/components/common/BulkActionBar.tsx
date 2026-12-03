@@ -1,10 +1,11 @@
-﻿import { CheckSquare, Pause, Play, Trash2, X } from "lucide-react";
+﻿import { CheckSquare, Pause, Play, Smartphone, Trash2, X } from "lucide-react";
 import { t, useLocale } from "../../i18n";
 
 export function BulkActionBar({
   selectedCount,
   onStartAll,
   onPauseAll,
+  onSendToPhone,
   onDeleteRecords,
   onDeleteFiles,
   onDeselectAll,
@@ -12,6 +13,7 @@ export function BulkActionBar({
   selectedCount: number;
   onStartAll: () => void;
   onPauseAll: () => void;
+  onSendToPhone?: () => void;
   onDeleteRecords: () => void;
   onDeleteFiles: () => void;
   onDeselectAll: () => void;
@@ -52,6 +54,18 @@ export function BulkActionBar({
           <Pause size={12} />
           <span>{t("toolbar.bulkPause") || "暂停"}</span>
         </button>
+
+        {onSendToPhone && (
+          <button
+            type="button"
+            className="bulk-btn"
+            onClick={onSendToPhone}
+            title={t("toolbar.sendToPhoneTitle")}
+          >
+            <Smartphone size={12} />
+            <span>{t("toolbar.sendToPhone")}</span>
+          </button>
+        )}
 
         <button
           type="button"

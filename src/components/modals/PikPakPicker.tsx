@@ -6,6 +6,7 @@ export function PikPakPicker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
 }: {
@@ -13,6 +14,7 @@ export function PikPakPicker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
 }) {
@@ -40,6 +42,7 @@ export function PikPakPicker({
       selectedIds={selectedIds}
       onChange={onChange}
       onVerifyPassCode={onVerifyPassCode}
+      initialPassCode={initialPassCode}
       verifyingPassCode={verifyingPassCode}
       passCodeError={passCodeError}
       tipText="原文件能否下载取决于 PikPak 的分享权限。"

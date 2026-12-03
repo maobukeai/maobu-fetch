@@ -6,6 +6,7 @@ export function QuarkPicker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
   allowSave,
@@ -16,6 +17,7 @@ export function QuarkPicker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
   allowSave: boolean;
@@ -51,6 +53,7 @@ export function QuarkPicker({
         selectedIds={selectedIds}
         onChange={onChange}
         onVerifyPassCode={onVerifyPassCode}
+        initialPassCode={initialPassCode}
         verifyingPassCode={verifyingPassCode}
         passCodeError={passCodeError}
         individualSelection={!!shareInfo.omitted_items}

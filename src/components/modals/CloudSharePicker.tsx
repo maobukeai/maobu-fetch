@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   File,
@@ -41,6 +41,7 @@ export interface CloudSharePickerProps {
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
   onVerifyPassCode?: (passCode: string) => void;
+  initialPassCode?: string;
   verifyingPassCode?: boolean;
   passCodeError?: string;
   individualSelection?: boolean;
@@ -105,13 +106,23 @@ export function CloudSharePicker({
   selectedIds,
   onChange,
   onVerifyPassCode,
+  initialPassCode,
   verifyingPassCode,
   passCodeError,
   individualSelection,
   tipText,
 }: CloudSharePickerProps) {
   const [search, setSearch] = useState("");
-  const [inputPassCode, setInputPassCode] = useState("");
+  const [inputPassCode, setInputPassCode] = useState(initialPassCode ?? "");
+  const lastAutoPassCodeRef = useRef(initialPassCode ?? "");
+
+  useEffect(() => {
+    const nextAuto = initialPassCode ?? "";
+    setInputPassCode((current) =>
+      !current || current === lastAutoPassCodeRef.current ? nextAuto : current
+    );
+    lastAutoPassCodeRef.current = nextAuto;
+  }, [initialPassCode]);
 
   const brandColor = themeColor || DEFAULT_THEME_COLORS[platform] || "#3b82f6";
 

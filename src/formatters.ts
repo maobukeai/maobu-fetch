@@ -26,11 +26,12 @@ import type {
   WaitReason,
 } from "./types";
 import { expandSequenceUrls, isBtSourceLine } from "./url-sequence";
+import { stripShareUrlTrailingNoise } from "./services/share-passcode";
 
 export function formatBytes(value: number): string {
-  if (!value) return "0 B";
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  const index = Math.min(Math.max(0, Math.floor(Math.log(value) / Math.log(1024))), units.length - 1);
   return `${(value / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
@@ -184,7 +185,8 @@ export function parseMultilineUrls(input: string): {
   let duplicateCount = 0;
   let sequenceExpanded = 0;
   let sequenceError: string | undefined;
-  const urlRegex = /https?:\/\/[^\s<>"']+/i;
+  const urlRegex =
+    /(?:https?|tg):\/\/[^\s<>"'，。！？；：（【《「『“‘）】》」』”’]+|magnet:\?[^\s<>"'，。！？；：（【《「『“‘）】》」』”’]+/gi;
   const push = (url: string) => {
     if (seen.has(url)) {
       duplicateCount += 1;
@@ -198,19 +200,34 @@ export function parseMultilineUrls(input: string): {
       push(line);
       continue;
     }
-    const match = line.match(urlRegex);
-    if (!match) {
+    const matches = line.match(urlRegex);
+    if (!matches || matches.length === 0) {
       skippedCount += 1;
       continue;
     }
-    const expanded = expandSequenceUrls(match[0]);
-    if (expanded.error) {
-      skippedCount += 1;
-      sequenceError ??= expanded.error;
-      continue;
+    let extractedFromLine = 0;
+    for (const rawMatch of matches) {
+      const cleanedUrl = /^magnet:\?/i.test(rawMatch)
+        ? rawMatch.replace(/[.,!?;:)\]}，。！？；：（【《「『“‘）】》」』”’]+$/u, "")
+        : stripShareUrlTrailingNoise(rawMatch);
+      if (!cleanedUrl) continue;
+      if (/^(?:magnet:\?|tg:\/\/)/i.test(cleanedUrl)) {
+        push(cleanedUrl);
+        extractedFromLine += 1;
+        continue;
+      }
+      const expanded = expandSequenceUrls(cleanedUrl);
+      if (expanded.error) {
+        sequenceError ??= expanded.error;
+        continue;
+      }
+      if (expanded.urls.length > 1) sequenceExpanded += expanded.urls.length;
+      for (const url of expanded.urls) push(url);
+      extractedFromLine += 1;
     }
-    if (expanded.urls.length > 1) sequenceExpanded += expanded.urls.length;
-    for (const url of expanded.urls) push(url);
+    if (extractedFromLine === 0) {
+      skippedCount += 1;
+    }
   }
   return { lines, skippedCount, duplicateCount, sequenceExpanded, sequenceError };
 }
