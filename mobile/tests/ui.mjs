@@ -18,6 +18,7 @@ import { checkBtTaskFacts } from "./bt-task-facts.mjs";
 import { checkBtFileProgress } from "./bt-file-progress.mjs";
 import { checkHistoryRedownload } from "./history-redownload.mjs";
 import { checkMobileUpgrades } from "./mobile-upgrades.mjs";
+import { checkMobileUiOverhaul } from "./mobile-ui-overhaul.mjs";
 
 const assets = process.env.MAOBU_TEST_ANDROID_WEB_ASSETS
   || fileURLToPath(new URL("../app/build/generated/webAssets/", import.meta.url));
@@ -3776,6 +3777,7 @@ try {
   assert.equal(await page.evaluate(() => window.mediaCalls.findLast(call => call.name === 'media_add')?.options?.completion_action), 'open');
 
   await checkMobileUpgrades({ page, click, has });
+  await checkMobileUiOverhaul({ page, click, has, out });
   await checkWorkspaceLanguage({ page, click, has, out });
   assert.deepEqual(exceptions, []);
   console.log("Mobile UI checks passed. Screenshots: " + out);
