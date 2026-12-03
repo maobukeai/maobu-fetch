@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Film, Info, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Film, Info, Terminal, X } from "lucide-react";
 import { api } from "../../api";
 import { t, useLocale } from "../../i18n";
 import type { DownloadTask, PrecheckResult, TaskStatus } from "../../types";
@@ -16,6 +16,14 @@ import {
   type DetailsTabSlideDirection,
   getTabSlideDirection,
 } from "./details-motion";
+import { buildSafeCurlCommand, canCopyAsCurl } from "./task-checksum-model";
+
+const DETAILS_TAB_ORDER: DetailsTabKey[] = [
+  "info",
+  "diagnosis",
+  "precheck",
+  "connections",
+];
 
 const DIAGNOSIS_TAB_STATUSES: TaskStatus[] = [
   "failed",
@@ -198,6 +206,35 @@ export function Details({
     }
   };
 
+  const handleTabsKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const idx = DETAILS_TAB_ORDER.indexOf(tab);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % DETAILS_TAB_ORDER.length;
+    else if (e.key === "ArrowLeft")
+      nextIdx = (idx - 1 + DETAILS_TAB_ORDER.length) % DETAILS_TAB_ORDER.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = DETAILS_TAB_ORDER.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const nextTab = DETAILS_TAB_ORDER[nextIdx];
+    selectTab(nextTab);
+    const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>(
+      'button[role="tab"]'
+    );
+    tabs[nextIdx]?.focus();
+  };
+
+  const canCopyCurl = canCopyAsCurl(task);
+  const handleHeaderCopyCurl = () => {
+    const cmd = buildSafeCurlCommand(task.url, task.headers);
+    if (!cmd) return;
+    void navigator.clipboard
+      .writeText(cmd)
+      .then(() => notify("已复制 cURL 命令（已剔除敏感凭据）"))
+      .catch((error) => notify(String(error), "error"));
+  };
+
   return (
     <aside className="details-pane">
       <div className="details-header">
@@ -216,16 +253,33 @@ export function Details({
             </span>
           )}
         </h2>
-        {previewAvailable && <button type="button" title={t("contextMenu.streamPlay")}
-          aria-label={t("contextMenu.streamPlay")}
-          onClick={() => void api.openHttpDownloadPreview(task.id).catch(error => notify(String(error), "error"))}>
-          <Film size={14} />
-        </button>}
-        <button onClick={onClose} title={t("common.close")}>
-          <X size={14} />
-        </button>
+        <div className="details-header-actions">
+          {canCopyCurl && (
+            <button
+              type="button"
+              title="复制为 cURL（不含敏感凭据）"
+              aria-label="复制为 cURL（不含敏感凭据）"
+              onClick={handleHeaderCopyCurl}
+            >
+              <Terminal size={13} />
+            </button>
+          )}
+          {previewAvailable && <button type="button" title={t("contextMenu.streamPlay")}
+            aria-label={t("contextMenu.streamPlay")}
+            onClick={() => void api.openHttpDownloadPreview(task.id).catch(error => notify(String(error), "error"))}>
+            <Film size={14} />
+          </button>}
+          <button type="button" onClick={onClose} title={t("common.close")} aria-label={t("common.close")}>
+            <X size={14} />
+          </button>
+        </div>
       </div>
-      <div className="details-tabs" role="tablist" aria-label={t("details.title")}>
+      <div
+        className="details-tabs"
+        role="tablist"
+        aria-label={t("details.title")}
+        onKeyDown={handleTabsKeyDown}
+      >
         <button
           role="tab"
           aria-selected={tab === "info"}

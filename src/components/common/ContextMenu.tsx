@@ -25,6 +25,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import { api } from "../../api";
@@ -45,6 +46,7 @@ import {
 import { isImageFile, isMediaTask, isVideoFile } from "./TaskRow";
 import { useHttpDownloadPreview } from "../player/http-download-preview";
 import { collectSendableTaskLinks } from "../modals/lan-drop-links";
+import { buildSafeCurlCommand, canCopyAsCurl } from "../details/task-checksum-model";
 
 export function ContextMenu({
   x,
@@ -161,6 +163,22 @@ export function ContextMenu({
       );
     } catch (error) {
       notify(`${t("toasts.copyLinkFailed")}：${String(error)}`, "error");
+    } finally {
+      close();
+    }
+  };
+
+  const copyCurl = async () => {
+    const cmd = buildSafeCurlCommand(task.url, task.headers);
+    if (!cmd) {
+      close();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(cmd);
+      notify("已复制 cURL 命令（已剔除敏感凭据）");
+    } catch (error) {
+      notify(`复制 cURL 失败：${String(error)}`, "error");
     } finally {
       close();
     }
@@ -370,22 +388,26 @@ export function ContextMenu({
           {countTag}
         </button>
       );
-      if (targetTaskIds.size <= 1) {
+      if (targetTaskIds.size <= 1 && task.task_kind !== "bt") {
         sections.push(
           <button
             key="verify"
             onClick={() =>
               void api
                 .verify(task.id)
-                .then(() => {
-                  notify(t("toasts.verifyDone"));
-                  close();
+                .then((hash) => {
+                  notify(
+                    hash
+                      ? t("toasts.verifyComplete", { hash: hash.slice(0, 12) })
+                      : t("toasts.verifyDone")
+                  );
                 })
                 .catch((e) => notify(String(e), "error"))
+                .finally(close)
             }
           >
             <ShieldCheck size={13} />
-            {t("contextMenu.verifySha256")}
+            <span className="context-menu-item-label">校验文件 SHA-256</span>
           </button>
         );
       }
@@ -578,6 +600,16 @@ export function ContextMenu({
       <kbd className="context-menu-kbd">Ctrl+C</kbd>
     </button>
   );
+  if (targetTaskIds.size <= 1 && canCopyAsCurl(task)) {
+    sections.push(
+      <button key="copy-curl" onClick={() => void copyCurl()}>
+        <Terminal size={13} />
+        <span className="context-menu-item-label">
+          复制为 cURL（不含敏感凭据）
+        </span>
+      </button>
+    );
+  }
   if (onSendToPhone && sendableLinks.length > 0) {
     sections.push(
       <button
@@ -636,7 +668,7 @@ export function ContextMenu({
       separatorCount++;
   }
   const buttonCount = sections.length - separatorCount;
-  const menuWidth = 236;
+  const menuWidth = 252;
   const headerHeight = 32;
   const itemHeight = 30;
   const separatorHeight = 7;

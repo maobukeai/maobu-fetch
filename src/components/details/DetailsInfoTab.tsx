@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Terminal,
 } from "lucide-react";
 import { api, isDesktop } from "../../api";
 import { listen } from "@tauri-apps/api/event";
@@ -44,6 +45,8 @@ import {
 } from "../../task-headers";
 import { getDetailsStatusTone } from "./details-motion";
 import { collectSendableTaskLinks } from "../modals/lan-drop-links";
+import { TaskChecksumCard } from "./TaskChecksumCard";
+import { buildSafeCurlCommand, canCopyAsCurl } from "./task-checksum-model";
 
 export function DetailValue({
   label,
@@ -341,6 +344,20 @@ export function DetailsInfoTab({
     !task.error;
   const statusTone = getDetailsStatusTone(task.status, isParsing);
 
+  const showChecksumCard =
+    (task.status === "completed" && task.task_kind !== "bt") ||
+    Boolean(task.checksum_sha256);
+  const canCopyCurl = canCopyAsCurl(task);
+
+  const handleCopyCurl = () => {
+    const cmd = buildSafeCurlCommand(task.url, task.headers);
+    if (!cmd) return;
+    void navigator.clipboard
+      .writeText(cmd)
+      .then(() => notify("已复制 cURL 命令（已剔除敏感凭据）"))
+      .catch((error) => notify(String(error), "error"));
+  };
+
   return (
     <>
       <section className="details-section-group">
@@ -625,6 +642,13 @@ export function DetailsInfoTab({
         </section>
       )}
 
+      {showChecksumCard && (
+        <section className="details-section-group">
+          <div className="details-eyebrow">文件校验</div>
+          <TaskChecksumCard task={task} notify={notify} />
+        </section>
+      )}
+
       <section className="details-section-group">
         <div className="details-eyebrow">{t("details.sectionActions")}</div>
         <div className="details-actions">
@@ -657,19 +681,13 @@ export function DetailsInfoTab({
             <FolderOpen size={13} />
             {t("details.openDirectory")}
           </button>
-          {task.status === "completed" && (
+          {canCopyCurl && (
             <button
-              onClick={async () => {
-                try {
-                  const hash = await api.verify(task.id);
-                  notify(t("toasts.verifyComplete", { hash: hash.slice(0, 12) }));
-                } catch (error) {
-                  notify(String(error), "error");
-                }
-              }}
+              onClick={handleCopyCurl}
+              title="复制为 cURL（不含敏感凭据）"
             >
-              <ShieldCheck size={13} />
-              {t("details.verifyFile")}
+              <Terminal size={13} />
+              复制 cURL
             </button>
           )}
           {onSendToPhone && collectSendableTaskLinks([task]).length > 0 && (

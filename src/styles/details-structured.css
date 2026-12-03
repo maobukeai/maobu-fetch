@@ -120,6 +120,15 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
+  min-width: 0;
+  flex: 1;
+}
+
+.details-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .details-header button {
@@ -129,6 +138,9 @@
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -209,6 +221,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: center;
+  transition: color 130ms ease, background-color 130ms ease, box-shadow 130ms ease;
+}
+
+.details-tabs button[role="tab"]:hover:not(.active) {
+  color: var(--text);
 }
 
 .details-tabs button[role="tab"]:focus-visible {
@@ -571,6 +588,25 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 130ms ease,
+    transform 100ms ease;
+}
+
+.details-scroll .details-actions button:hover:not(:disabled) {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  transform: translateY(-0.5px);
+}
+
+:root[data-theme="dark"] .details-scroll .details-actions button:hover:not(:disabled) {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.details-scroll .details-actions button:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 .details-scroll .details-actions button.details-action-primary {
@@ -649,10 +685,257 @@
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
 }
 
+/* 交互式 SHA-256 校验与哈希比对卡 */
+.checksum-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  transition: border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.checksum-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 5px rgba(15, 23, 42, 0.06);
+}
+
+:root[data-theme="dark"] .checksum-card:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-window-style="frosted"] .checksum-card {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+:root[data-theme="dark"][data-window-style="frosted"] .checksum-card {
+  background: rgba(34, 36, 43, 0.52);
+}
+
+.checksum-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.checksum-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.checksum-card-title svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.checksum-verify-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.checksum-verify-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .checksum-verify-btn:hover:not(:disabled) {
+  color: #0b1220;
+}
+
+.checksum-verify-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.checksum-verify-btn:focus-visible,
+.checksum-copy-btn:focus-visible,
+.checksum-clear-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@keyframes checksum-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.checksum-spin {
+  animation: checksum-spin 900ms linear infinite;
+}
+
+.checksum-hash-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  min-width: 0;
+}
+
+.checksum-hash-pill code {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.checksum-copy-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.checksum-copy-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.checksum-copy-btn.is-copied {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+.checksum-empty-hint {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.checksum-compare-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.checksum-compare-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 24px 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.checksum-compare-input::placeholder {
+  font-family: inherit;
+  color: var(--subtle);
+}
+
+.checksum-compare-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-light);
+}
+
+.checksum-clear-btn {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.checksum-clear-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.checksum-status-row {
+  display: flex;
+  align-items: center;
+}
+
+.checksum-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  border: 1px solid transparent;
+}
+
+.checksum-status-badge.tone-success {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+
+.checksum-status-badge.tone-danger {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.checksum-status-badge.tone-warning {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+}
+
+.checksum-status-badge.tone-muted {
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-color: var(--border);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .details-tab-panel,
   .details-tab-panel[data-slide-dir="none"] .details-section-group,
-  .details-scroll .speed-live-dot::after {
+  .details-scroll .speed-live-dot::after,
+  .checksum-spin {
     animation: none !important;
   }
   .content-grid > .task-list-panel,
@@ -662,9 +945,18 @@
   .details-drawer-slot .details-section-group,
   .details-drawer-slot.is-open .details-section-group,
   .details-header button,
+  .details-tabs button[role="tab"],
+  .details-scroll .details-actions button,
+  .checksum-card,
+  .checksum-verify-btn,
+  .checksum-copy-btn,
+  .checksum-compare-input,
   .detail-copy-value button {
     transition: none !important;
     transition-delay: 0ms !important;
+  }
+  .details-scroll .details-actions button:hover:not(:disabled) {
+    transform: none;
   }
   .details-drawer-slot.is-open .details-section-group {
     opacity: 1;

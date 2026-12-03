@@ -11,6 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Film,
+  FlipHorizontal,
+  FlipVertical,
   Info,
   Maximize2,
   Minimize2,
@@ -49,6 +51,20 @@ interface ViewportTransform {
   position: ViewerPosition;
 }
 
+type ViewerBackdropMode = "dark" | "checkerboard" | "light";
+
+const VIEWER_BACKDROP_ORDER: readonly ViewerBackdropMode[] = [
+  "dark",
+  "checkerboard",
+  "light",
+];
+
+const VIEWER_BACKDROP_LABELS: Record<ViewerBackdropMode, string> = {
+  dark: "深色",
+  checkerboard: "透明棋盘格",
+  light: "浅灰",
+};
+
 export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps) {
   const [currentPath, setCurrentPath] = useState<string>(() => {
     if (initialFile) return initialFile;
@@ -71,8 +87,9 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
   });
   const [rotation, setRotation] = useState<number>(0);
   const [flipH, setFlipH] = useState<boolean>(false);
+  const [flipV, setFlipV] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<ViewerFilterMode>("none");
-  const [isCheckerboard, setIsCheckerboard] = useState<boolean>(false);
+  const [backdropMode, setBackdropMode] = useState<ViewerBackdropMode>("dark");
 
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -119,6 +136,9 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
 
   const resetFit = useCallback(() => {
     setActualSize(false);
+    setRotation(0);
+    setFlipH(false);
+    setFlipV(false);
     setViewport({ scale: 1, position: { x: 0, y: 0 } });
   }, []);
 
@@ -154,6 +174,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     setImageTitle(title || name);
     setRotation(0);
     setFlipH(false);
+    setFlipV(false);
     setViewport({ scale: 1, position: { x: 0, y: 0 } });
     setNaturalSize(null);
 
@@ -387,10 +408,11 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     triggerToast(top ? "已置顶窗口" : "已取消置顶");
   }, [triggerToast]);
 
-  const handleToggleCheckerboard = useCallback(() => {
-    setIsCheckerboard((prev) => {
-      const next = !prev;
-      triggerToast(next ? "已开启透明棋盘格" : "已恢复中性暗底");
+  const handleCycleBackdrop = useCallback(() => {
+    setBackdropMode((prev) => {
+      const idx = VIEWER_BACKDROP_ORDER.indexOf(prev);
+      const next = VIEWER_BACKDROP_ORDER[(idx + 1) % VIEWER_BACKDROP_ORDER.length];
+      triggerToast(`画布背景：${VIEWER_BACKDROP_LABELS[next]}`);
       return next;
     });
   }, [triggerToast]);
@@ -448,10 +470,15 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           e.preventDefault();
           setFlipH((prev) => !prev);
           break;
+        case "v":
+        case "V":
+          e.preventDefault();
+          setFlipV((prev) => !prev);
+          break;
         case "b":
         case "B":
           e.preventDefault();
-          handleToggleCheckerboard();
+          handleCycleBackdrop();
           break;
         case "1":
           e.preventDefault();
@@ -522,7 +549,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     copyPath,
     handleClose,
     handleToggleAlwaysOnTop,
-    handleToggleCheckerboard,
+    handleCycleBackdrop,
     handleToggleFullscreen,
     triggerToast,
   ]);
@@ -539,7 +566,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
 
   return (
     <div
-      className={`maobu-viewer-root ${isCheckerboard ? "checkerboard-bg" : ""}`}
+      className={`maobu-viewer-root backdrop-${backdropMode}${backdropMode === "checkerboard" ? " checkerboard-bg" : ""}`}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={() => setIsDragging(false)}
@@ -644,7 +671,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
         <div
           className="maobu-viewer-canvas-wrap"
           style={{
-            transform: `translate(${viewport.position.x}px, ${viewport.position.y}px) scale(${viewport.scale}) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
+            transform: `translate(${viewport.position.x}px, ${viewport.position.y}px) scale(${viewport.scale}) rotate(${rotation}deg) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})`,
           }}
         >
           {imgUrl && (
@@ -688,12 +715,12 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
         <ViewerMoreMenu
           flipH={flipH}
           filterMode={filterMode}
-          isCheckerboard={isCheckerboard}
+          isCheckerboard={backdropMode === "checkerboard"}
           isPlayingSlideshow={isPlayingSlideshow}
           hasThumbnailStrip={hasGalleryStrip}
           onToggleFlip={() => setFlipH((prev) => !prev)}
           onCycleFilter={cycleFilter}
-          onToggleCheckerboard={handleToggleCheckerboard}
+          onToggleCheckerboard={handleCycleBackdrop}
           onToggleSlideshow={handleToggleSlideshow}
           onCopyImage={() => void copyImage()}
           onPointerEnter={clearHideTimer}
@@ -768,9 +795,41 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           type="button"
           onClick={() => setRotation((prev) => (prev + 90) % 360)}
           title="顺时针旋转 90° (R)"
+          aria-label="顺时针旋转 90°"
           className={`maobu-viewer-icon-btn ${rotation !== 0 ? "active" : ""}`}
         >
           <RotateCw size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlipH((prev) => !prev)}
+          title="水平翻转 (H)"
+          aria-label="水平翻转"
+          className={`maobu-viewer-icon-btn ${flipH ? "active" : ""}`}
+        >
+          <FlipHorizontal size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlipV((prev) => !prev)}
+          title="垂直翻转 (V)"
+          aria-label="垂直翻转"
+          className={`maobu-viewer-icon-btn ${flipV ? "active" : ""}`}
+        >
+          <FlipVertical size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={handleCycleBackdrop}
+          title={`背景：${VIEWER_BACKDROP_LABELS[backdropMode]}（点击切换深色 / 透明棋盘格 / 浅灰，快捷键 B）`}
+          aria-label={`切换画布背景，当前：${VIEWER_BACKDROP_LABELS[backdropMode]}`}
+          className={`maobu-viewer-icon-btn maobu-viewer-backdrop-btn ${backdropMode !== "dark" ? "active" : ""}`}
+        >
+          <span
+            className={`maobu-viewer-backdrop-swatch mode-${backdropMode}`}
+            aria-hidden="true"
+          />
+          <span>背景</span>
         </button>
         <button
           type="button"
