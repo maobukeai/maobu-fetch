@@ -56,7 +56,7 @@ pub(crate) use task_publication::record_task_publication;
 mod http_progress;
 pub(crate) mod http_preview;
 mod http_redirect;
-mod http_response;
+pub(crate) mod http_response;
 mod http_segments;
 mod http_stream;
 mod http_transfer;
@@ -5200,8 +5200,8 @@ fn listed_pan123_files_preserve_manifest_bytes_and_extensionless_names() {
 }
 
 fn disposition_name(response: &reqwest::Response) -> Option<String> {
-    let cd = response.headers().get(CONTENT_DISPOSITION)?.to_str().ok()?;
-    precheck::parse_content_disposition_filename(cd).map(|v| safe_name(&v))
+    let cd = precheck::header_value_utf8(response.headers().get(CONTENT_DISPOSITION)?)?;
+    precheck::parse_content_disposition_filename(&cd).map(|v| safe_name(&v))
 }
 
 pub(crate) fn canonicalize_headers(headers: &mut HashMap<String, String>) {

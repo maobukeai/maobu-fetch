@@ -1,10 +1,7 @@
 //! Bounded, cancellable HLS requests shared by playlists, keys and media.
 use futures_util::StreamExt;
 use reqwest::{
-    header::{
-        ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED,
-        RANGE,
-    },
+    header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE},
     Client, Method, Response, StatusCode,
 };
 use std::{
@@ -472,11 +469,7 @@ pub(crate) fn validate_response(
             response.status().as_u16()
         ));
     }
-    if response
-        .headers()
-        .get(CONTENT_ENCODING)
-        .is_some_and(|value| value != "identity")
-    {
+    if !crate::manager::http_response::is_identity_content_encoding(response.headers()) {
         return Err("M3U8 校验失败：服务器返回了不支持的内容编码".into());
     }
     let declared = response

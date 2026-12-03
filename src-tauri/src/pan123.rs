@@ -68,22 +68,64 @@ pub fn parse_pan123_url(raw: &str) -> Option<ParsedPan123Url> {
     })
 }
 
+pub const PAN123_DOMAINS: &[&str] = &[
+    "123pan.com",
+    "123pan.cn",
+    "123684.com",
+    "123685.com",
+    "123865.com",
+    "123912.com",
+    "123952.com",
+    "123592.com",
+];
+
 pub fn is_pan123_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    [
-        "123pan.com",
-        "123pan.cn",
-        "123684.com",
-        "123865.com",
-        "123952.com",
-    ]
-    .into_iter()
-    .any(|domain| {
-        host == domain
+    PAN123_DOMAINS.iter().any(|domain| {
+        host == *domain
             || host
                 .strip_suffix(domain)
                 .is_some_and(|prefix| prefix.ends_with('.'))
     })
+}
+
+pub(super) fn apply_credential(
+    mut req: crate::cloud_request::CloudRequest,
+    token_or_cookie: Option<&str>,
+    api_url: &str,
+) -> crate::cloud_request::CloudRequest {
+    let Some(cred) = token_or_cookie else {
+        return req;
+    };
+    let cred_trim = cred.trim();
+    if cred_trim.is_empty() {
+        return req;
+    }
+    if crate::media_cookies::is_netscape_format(cred_trim)
+        || (cred_trim.contains('=') && !cred_trim.starts_with("Bearer"))
+    {
+        req = req.header("Cookie", cred_trim);
+        let scoped = crate::media_cookies::header_for_url(cred_trim, PAN123_API_BASE, api_url);
+        if let Some(tok) = scoped.split(';').find_map(|p| {
+            let (name, value) = p.trim().split_once('=')?;
+            if !name.eq_ignore_ascii_case("token") && !name.eq_ignore_ascii_case("authorization") {
+                return None;
+            }
+            let token = value
+                .trim()
+                .strip_prefix("Bearer ")
+                .unwrap_or(value.trim());
+            (!token.is_empty()).then_some(token)
+        }) {
+            req = req.header("Authorization", format!("Bearer {tok}"));
+        }
+    } else {
+        let tok = cred_trim.trim_start_matches("Bearer ").trim();
+        if !tok.is_empty() {
+            req = req.header("Authorization", format!("Bearer {tok}"));
+        }
+    }
+    req
 }
 
 pub async fn inspect_pan123_share(
@@ -111,19 +153,28 @@ pub async fn inspect_pan123_share_with_context(
     pass_code: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<Pan123ShareInfo, String> {
+    inspect_pan123_share_with_session(share_url, pass_code, None, network).await
+}
+pub async fn inspect_pan123_share_with_session(
+    share_url: &str,
+    pass_code: Option<&str>,
+    cookie: Option<&str>,
+    network: &crate::cloud_request::CloudRequestContext,
+) -> Result<Pan123ShareInfo, String> {
     let network = network
         .with_user_agent(PAN123_USER_AGENT)
         .with_cookie_source(PAN123_API_BASE);
     network
         .run(
             "123云盘",
-            inspect_pan123_share_impl(share_url, pass_code, &network),
+            inspect_pan123_share_impl(share_url, pass_code, cookie, &network),
         )
         .await
 }
 async fn inspect_pan123_share_impl(
     share_url: &str,
     pass_code: Option<&str>,
+    cookie: Option<&str>,
     network: &crate::cloud_request::CloudRequestContext,
 ) -> Result<Pan123ShareInfo, String> {
     let parsed =
@@ -148,6 +199,7 @@ async fn inspect_pan123_share_impl(
         share_key: &parsed.share_key,
         password: effective_pwd.as_deref().unwrap_or(""),
         referer: referer.as_str(),
+        cookie,
     };
     let entries = match crate::cloud_pagination::collect(&mut source, "0").await {
         Ok(entries) => entries,
@@ -284,40 +336,13 @@ async fn resolve_pan123_file_impl(
         "SharePwd": pass_code.unwrap_or("")
     });
 
-    let mut req = client
+    let req = client
         .post(&api_url)
         .header("Referer", format!("https://www.123pan.com/s/{}", share_key))
         .header("Platform", "web")
         .header("App-Version", "3")
         .json(&body);
-
-    if let Some(cred) = token_or_cookie {
-        let cred_trim = cred.trim();
-        if !cred_trim.is_empty() {
-            if crate::media_cookies::is_netscape_format(cred_trim)
-                || cred_trim.contains('=') && !cred_trim.starts_with("Bearer")
-            {
-                req = req.header("Cookie", cred_trim);
-                let scoped =
-                    crate::media_cookies::header_for_url(cred_trim, PAN123_API_BASE, &api_url);
-                if let Some(tok) = scoped.split(';').find_map(|p| {
-                    let (name, value) = p.trim().split_once('=')?;
-                    if !name.eq_ignore_ascii_case("token")
-                        && !name.eq_ignore_ascii_case("authorization")
-                    {
-                        return None;
-                    }
-                    let token = value.trim().strip_prefix("Bearer ").unwrap_or(value.trim());
-                    (!token.is_empty()).then_some(token)
-                }) {
-                    req = req.header("Authorization", format!("Bearer {tok}"));
-                }
-            } else {
-                let tok = cred_trim.trim_start_matches("Bearer ").trim();
-                req = req.header("Authorization", format!("Bearer {tok}"));
-            }
-        }
-    }
+    let req = apply_credential(req, token_or_cookie, &api_url);
 
     let resp = req
         .send()
@@ -404,10 +429,30 @@ mod tests {
             crate::media_platforms::detect_platform(input),
             crate::media_platforms::MediaPlatform::Pan123
         );
-        assert!(parse_pan123_url("https://www.123952.com/s/existing").is_some());
+        for domain in [
+            "123pan.com",
+            "123pan.cn",
+            "123684.com",
+            "123685.com",
+            "123865.com",
+            "123912.com",
+            "123952.com",
+            "123592.com",
+        ] {
+            let link = format!("https://www.{domain}/s/existing");
+            assert!(parse_pan123_url(&link).is_some(), "missed {link}");
+            assert_eq!(
+                crate::media_platforms::detect_platform(&link),
+                crate::media_platforms::MediaPlatform::Pan123,
+                "platform mismatch for {link}"
+            );
+        }
         for invalid in [
             "https://123pan.com.evil.test/s/share",
             "https://unrelated123865.com/s/share",
+            "https://unrelated123685.com/s/share",
+            "https://123912.com.evil.test/s/share",
+            "https://123592.evil.test/s/share",
             "https://123pan.evil.test/s/share",
             "https://login@www.123865.com/s/share",
             "https://www.123865.com:8443/s/share",

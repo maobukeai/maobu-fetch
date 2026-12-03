@@ -4,15 +4,17 @@ pub(super) struct Pan123Source<'a> {
     pub share_key: &'a str,
     pub password: &'a str,
     pub referer: &'a str,
+    pub cookie: Option<&'a str>,
 }
 impl Source for Pan123Source<'_> {
     fn context(&self) -> &Context {
         &self.context
     }
     async fn page(&mut self, folder: &str, key: PageKey) -> Result<Page, String> {
+        let api_url = format!("{}/share/get", self.context.base);
         let request = self
             .context
-            .get(format!("{}/share/get", self.context.base))
+            .get(&api_url)
             .query(&[
                 ("limit", "100".to_owned()),
                 ("next", key.token.clone().unwrap_or_else(|| "0".into())),
@@ -26,10 +28,17 @@ impl Source for Pan123Source<'_> {
             .header("Referer", self.referer)
             .header("Platform", "web")
             .header("App-Version", "3");
+        let request = super::apply_credential(request, self.cookie, &api_url);
         let value = self.context.json(request).await?;
         let code = value.get("code").and_then(paging::signed).unwrap_or(-1);
         if matches!(code, 5103 | 50001 | 50002 | 401) {
             return Err("NEED_PASS_CODE".into());
+        }
+        if code == 5112 {
+            #[cfg(target_os = "android")]
+            return Err("这个 123 云盘分享要求登录或付费权限。请返回链接，点“在分享页中选择下载”，在 123 云盘官方页面登录有权限的账号后重试。".into());
+            #[cfg(not(target_os = "android"))]
+            return Err("123云盘提示：该分享设置了【仅限登录或付费用户下载】。如需查看受限分享目录，请在【设置 -> 平台凭证管理】中添加 123云盘 Token/Cookie。".into());
         }
         if code != 0 {
             return Err(self
@@ -108,6 +117,7 @@ mod tests {
                 share_key: "synthetic-share",
                 password: "synthetic-password",
                 referer: &fixture.base,
+                cookie: None,
             };
             let result = paging::collect(&mut source, Style::Pan123.root()).await;
             fixture.verify(result);

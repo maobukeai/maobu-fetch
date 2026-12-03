@@ -203,6 +203,32 @@ async fn pan123_never_replays_the_authorization_post_or_copies_a_passcode_into_r
 }
 
 #[tokio::test]
+async fn pan123_inspect_with_session_scopes_cookie_and_bearer_to_api() {
+    let fixture = ProxyFixture::start(Mode::Normal).await;
+    let network = fixture.app_network(CancellationToken::new());
+    let jar = "# Netscape HTTP Cookie File\nwww.123684.com\tFALSE\t/api/share\tTRUE\t0\ttoken\tsynthetic-list-token\nforeign.invalid\tFALSE\t/\tTRUE\t0\tbad\tnever";
+    let share = "https://www.123685.com/s/synthetic?pwd=demo";
+    let info = crate::pan123::inspect_pan123_share_with_session(share, None, Some(jar), &network)
+        .await
+        .unwrap();
+    assert_eq!(info.files.len(), 1);
+    assert_eq!(
+        cookie(&fixture, "/www.123684.com/api/share/get"),
+        "token=synthetic-list-token"
+    );
+    let headers = fixture.state.headers.lock().unwrap();
+    let list = &headers
+        .iter()
+        .find(|(path, _)| path == "/www.123684.com/api/share/get")
+        .unwrap()
+        .1;
+    assert_eq!(
+        list.get("authorization").unwrap(),
+        "Bearer synthetic-list-token"
+    );
+}
+
+#[tokio::test]
 async fn logical_https_to_http_redirect_strips_secure_cookies_and_authorization_before_test_mapping(
 ) {
     let fixture = ProxyFixture::start(Mode::Normal).await;

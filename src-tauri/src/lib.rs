@@ -770,7 +770,7 @@ async fn media_normalize_url(input: String) -> Result<String, String> {
         Err(_) => extracted.clone(),
     };
     let normalized = media_platforms::strip_tracking_params(&expanded);
-    Ok(media_platforms::normalize_bilibili_video_url(&normalized))
+    Ok(media_platforms::normalize_media_url(&normalized))
 }
 
 #[tauri::command]
@@ -3120,7 +3120,24 @@ async fn pan123_inspect_share(
 ) -> Result<pan123::Pan123ShareInfo, String> {
     let network = cloud_network(manager.inner()).await?;
     let effective_pass_code = pass_code.or(passCode);
-    pan123::inspect_pan123_share_with_context(&url, effective_pass_code.as_deref(), &network).await
+    let (url_ref, pass_ref, network_ref) = (
+        url.as_str(),
+        effective_pass_code.as_deref(),
+        &network,
+    );
+    cloud_request::share_with_account(
+        || cloud_share_credential(manager.inner(), None, "123pan.com"),
+        |credential| async move {
+            pan123::inspect_pan123_share_with_session(
+                url_ref,
+                pass_ref,
+                credential.as_deref(),
+                network_ref,
+            )
+            .await
+        },
+    )
+    .await
 }
 
 #[tauri::command]

@@ -65,6 +65,8 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
         return Err("磁力链接缺少参数，必须包含 xt=urn:btih:…".into());
     }
     let mut info_hash: Option<String> = None;
+    let mut saw_btmh = false;
+    let mut xt_error: Option<String> = None;
     let mut display_name: Option<String> = None;
     let mut trackers = Vec::new();
     for pair in query.split('&') {
@@ -76,7 +78,15 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
         match key.to_ascii_lowercase().as_str() {
             "xt" => {
                 if info_hash.is_none() {
-                    info_hash = Some(parse_xt(&value)?);
+                    if value.to_ascii_lowercase().starts_with("urn:btmh:") {
+                        saw_btmh = true;
+                    } else {
+                        match parse_xt(&value) {
+                            Ok(hash) => info_hash = Some(hash),
+                            Err(err) if xt_error.is_none() => xt_error = Some(err),
+                            Err(_) => {}
+                        }
+                    }
                 }
             }
             "dn" => {
@@ -89,7 +99,7 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
             }
             "tr" => {
                 let decoded = value;
-                let scheme_ok = ["http://", "https://", "udp://", "ws://"]
+                let scheme_ok = ["http://", "https://", "udp://", "ws://", "wss://"]
                     .iter()
                     .any(|prefix| decoded.to_ascii_lowercase().starts_with(prefix));
                 if scheme_ok && decoded.len() <= 512 && trackers.len() < 32 {
@@ -99,8 +109,18 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
             _ => {}
         }
     }
-    let info_hash =
-        info_hash.ok_or_else(|| "磁力链接缺少 xt=urn:btih:… 参数，无法确定资源标识".to_string())?;
+    let info_hash = match info_hash {
+        Some(hash) => hash,
+        None => {
+            if let Some(err) = xt_error {
+                return Err(err);
+            }
+            if saw_btmh {
+                return Err("暂不支持 BitTorrent v2 磁力链接（urn:btmh:）".into());
+            }
+            return Err("磁力链接缺少 xt=urn:btih:… 参数，无法确定资源标识".into());
+        }
+    };
     Ok(MagnetInfo {
         info_hash,
         display_name,
@@ -254,10 +274,20 @@ mod tests {
     #[test]
     fn keeps_only_supported_tracker_schemes() {
         let magnet = format!(
-            "magnet:?xt=urn:btih:{HEX_HASH}&tr=javascript:alert(1)&tr=udp://a.example/x&tr=file:///C:/x"
+            "magnet:?xt=urn:btih:{HEX_HASH}&tr=javascript:alert(1)&tr=udp://a.example/x&tr=wss://b.example/ws&tr=file:///C:/x"
         );
         let info = parse_magnet(&magnet).unwrap();
-        assert_eq!(info.trackers, vec!["udp://a.example/x"]);
+        assert_eq!(info.trackers, vec!["udp://a.example/x", "wss://b.example/ws"]);
+    }
+
+    #[test]
+    fn hybrid_bep52_magnet_with_btmh_before_btih_uses_btih() {
+        let hybrid = format!(
+            "magnet:?xt=urn:btmh:1220d1c46d6b3c26d43f9980cd67c3e9f6c2f0d6d1c&xt=urn:btih:{HEX_HASH}&dn=Hybrid"
+        );
+        let info = parse_magnet(&hybrid).unwrap();
+        assert_eq!(info.info_hash, HEX_HASH);
+        assert_eq!(info.display_name.as_deref(), Some("Hybrid"));
     }
 
     #[test]

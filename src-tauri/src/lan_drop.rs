@@ -124,26 +124,95 @@ pub(crate) fn list_interfaces() -> Vec<String> {
     found
 }
 
+fn link_extraction_regex() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)(?:https?://|magnet:\?|tg://)[^\s<>"'，。；、【】《》！？（）“”‘’]+"#)
+            .expect("LAN drop link extraction regex is statically validated")
+    })
+}
+
+fn trim_unmatched_closing(mut raw: &str, open: char, close: char) -> &str {
+    while raw.ends_with(close) {
+        let opens = raw.chars().filter(|&c| c == open).count();
+        let closes = raw.chars().filter(|&c| c == close).count();
+        if closes > opens {
+            raw = &raw[..raw.len() - close.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    raw
+}
+
+fn clean_extracted_link(raw: &str) -> Option<String> {
+    let mut candidate = raw.trim().trim_end_matches([
+        '，', '。', '；', '、', '！', '？', '）', '】', '》', '”', '’', '：',
+    ]);
+    let lower = candidate.to_ascii_lowercase();
+    if lower.starts_with("magnet:?") {
+        candidate = candidate.trim_end_matches([',', ';', '!', '?']);
+    } else {
+        loop {
+            let next = candidate.trim_end_matches(['.', ',', ';', '!', '?']);
+            let next = trim_unmatched_closing(next, '(', ')');
+            let next = trim_unmatched_closing(next, '[', ']');
+            if next.len() == candidate.len() {
+                break;
+            }
+            candidate = next;
+        }
+    }
+    if candidate.is_empty()
+        || candidate.len() > MAX_LINK_LEN
+        || candidate.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return None;
+    }
+    let lower = candidate.to_ascii_lowercase();
+    let valid = if lower.starts_with("https://") || lower.starts_with("http://") {
+        url::Url::parse(candidate)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| !h.is_empty()))
+            .unwrap_or(false)
+    } else if lower.starts_with("magnet:?") {
+        candidate.len() > "magnet:?".len()
+    } else if lower.starts_with("tg://") {
+        candidate.len() > "tg://".len()
+    } else {
+        false
+    };
+    valid.then(|| candidate.to_owned())
+}
+
+fn is_blocked_item_scheme(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    ["javascript:", "data:", "file:", "vbscript:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
 pub(crate) fn sanitize_links(raw: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let regex = link_extraction_regex();
     for item in raw {
         let trimmed = item.trim();
         if trimmed.is_empty()
-            || trimmed.len() > MAX_LINK_LEN
+            || trimmed.len() > MAX_BODY_BYTES
             || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+            || is_blocked_item_scheme(trimmed)
         {
             continue;
         }
-        let lower = trimmed.to_ascii_lowercase();
-        let allowed = lower.starts_with("https://")
-            || lower.starts_with("http://")
-            || lower.starts_with("magnet:?")
-            || lower.starts_with("tg://");
-        if allowed && seen.insert(trimmed.to_owned()) {
-            out.push(trimmed.to_owned());
-            if out.len() >= MAX_LINKS {
-                break;
+        for matched in regex.find_iter(trimmed) {
+            if let Some(clean) = clean_extracted_link(matched.as_str()) {
+                if seen.insert(clean.clone()) {
+                    out.push(clean);
+                    if out.len() >= MAX_LINKS {
+                        return out;
+                    }
+                }
             }
         }
     }
@@ -357,6 +426,33 @@ mod tests {
             "javascript:alert(1)".into(), "file:///C:/Windows/win.ini".into(), "https://bad.example/a\r\nb".into(),
         ]);
         assert_eq!(cleaned.len(), 3);
+    }
+
+    #[test]
+    fn sanitize_links_extracts_urls_from_chinese_share_copy_and_enforces_limits() {
+        let extracted = sanitize_links(&[
+            "7.15 复制打开抖音，看看【作者的作品】 https://v.douyin.com/abc123/，打开看视频！".into(),
+            "下载直链（含括号）：https://example.org/movie_(1080p).mp4）！".into(),
+            "磁力资源：magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567。".into(),
+            "电报频道：tg://resolve?domain=TelegramTips&post=298！".into(),
+            "重复链接：https://v.douyin.com/abc123/；以及 http://example.org/pkg[v2].zip。".into(),
+            "javascript:alert('https://evil.example/a')".into(),
+            format!("超长链接：https://example.org/{}", "a".repeat(MAX_LINK_LEN + 10)),
+        ]);
+        assert_eq!(
+            extracted,
+            vec![
+                "https://v.douyin.com/abc123/",
+                "https://example.org/movie_(1080p).mp4",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "tg://resolve?domain=TelegramTips&post=298",
+                "http://example.org/pkg[v2].zip",
+            ]
+        );
+        let many: Vec<String> = (0..50)
+            .map(|i| format!("分享第{i}条：https://example.org/file-{i}.zip。"))
+            .collect();
+        assert_eq!(sanitize_links(&many).len(), MAX_LINKS);
     }
 
     #[tokio::test]

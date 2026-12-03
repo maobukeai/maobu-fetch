@@ -459,24 +459,22 @@ pub(crate) fn merge_probe_credentials(
     (cookie, referer, user_agent)
 }
 
-async fn sync_media_credentials(
-    State(state): State<BridgeState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    authorize(&state, &headers, &body).await?;
-    let req: MediaCredentialSyncRequest =
-        serde_json::from_slice(&body).map_err(|_| (StatusCode::BAD_REQUEST, "参数无效".into()))?;
-
-    let domain = req.domain.trim().to_lowercase();
-    if domain.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "域名不能为空".into()));
+pub(crate) fn is_supported_media_sync_domain(raw_domain: &str) -> bool {
+    if raw_domain.chars().any(char::is_control) {
+        return false;
     }
-
-    let supported = [
+    let domain = raw_domain.trim().to_ascii_lowercase();
+    if domain.is_empty() {
+        return false;
+    }
+    if crate::pan123::is_pan123_host(&domain) || crate::lanzou::is_lanzou_host(&domain) {
+        return true;
+    }
+    const SUPPORTED: &[&str] = &[
         "douyin.com",
         "iesdouyin.com",
         "douyinvod.com",
+        "douyinliving.com",
         "amemv.com",
         "tiktok.com",
         "bilibili.com",
@@ -493,11 +491,41 @@ async fn sync_media_credentials(
         "pan.baidu.com",
         "yun.baidu.com",
         "baidu.com",
+        "xiaohongshu.com",
+        "rednote.com",
+        "redbook.com",
+        "kuaishou.com",
+        "gifshow.com",
+        "chenzhongtech.com",
+        "kwai.com",
+        "ixigua.com",
     ];
-    let is_supported = supported
-        .iter()
-        .any(|&d| domain == d || domain.ends_with(&format!(".{}", d)));
-    if !is_supported {
+    SUPPORTED.iter().any(|&d| {
+        domain == d
+            || domain
+                .strip_suffix(d)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    })
+}
+
+async fn sync_media_credentials(
+    State(state): State<BridgeState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    authorize(&state, &headers, &body).await?;
+    let req: MediaCredentialSyncRequest =
+        serde_json::from_slice(&body).map_err(|_| (StatusCode::BAD_REQUEST, "参数无效".into()))?;
+
+    if req.domain.chars().any(char::is_control) {
+        return Err((StatusCode::BAD_REQUEST, "不支持的媒体域名".into()));
+    }
+    let domain = req.domain.trim().to_lowercase();
+    if domain.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "域名不能为空".into()));
+    }
+
+    if !is_supported_media_sync_domain(&domain) {
         return Err((StatusCode::BAD_REQUEST, "不支持的媒体域名".into()));
     }
 
@@ -952,6 +980,44 @@ mod tests {
         headers.clear();
         headers.insert("USER-AGENT".to_string(), "TestBrowser/1.0".to_string());
         assert!(has_auth_headers(&headers));
+    }
+
+    #[test]
+    fn media_sync_domain_whitelist_covers_pan123_lanzou_xhs_kuaishou_xigua_and_rejects_spoofs() {
+        for domain in [
+            "123pan.com",
+            "123pan.cn",
+            "www.123684.com",
+            "123685.com",
+            "123865.com",
+            "123912.com",
+            "123952.com",
+            "123592.com",
+            "lanzoux.com",
+            "wwx.lanzouy.cn",
+            "ilanzou.com",
+            "xiaohongshu.com",
+            "www.rednote.com",
+            "redbook.com",
+            "kuaishou.com",
+            "m.gifshow.com",
+            "kwai.com",
+            "ixigua.com",
+            "pull.douyinliving.com",
+        ] {
+            assert!(is_supported_media_sync_domain(domain), "rejected {domain}");
+        }
+        for invalid in [
+            "",
+            "example.com",
+            "123pan.com.evil.test",
+            "notlanzou.com",
+            "evil-xiaohongshu.com",
+            "kuaishou.com.evil.test",
+            "ixigua.com\r\n",
+        ] {
+            assert!(!is_supported_media_sync_domain(invalid), "accepted {invalid}");
+        }
     }
 
     #[test]

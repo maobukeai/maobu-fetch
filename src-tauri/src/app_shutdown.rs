@@ -19,6 +19,7 @@ pub(crate) fn handler() -> impl FnMut(&AppHandle, RunEvent) {
 
 async fn shutdown(app: AppHandle, manager: SharedManager,
     started: Arc<AtomicBool>, ready: Arc<AtomicBool>, code: i32) {
+    crate::lan_drop::stop();
     match manager.shutdown_bt().await {
         Ok(()) => {
             ready.store(true, Ordering::Release);

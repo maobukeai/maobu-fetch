@@ -121,6 +121,11 @@ fn validate_range(
     total: u64,
     index: u8,
 ) -> Result<(), String> {
+    if !super::super::http_response::is_identity_content_encoding(response.headers()) {
+        return Err(format!(
+            "{INVALID_RANGE_PREFIX}服务器对分片响应使用了非 identity 内容编码，不能安全校验字节范围"
+        ));
+    }
     if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         return Err(format!(
             "{INVALID_RANGE_PREFIX}服务器返回 HTTP {}，无法安全续传分片 #{}",

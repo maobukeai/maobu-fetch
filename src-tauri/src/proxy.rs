@@ -18,7 +18,7 @@ use crate::secure_storage::decrypt_password;
 use std::time::Instant;
 
 /// 代理测试目标 URL。使用 HTTPS 端点避免明文代理泄露请求内容。
-const PROXY_TEST_URL: &str = "https://api.ipify.org/format=json";
+const PROXY_TEST_URL: &str = "https://api.ipify.org/?format=json";
 /// 代理测试超时（毫秒）。10 秒是网络代理验证的常见阈值。
 const PROXY_TEST_TIMEOUT_SECS: u64 = 10;
 

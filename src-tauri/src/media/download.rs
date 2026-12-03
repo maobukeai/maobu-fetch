@@ -148,7 +148,7 @@ pub(super) async fn download_with_manager(
             build_youtube_extractor_arg(&settings.youtube_po_token, auth.path().is_some()),
         ));
     }
-    let source = crate::media_platforms::normalize_bilibili_video_url(
+    let source = crate::media_platforms::normalize_media_url(
         media.url.as_deref().unwrap_or(&task.url),
     );
     let config = PrivateConfig::create(&private_base, &options, Some(&source)).await?;

@@ -237,7 +237,7 @@ async fn probe_inner(
     // Task 41.3：剥离跟踪参数（utm_* / fbclid / gclid 等白名单），
     // 保留业务必需参数（sign / token / auth / X-Amz-Signature 等）。
     let effective_url =
-        crate::media_platforms::normalize_bilibili_video_url(&strip_tracking_params(&expanded));
+        crate::media_platforms::normalize_media_url(&strip_tracking_params(&expanded));
     if cookie.is_some() && detect_platform(&effective_url) != platform {
         return Err("分享链接已跳转到其他站点，已停止使用原站凭证".into());
     }

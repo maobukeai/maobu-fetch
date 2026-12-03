@@ -503,7 +503,7 @@ async fn probe_endpoint(
                     {
                         (get_resp, true)
                     } else {
-                        return Err(format!("服务器返回错误状态：{status}"));
+                        return Err(format_precheck_status_error(status));
                     }
                 }
             }
@@ -556,12 +556,21 @@ async fn probe_endpoint(
             .await;
         }
 
-        return Err(format!("服务器返回错误状态：{status}"));
+        return Err(format_precheck_status_error(status));
     }
     Err("重定向次数过多".to_string())
 }
 
 /// 发送 GET `Range: bytes=0-0` 请求辅助探测。
+
+fn format_precheck_status_error(status: u16) -> String {
+    match status {
+        401 | 403 => format!("服务器返回错误状态：{status}（下载直链可能已过期或需要登录认证）"),
+        404 | 410 => format!("服务器返回错误状态：{status}（资源不存在或下载直链已失效）"),
+        429 => format!("服务器返回错误状态：{status}（请求过于频繁，请稍后重试）"),
+        _ => format!("服务器返回错误状态：{status}"),
+    }
+}
 async fn send_get_range_probe(
     client: &Client,
     url: &str,
@@ -620,8 +629,7 @@ async fn collect_and_verify_probe(
         .map(|s| s.to_string());
     let content_disposition = resp_headers
         .get(CONTENT_DISPOSITION)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
+        .and_then(header_value_utf8);
 
     let header_accept_ranges = extract_accept_ranges(resp_headers.get(ACCEPT_RANGES));
 
@@ -814,38 +822,140 @@ fn extract_filename_from_url(url: &str) -> Option<String> {
     }
 }
 
-/// 解析 `Content-Disposition` 头中的文件名。
+/// 将 HTTP HeaderValue 按 UTF-8 安全解码为字符串（兼容服务端直接发送原始 UTF-8 中文头值）。
+pub(crate) fn header_value_utf8(value: &reqwest::header::HeaderValue) -> Option<String> {
+    std::str::from_utf8(value.as_bytes())
+        .ok()
+        .map(str::to_owned)
+}
+
+/// 引号感知地按 `;` 拆分 `Content-Disposition` 参数段，避免截断引号内的分号。
+fn split_disposition_params(header: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                parts.push(&header[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if start <= header.len() {
+        parts.push(&header[start..]);
+    }
+    parts
+}
+
+fn unquote_disposition_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return trimmed.to_owned();
+    };
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn decode_rfc2047_utf8(input: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let trimmed = input.trim();
+    let inner = trimmed.strip_prefix("=?")?.strip_suffix("?=")?;
+    let (charset, rest) = inner.split_once('?')?;
+    if !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("utf8") {
+        return None;
+    }
+    let (encoding, payload) = rest.split_once('?')?;
+    if encoding.eq_ignore_ascii_case("b") {
+        let bytes = STANDARD.decode(payload.trim().as_bytes()).ok()?;
+        String::from_utf8(bytes).ok()
+    } else if encoding.eq_ignore_ascii_case("q") {
+        let mut bytes = Vec::with_capacity(payload.len());
+        let raw = payload.as_bytes();
+        let mut i = 0;
+        while i < raw.len() {
+            match raw[i] {
+                b'_' => {
+                    bytes.push(b' ');
+                    i += 1;
+                }
+                b'=' if i + 2 < raw.len() => {
+                    if let (Some(h), Some(l)) = (hex_digit(raw[i + 1]), hex_digit(raw[i + 2])) {
+                        bytes.push((h << 4) | l);
+                        i += 3;
+                    } else {
+                        bytes.push(raw[i]);
+                        i += 1;
+                    }
+                }
+                b => {
+                    bytes.push(b);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(bytes).ok()
+    } else {
+        None
+    }
+}
+
+/// 解析 `Content-Disposition` 头中的文件名（RFC 6266 / RFC 5987 / 原始 UTF-8 / RFC 2047）。
 pub(crate) fn parse_content_disposition_filename(header: &str) -> Option<String> {
-    // RFC 5987: filename*=UTF-8''value
-    for segment in header.split(';') {
-        let trimmed = segment.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("filename*")
-            .and_then(|s| s.strip_prefix('='))
-        {
+    let params = split_disposition_params(header);
+    // RFC 5987: filename*=UTF-8''value（键名大小写不敏感，兼容外层引号与等号空格）
+    for segment in &params {
+        let Some((key, rest)) = segment.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("filename*") {
             if let Some(decoded) = parse_rfc5987_filename(rest) {
-                let sanitized = sanitize_filename(&decoded);
-                if !sanitized.is_empty() {
+                if let Some(sanitized) = sanitize_filename_opt(&decoded) {
                     return Some(sanitized);
                 }
             }
         }
     }
     // 传统：filename="value" 或 filename=value
-    for segment in header.split(';') {
-        let trimmed = segment.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("filename")
-            .and_then(|s| s.strip_prefix('='))
-        {
-            let value = rest.trim().trim_matches('"');
+    for segment in &params {
+        let Some((key, rest)) = segment.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("filename") {
+            let unquoted = unquote_disposition_value(rest);
+            let value = unquoted.trim();
             if !value.is_empty() {
-                let decoded = if value.contains('%') {
-                    percent_decode_str(value)
-                } else {
-                    value.to_string()
-                };
-                return Some(sanitize_filename(&decoded));
+                let decoded = decode_rfc2047_utf8(value).unwrap_or_else(|| {
+                    if value.contains('%') {
+                        percent_decode_str(value)
+                    } else {
+                        value.to_string()
+                    }
+                });
+                if let Some(sanitized) = sanitize_filename_opt(&decoded) {
+                    return Some(sanitized);
+                }
             }
         }
     }
@@ -854,12 +964,14 @@ pub(crate) fn parse_content_disposition_filename(header: &str) -> Option<String>
 
 /// 解析 RFC 5987 编码：`charset'language'value`。
 fn parse_rfc5987_filename(value: &str) -> Option<String> {
-    let parts: Vec<&str> = value.splitn(3, '\'').collect();
+    let cleaned = value.trim().trim_matches('"').trim();
+    let parts: Vec<&str> = cleaned.splitn(3, '\'').collect();
     if parts.len() != 3 {
         return None;
     }
-    let charset = parts[0].to_ascii_lowercase();
-    let bytes = percent_decode_bytes(parts[2]);
+    let charset = parts[0].trim().to_ascii_lowercase();
+    let encoded = parts[2].trim().trim_matches('"');
+    let bytes = percent_decode_bytes(encoded);
     match charset.as_str() {
         "iso-8859-1" => Some(bytes.iter().map(|&b| b as char).collect()),
         _ => Some(String::from_utf8_lossy(&bytes).to_string()),
@@ -901,8 +1013,7 @@ fn hex_digit(b: u8) -> Option<u8> {
     }
 }
 
-/// 清理文件名：去除路径分隔符等危险字符，剥离首尾空白与点。
-fn sanitize_filename(name: &str) -> String {
+fn sanitize_filename_opt(name: &str) -> Option<String> {
     let sanitized: String = name
         .chars()
         .map(|c| match c {
@@ -912,10 +1023,15 @@ fn sanitize_filename(name: &str) -> String {
         .collect();
     let trimmed = sanitized.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() {
-        "download".to_string()
+        None
     } else {
-        trimmed.to_string()
+        Some(trimmed.to_string())
     }
+}
+
+/// 清理文件名：去除路径分隔符等危险字符，剥离首尾空白与点。
+fn sanitize_filename(name: &str) -> String {
+    sanitize_filename_opt(name).unwrap_or_else(|| "download".to_string())
 }
 
 /// 计算建议连接数（仅返回 1/2/4/8/16/32）。
@@ -1361,6 +1477,55 @@ mod tests {
         let result = parse_content_disposition_filename(header).unwrap();
         assert!(!result.contains('\\'));
         assert!(!result.contains('/'));
+    }
+
+    #[test]
+    fn content_disposition_handles_case_spaces_quotes_semicolon_raw_utf8_and_rfc2047() {
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; FILENAME* = \"UTF-8''%E4%B8%AD%E6%96%87%20%E6%B5%8B%E8%AF%95.zip\""
+            ),
+            Some("中文 测试.zip".to_string())
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; Filename = \"part1;part2.mp4\""),
+            Some("part1;part2.mp4".to_string())
+        );
+        // RFC 2047 UTF-8 Base64: "测试.zip" -> 5rWL6K+VLnppcA==
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename=\"=?UTF-8?B?5rWL6K+VLnppcA==?=\""
+            ),
+            Some("测试.zip".to_string())
+        );
+        // 原始 UTF-8 字节头值不能被 HeaderValue::to_str() 静默丢弃
+        let raw_utf8 = reqwest::header::HeaderValue::from_bytes(
+            "attachment; filename=\"原始中文.zip\"".as_bytes(),
+        )
+        .unwrap();
+        assert!(raw_utf8.to_str().is_err());
+        let decoded = header_value_utf8(&raw_utf8).unwrap();
+        assert_eq!(
+            parse_content_disposition_filename(&decoded),
+            Some("原始中文.zip".to_string())
+        );
+        // 空文件名或纯点号必须返回 None，允许回退到 URL 文件名
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"\""),
+            None
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"...\""),
+            None
+        );
+        assert_eq!(
+            determine_filename(
+                None,
+                Some("attachment; filename=\"\""),
+                "https://example.com/fallback.zip",
+            ),
+            "fallback.zip"
+        );
     }
 
     // ---- percent-decode ----

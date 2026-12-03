@@ -153,11 +153,11 @@ fn specific_page(input: &str, site: Site) -> bool {
             ]
             .contains(&host) =>
         {
-            (matches!(path.as_slice(), ["video" | "note", id] if digits(id,10)))
-                || (matches!(path.as_slice(), ["share", "video", id] if digits(id,10)))
+            (matches!(path.as_slice(), ["video" | "note" | "slides", id] if digits(id,10)))
+                || (matches!(path.as_slice(), ["share", "video" | "note" | "slides", id] if digits(id,10)))
                 || (matches!(url.path(), "/" | "/discover" | "/discover/")
                     && url.query_pairs().any(|(key, value)| {
-                        matches!(key.as_ref(), "modal_id" | "aweme_id" | "item_id")
+                        matches!(key.as_ref(), "modal_id" | "aweme_id" | "item_id" | "vid")
                             && digits(&value, 10)
                     }))
         }

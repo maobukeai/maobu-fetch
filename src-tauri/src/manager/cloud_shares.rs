@@ -57,10 +57,7 @@ pub(super) fn is_raw_share_url(raw: &str) -> bool {
         return share_path;
     }
     let canonical = host.strip_prefix("www.").unwrap_or(&host);
-    if matches!(
-        canonical,
-        "123pan.com" | "123pan.cn" | "123684.com" | "123865.com" | "123952.com"
-    ) {
+    if crate::pan123::PAN123_DOMAINS.contains(&canonical) {
         return share_path;
     }
     if host.ends_with(".share.123pan.cn") {
@@ -74,12 +71,14 @@ pub(super) fn is_raw_share_url(raw: &str) -> bool {
         )
     {
         let root = labels[labels.len() - 2];
-        let family = root
-            .strip_prefix("lanzou")
-            .or_else(|| root.strip_prefix("lanzo"));
-        if family.is_some_and(|suffix| {
-            suffix.len() <= 1 && suffix.bytes().all(|byte| byte.is_ascii_alphabetic())
-        }) {
+        let is_lanzou_root = root == "ilanzou"
+            || root
+                .strip_prefix("lanzou")
+                .or_else(|| root.strip_prefix("lanzo"))
+                .is_some_and(|suffix| {
+                    suffix.len() <= 1 && suffix.bytes().all(|byte| byte.is_ascii_alphabetic())
+                });
+        if is_lanzou_root {
             return (pieces.len() == 1 && identifier(pieces[0]))
                 || (pieces.len() == 2
                     && matches!(pieces[0], "u" | "tp" | "b")
@@ -127,10 +126,15 @@ mod tests {
             "https://www.123pan.com/s/synthetic",
             "https://123pan.cn/s/synthetic",
             "https://123684.com/s/synthetic",
+            "https://www.123685.com/s/synthetic",
             "https://www.123865.com/s/synthetic",
+            "https://123912.com/s/synthetic",
             "https://123952.com/s/synthetic",
+            "https://123592.com/s/synthetic",
             "https://test.share.123pan.cn/123pan/synthetic",
             "https://wwabc.lanzouq.com/synthetic",
+            "https://www.ilanzou.com/synthetic",
+            "https://wwx.lanzox.cn/synthetic",
             "https://lanzoux.com/b/synthetic",
             "https://lanzoui.com/u/synthetic",
         ] {

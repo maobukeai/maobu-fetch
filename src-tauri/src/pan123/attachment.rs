@@ -153,7 +153,7 @@ fn is_file_response(response: &Response, expected: u64) -> bool {
     let attachment = response
         .headers()
         .get(CONTENT_DISPOSITION)
-        .and_then(|value| value.to_str().ok())
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
         .and_then(|value| value.split(';').next())
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("attachment"));
     if !attachment {

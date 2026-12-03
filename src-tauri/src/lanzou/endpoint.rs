@@ -72,7 +72,7 @@ pub(super) async fn file_response(
         let attachment = response
             .headers()
             .get(reqwest::header::CONTENT_DISPOSITION)
-            .and_then(|v| v.to_str().ok())
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
             .is_some_and(|v| {
                 v.split(';')
                     .next()

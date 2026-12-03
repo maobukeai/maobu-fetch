@@ -119,18 +119,34 @@ pub fn parse_lanzou_url(raw: &str) -> Option<ParsedLanzouUrl> {
     })
 }
 
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 pub fn is_lanzou_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     let mut labels = host.rsplit('.');
-    let Some("com") = labels.next() else {
+    let Some("com" | "cn" | "net") = labels.next() else {
         return false;
     };
     let Some(label) = labels.next() else {
         return false;
     };
-    label.strip_prefix("lanzou").is_some_and(|suffix| {
-        suffix.is_empty() || suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase()
-    })
+    let matched_root = label == "ilanzou"
+        || label
+            .strip_prefix("lanzou")
+            .or_else(|| label.strip_prefix("lanzo"))
+            .is_some_and(|suffix| {
+                suffix.is_empty()
+                    || (suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase())
+            });
+    matched_root && labels.all(is_valid_dns_label)
 }
 
 pub(crate) fn share_host(input: &str) -> Option<String> {
@@ -608,13 +624,40 @@ mod tests {
             confirm_share_page("<script>document.cookie='acw_sc__v2=example';</script>").is_err()
         );
         assert!(confirm_share_page("<iframe src='/fn'></iframe>").is_ok());
+        for valid in [
+            "https://ilanzou.com/b0abc123",
+            "https://www.ilanzou.com/i123456",
+            "https://wwa.ilanzou.cn/b0abc123",
+            "https://ilanzou.net/i123456",
+            "https://lanzo.com/i123456",
+            "https://wwx.lanzox.com/i123456",
+            "https://wwx.lanzoy.cn/i123456",
+            "https://lanzoi.net/i123456",
+            "https://wwx.lanzouq.cn/i123456",
+            "https://www.lanzoui.net/u/demo",
+        ] {
+            assert!(parse_lanzou_url(valid).is_some(), "missed {valid}");
+            assert_eq!(
+                crate::media_platforms::detect_platform(valid),
+                crate::media_platforms::MediaPlatform::Lanzou,
+                "platform mismatch for {valid}"
+            );
+        }
         for link in [
             "https://lanzoux.com.example.org/id",
             "https://notlanzou.com/id",
+            "https://lanzouxx.com/id",
+            "https://lanzou1.com/id",
+            "https://ilanzoux.com/id",
+            "https://evil-ilanzou.com/id",
+            "https://lanzoux.evil.com/id",
             "https://user@www.lanzouq.com/id",
             "https://www.lanzouq.com:8080/id",
         ] {
-            assert!(parse_lanzou_url(link).is_none());
+            assert!(parse_lanzou_url(link).is_none(), "accepted {link}");
+        }
+        for bad_host in [".lanzoux.com", "a..lanzoux.com", "-bad.lanzoux.com", "lanzoux.com."] {
+            assert!(!is_lanzou_host(bad_host), "accepted bad host {bad_host}");
         }
     }
 
