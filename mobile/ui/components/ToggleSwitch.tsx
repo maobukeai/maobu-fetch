@@ -32,6 +32,7 @@ export function ToggleSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel || label}
+      data-checked={checked ? "true" : "false"}
       disabled={disabled}
       className={"mbSwitch" + (checked ? " isOn" : "") + (!label && className ? ` ${className}` : "")}
       onClick={e => {
@@ -49,6 +50,7 @@ export function ToggleSwitch({
 
   return (
     <div
+      data-checked={checked ? "true" : "false"}
       className={"mbToggleRow" + (disabled ? " isDisabled" : "") + (className ? ` ${className}` : "")}
       onClick={() => { if (!disabled) onChange(!checked); }}
     >

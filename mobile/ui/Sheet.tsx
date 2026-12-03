@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useMobileText } from "./locale";
 import "./components/ui-primitives.css";
@@ -16,8 +16,13 @@ export interface SheetProps {
 }
 
 const EXIT_MS = 160;
+const DIALOG_EXIT_MS = 140;
 const DISMISS_DRAG_PX = 84;
 const DISMISS_VELOCITY = 0.65;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
 
 export function Sheet({
   title,
@@ -32,6 +37,7 @@ export function Sheet({
 }: SheetProps) {
   const text = useMobileText();
   const id = useId();
+  const isDialog = variant === "dialog";
   const content = useRef<HTMLElement>(null);
   const closeTimer = useRef(0);
   const closingRef = useRef(false);
@@ -45,13 +51,17 @@ export function Sheet({
   const requestClose = useCallback(() => {
     if (!dismissible || closingRef.current) return;
     closingRef.current = true;
-    setClosing(true);
     setDragY(0);
     setDragging(false);
+    if (prefersReducedMotion()) {
+      close();
+      return;
+    }
+    setClosing(true);
     closeTimer.current = window.setTimeout(() => {
       close();
-    }, EXIT_MS);
-  }, [close, dismissible]);
+    }, isDialog ? DIALOG_EXIT_MS : EXIT_MS);
+  }, [close, dismissible, isDialog]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -77,7 +87,7 @@ export function Sheet({
     if (dragStartY.current === null) return;
     const dy = e.clientY - dragStartY.current;
     if (dy >= 0) setDragY(dy);
-    else setDragY(Math.max(-18, dy * 0.18));
+    else setDragY(-18 * (1 - Math.exp(dy / 70)));
   }
 
   function onHandleUp(e: PointerEvent<HTMLDivElement>) {
@@ -94,13 +104,15 @@ export function Sheet({
     }
   }
 
-  const isDialog = variant === "dialog";
   const state = closing ? "closing" : entered ? "open" : "entering";
+  const dragRatio = !isDialog && dragging && dragY > 0 ? Math.min(1, dragY / 240) : 0;
+  const veilStyle = dragRatio > 0 ? ({ "--mb-drag-ratio": dragRatio.toFixed(3) } as CSSProperties) : undefined;
 
   return (
     <div
-      className={"veil" + (isDialog ? " veilDialog" : "")}
+      className={"veil" + (isDialog ? " veilDialog" : "") + (dragging ? " isDragging" : "")}
       data-state={state}
+      style={veilStyle}
       onMouseDown={e => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <section
@@ -116,7 +128,7 @@ export function Sheet({
           if (e.key === "Escape") { requestClose(); return; }
           if (e.key !== "Tab") return;
           const nodes = Array.from(content.current!.querySelectorAll<HTMLElement>(
-            "button:not(:disabled),input:not(:disabled),textarea,select,summary,[tabindex='0']"
+            "button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,[tabindex='0']"
           ));
           if (!nodes.length) return;
           const end = e.shiftKey ? nodes[0] : nodes[nodes.length - 1];

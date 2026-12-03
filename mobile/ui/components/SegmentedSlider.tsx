@@ -39,7 +39,7 @@ export function SegmentedSlider<T extends string = string>({
 }: SegmentedSliderProps<T>) {
   const railRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const hasAnimated = useRef(false);
+  const [isAnimated, setIsAnimated] = useState(false);
   const [thumb, setThumb] = useState<ThumbBox>({ left: 0, width: 0, ready: false });
 
   const measure = useCallback(() => {
@@ -57,11 +57,13 @@ export function SegmentedSlider<T extends string = string>({
 
   useLayoutEffect(() => {
     measure();
-    if (!hasAnimated.current) {
-      const raf = requestAnimationFrame(() => { hasAnimated.current = true; });
-      return () => cancelAnimationFrame(raf);
-    }
   }, [measure, options.length]);
+
+  useEffect(() => {
+    if (!thumb.ready || isAnimated) return;
+    const raf = requestAnimationFrame(() => setIsAnimated(true));
+    return () => cancelAnimationFrame(raf);
+  }, [thumb.ready, isAnimated]);
 
   useEffect(() => {
     const rail = railRef.current;
@@ -73,13 +75,14 @@ export function SegmentedSlider<T extends string = string>({
   }, [measure, options]);
 
   const itemRole = role === "radiogroup" ? "radio" : "tab";
+  const enabledOptions = options.filter(opt => !opt.disabled);
 
   return (
     <div
       ref={railRef}
       role={role}
       aria-label={ariaLabel}
-      className={`mbSeg mbSeg-${variant} mbSeg-${size}${hasAnimated.current ? " isAnimated" : ""}${className ? ` ${className}` : ""}`}
+      className={`mbSeg mbSeg-${variant} mbSeg-${size}${isAnimated ? " isAnimated" : ""}${className ? ` ${className}` : ""}`}
     >
       {thumb.ready && (
         <span className="mbSegThumbRail" aria-hidden="true">
@@ -110,6 +113,19 @@ export function SegmentedSlider<T extends string = string>({
             disabled={opt.disabled}
             className={"mbSegBtn" + (selected ? " isActive" : "")}
             onClick={() => { if (!opt.disabled) onChange(opt.value); }}
+            onKeyDown={e => {
+              if (!enabledOptions.length) return;
+              const idx = enabledOptions.findIndex(item => item.value === opt.value);
+              if (idx < 0) return;
+              const next = e.key === "Home" ? enabledOptions[0]
+                : e.key === "End" ? enabledOptions[enabledOptions.length - 1]
+                : e.key === "ArrowLeft" ? enabledOptions[(idx + enabledOptions.length - 1) % enabledOptions.length]
+                : e.key === "ArrowRight" ? enabledOptions[(idx + 1) % enabledOptions.length] : null;
+              if (!next) return;
+              e.preventDefault();
+              onChange(next.value);
+              itemRefs.current.get(next.value)?.focus();
+            }}
           >
             {opt.icon && <span className="mbSegIcon" aria-hidden="true">{opt.icon}</span>}
             <span className="mbSegLabel">{opt.label}</span>

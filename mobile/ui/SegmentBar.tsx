@@ -45,13 +45,14 @@ function describeSegment(segment: DownloadSegment, active: boolean, reading?: Co
   const total = Math.max(0, segment.end_byte - segment.start_byte + 1);
   const sample = reading?.start_offset === segment.start_byte && reading.total_bytes === total ? reading : undefined;
   const done = Math.min(total, Math.max(0, segment.downloaded_bytes, sample?.downloaded_bytes ?? 0));
+  const widthPercent = total > 0 ? Math.min(100, Number(((done * 100) / total).toFixed(1))) : 0;
   const percent = total > 0 ? Math.round((done * 100) / total) : 0;
   const state: SegmentState = segment.status === "completed" || (total > 0 && done >= total) ? "completed"
     : segment.status === "failed" ? "failed"
     : sample?.state ?? (!active || segment.status === "paused" ? "paused"
       : segment.status === "downloading" ? "downloading" : "pending");
   return {
-    index: segment.index, done, total, percent, state,
+    index: segment.index, done, total, percent, widthPercent, state,
     speed: state === "downloading" ? sample?.speed : undefined,
     retries: sample?.retry_count ?? 0,
   };
@@ -80,7 +81,7 @@ export function SegmentBar({ task }: { task: DownloadTask }) {
     <div className="segStrip" role="img" aria-label={detailText("segment.chart", { total: items.length, completed: completedCount })}>
       {items.map(seg => <span key={seg.index} className={`segCell seg-${seg.state}`}
         style={{ flexGrow: Math.max(1, seg.total) }}>
-        <i style={{ width: `${seg.percent}%` }} />
+        <i style={{ width: `${seg.widthPercent}%` }} />
       </span>)}
     </div>
     <details className="segDetails">
@@ -91,7 +92,7 @@ export function SegmentBar({ task }: { task: DownloadTask }) {
           <span>{detailText(`segment.${seg.state}`)}</span>
           <small className="segBytes">{bytes(seg.done)} / {bytes(seg.total)} · {seg.percent}%</small>
         </div>
-        <span className="segMini" aria-hidden="true"><i className={`seg-${seg.state}`} style={{ width: `${seg.percent}%` }} /></span>
+        <span className="segMini" aria-hidden="true"><i className={`seg-${seg.state}`} style={{ width: `${seg.widthPercent}%` }} /></span>
         {(seg.speed !== undefined || seg.retries > 0) && <small className="segMeta">
           {seg.speed !== undefined && <span>{detailText("segment.rate", { rate: bytes(seg.speed) })}</span>}
           {seg.retries > 0 && <span>{detailText("segment.retries", { count: seg.retries })}</span>}

@@ -45,21 +45,25 @@ export function ActionMenu({ title, subtitle, groups, close }: ActionMenuProps) 
             <section key={group.title || gi} className="mbActionGroup" aria-label={group.title || text("quickActions")}>
               {isQuickStrip ? (
                 <div className="mbActionQuickGrid">
-                  {group.items.map(item => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={item.disabled}
-                      className={"mbActionItem mbActionTile" + (item.danger ? " isDanger" : "")}
-                      onClick={() => {
-                        close();
-                        item.onSelect();
-                      }}
-                    >
-                      {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
-                      <strong>{item.label}</strong>
-                    </button>
-                  ))}
+                  {group.items.map((item, idx) => {
+                    const isWide = group.items.length >= 3 && group.items.length % 2 === 1 && idx === group.items.length - 1;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={item.disabled}
+                        title={item.hint}
+                        className={"mbActionItem mbActionTile" + (isWide ? " isWide" : "") + (item.danger ? " isDanger" : "")}
+                        onClick={() => {
+                          close();
+                          item.onSelect();
+                        }}
+                      >
+                        {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
+                        <strong>{item.label}</strong>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
                 <>
@@ -70,6 +74,7 @@ export function ActionMenu({ title, subtitle, groups, close }: ActionMenuProps) 
                         key={item.id}
                         type="button"
                         disabled={item.disabled}
+                        title={item.hint}
                         className={"mbActionItem" + (item.danger ? " isDanger" : "")}
                         onClick={() => {
                           close();

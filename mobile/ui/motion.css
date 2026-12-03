@@ -1,0 +1,245 @@
+/* Maobu Fetch Mobile — 60fps GPU-Composited Motion System & Visual Elevation Tokens */
+/* Rules: GPU-composited transform/opacity + smooth progress width only; full reduced-motion fallback. */
+
+:root {
+  /* Unified Spring & Snappy Easing Curves */
+  --mb-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-ease-snappy: cubic-bezier(0.32, 0.72, 0, 1);
+  --mb-ease-pop: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --mb-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Motion Durations */
+  --mb-dur-press: 130ms;
+  --mb-dur-fast: 150ms;
+  --mb-dur-base: 180ms;
+  --mb-dur-enter: 200ms;
+  --mb-dur-sheet: 260ms;
+  --mb-dur-progress: 260ms;
+
+  /* Refined Fluent Focus & Surface Elevation Tokens (Light) */
+  --mb-focus-ring: 0 0 0 3px var(--blueSoft);
+  --mb-surface-border: rgba(15, 23, 42, 0.08);
+  --mb-elev-subtle: 0 1px 2px rgba(15, 23, 42, 0.045), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --mb-elev-float: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --mb-toast-bg: #1b2028;
+  --mb-toast-ink: #f8fafc;
+  --mb-toast-border: rgba(255, 255, 255, 0.12);
+  --mb-toast-shadow: 0 10px 28px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.12);
+  --mb-savebar-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06);
+  --mb-shimmer-color: rgba(255, 255, 255, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mb-surface-border: rgba(255, 255, 255, 0.09);
+    --mb-elev-subtle: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+    --mb-elev-float: 0 12px 34px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.3);
+    --mb-toast-bg: #edf2f7;
+    --mb-toast-ink: #12161d;
+    --mb-toast-border: rgba(255, 255, 255, 0.22);
+    --mb-toast-shadow: 0 10px 30px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --mb-savebar-shadow: 0 -4px 14px rgba(0, 0, 0, 0.38);
+    --mb-shimmer-color: rgba(255, 255, 255, 0.34);
+  }
+}
+
+:root[data-theme="dark"] {
+  --mb-surface-border: rgba(255, 255, 255, 0.09);
+  --mb-elev-subtle: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  --mb-elev-float: 0 12px 34px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.3);
+  --mb-toast-bg: #edf2f7;
+  --mb-toast-ink: #12161d;
+  --mb-toast-border: rgba(255, 255, 255, 0.22);
+  --mb-toast-shadow: 0 10px 30px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --mb-savebar-shadow: 0 -4px 14px rgba(0, 0, 0, 0.38);
+  --mb-shimmer-color: rgba(255, 255, 255, 0.34);
+}
+
+/* GPU-Composited Keyframes */
+@keyframes mbFadeLift {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mbSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mbFoldReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mbToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes mbNavPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.13) translate3d(0, -1px, 0);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes mbProgressShimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+}
+
+/* Reusable Motion Utilities (safe backwards fill-mode avoids persistent containing blocks) */
+.mbFadeLift {
+  animation: mbFadeLift 180ms var(--mb-ease-spring) backwards;
+}
+
+.mbSlideIn {
+  animation: mbSlideIn 190ms var(--mb-ease-snappy) backwards;
+}
+
+.mbFoldContent {
+  animation: mbFoldReveal 170ms var(--mb-ease-spring) backwards;
+}
+
+.mbPressScale {
+  transition: transform var(--mb-dur-press) var(--mb-ease-snappy);
+}
+.mbPressScale:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+.mbPressSnappy {
+  transition: transform var(--mb-dur-press) var(--mb-ease-snappy);
+}
+.mbPressSnappy:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* Tab & SubPage Transitions */
+.mainTabPanel,
+.mainPane {
+  animation: mbFadeLift 170ms var(--mb-ease-spring) backwards;
+}
+
+.subPage {
+  animation: mbSlideIn 190ms var(--mb-ease-snappy) backwards;
+}
+
+/* Details Fold Content Reveal */
+details.settingsFold[open] > *:not(summary) {
+  animation: mbFoldReveal 170ms var(--mb-ease-spring) backwards;
+}
+
+/* Smooth Progress Bars + Restrained Active Shimmer */
+.progress i,
+.segCell i,
+.segMini i,
+.settingsStorageBar i,
+.schedBarFill {
+  transition: width var(--mb-dur-progress) ease-out, background-color 200ms ease;
+}
+
+.progress.isActive i {
+  position: relative;
+  overflow: hidden;
+}
+
+.progress.isActive i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, var(--mb-shimmer-color) 50%, transparent 100%);
+  transform: translate3d(-100%, 0, 0);
+  animation: mbProgressShimmer 1.85s var(--mb-ease-out) infinite;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* BottomNav Active Icon Micro-Pop */
+.bottomNav.isAnimated .navItem.active .navIcon svg {
+  animation: mbNavPop 240ms var(--mb-ease-pop);
+}
+
+/* Complete Reduced-Motion Downgrade */
+@media (prefers-reduced-motion: reduce) {
+  .mainTabPanel,
+  .mainPane,
+  .subPage,
+  .mbFadeLift,
+  .mbSlideIn,
+  .mbFoldContent,
+  details.settingsFold[open] > *:not(summary),
+  .toast,
+  .spin,
+  .bottomNav.isAnimated .navItem.active .navIcon svg {
+    animation: none !important;
+  }
+
+  .progress i,
+  .segCell i,
+  .segMini i,
+  .settingsStorageBar i,
+  .schedBarFill,
+  .navSlider,
+  .navItem,
+  .taskRow,
+  .settingsToolTile,
+  .settingsNavRow,
+  .settingsFold summary::after,
+  .settingsFold > summary[data-summary]::before,
+  .mbPressScale,
+  .mbPressSnappy,
+  .mbActionItem,
+  button,
+  .field input,
+  .field textarea,
+  .field select {
+    transition: none !important;
+  }
+
+  .progress.isActive i::after {
+    animation: none !important;
+    display: none !important;
+  }
+}

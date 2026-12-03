@@ -22,7 +22,7 @@ export function BottomNav({
   const navRef = useRef<HTMLElement>(null);
   const buttonRefs = useRef(new Map<MainTab, HTMLButtonElement>());
   const iconRefs = useRef<Map<MainTab, HTMLSpanElement>>(new Map());
-  const animated = useRef(false);
+  const [isAnimated, setIsAnimated] = useState(false);
   const [slider, setSlider] = useState({ left: 0, width: 0, top: 0, ready: false });
 
   const items: Array<{ id: MainTab; label: string; aria: string; Icon: typeof ArrowDownToLine; badge?: number }> = [
@@ -47,11 +47,13 @@ export function BottomNav({
 
   useLayoutEffect(() => {
     measure();
-    if (!animated.current) {
-      const raf = requestAnimationFrame(() => { animated.current = true; });
-      return () => cancelAnimationFrame(raf);
-    }
   }, [measure, text]);
+
+  useEffect(() => {
+    if (!slider.ready || isAnimated) return;
+    const raf = requestAnimationFrame(() => setIsAnimated(true));
+    return () => cancelAnimationFrame(raf);
+  }, [slider.ready, isAnimated]);
 
   useEffect(() => {
     const nav = navRef.current;
@@ -62,7 +64,7 @@ export function BottomNav({
   }, [measure]);
 
   return (
-    <nav ref={navRef} className={"bottomNav" + (animated.current ? " isAnimated" : "")} role="tablist" aria-label={text("nav.main")}>
+    <nav ref={navRef} className={"bottomNav" + (isAnimated ? " isAnimated" : "")} role="tablist" aria-label={text("nav.main")}>
       {slider.ready && (
         <span
           className="navSlider"
@@ -109,7 +111,7 @@ export function BottomNav({
                 else iconRefs.current.delete(id);
               }}
             >
-              <Icon />
+              <Icon strokeWidth={selected ? 2.2 : 1.85} />
               {badge !== undefined && <em className="navBadge num">{badge > 99 ? "99+" : badge}</em>}
             </span>
             <span className="navLabel">{label}</span>
