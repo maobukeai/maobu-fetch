@@ -129,6 +129,7 @@
     "failed": "Failed",
     "history": "History",
     "historyArchive": "History Archive",
+    "mediaGallery": "Media Gallery",
     "video": "Video",
     "audio": "Audio",
     "images": "Images",
@@ -169,7 +170,10 @@
     "lanDrop": "LAN Link Drop (PC <-> Phone)",
     "lanDropAria": "LAN Link Drop",
     "sendToPhone": "Send to Phone",
-    "sendToPhoneTitle": "Send to Phone (LAN Drop)"
+    "sendToPhoneTitle": "Send to Phone (LAN Drop)",
+    "switchToGallery": "Switch to Media Gallery",
+    "switchToList": "Switch to Task List",
+    "viewModeToggleAria": "Toggle list and media gallery view"
   },
   "table": {
     "sortedAsc": "{label}, ascending",
@@ -1156,5 +1160,35 @@
     "priorityHigh": "High",
     "priorityNormal": "Normal",
     "priorityLow": "Low"
+  },
+  "mediaGallery": {
+    "filterAll": "All Media",
+    "filterVideo": "Video",
+    "filterImage": "Images",
+    "filterAudio": "Audio",
+    "sortLabel": "Sort",
+    "sortNewest": "Newest",
+    "sortName": "Name",
+    "sortSize": "Size",
+    "summary": "{count} items · {size} total",
+    "actionPlay": "Play",
+    "actionView": "View",
+    "actionOpen": "Open",
+    "actionOpenFolder": "Open Folder",
+    "actionDetails": "Details",
+    "actionSendToPhone": "Send to Phone",
+    "badgeVideo": "Video",
+    "badgeImage": "Image",
+    "badgeAudio": "Audio",
+    "localSource": "Local file",
+    "emptyTitle": "No completed media files yet",
+    "emptyDesc": "Completed videos, images, and audio files appear here for quick preview, playback, and folder access.",
+    "emptyFilteredTitle": "No matching media files",
+    "emptyFilteredDesc": "Try clearing the search query or switching the media type filter.",
+    "clearFilters": "Clear Filters",
+    "backToAllTasks": "Back to All Tasks",
+    "gridAria": "Completed media gallery",
+    "kindFilterAria": "Filter by media type",
+    "sortAria": "Sort media items"
   }
 }

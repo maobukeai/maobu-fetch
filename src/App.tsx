@@ -24,6 +24,9 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Images,
+  LayoutGrid,
+  List,
   ListFilter,
   LoaderCircle,
   PanelRightClose,
@@ -132,6 +135,14 @@ import {
   TASK_PRIORITY_PRESETS,
 } from "./priority";
 import { CommandPalette } from "./components/workspace/CommandPalette";
+import { MediaGalleryView } from "./components/workspace/MediaGalleryView";
+import {
+  buildTaskFilePath,
+  classifyGalleryMediaKind,
+  computeTopDomains,
+  filterAndSortGalleryItems,
+  type GalleryKindFilter,
+} from "./components/workspace/media-gallery-model";
 import { QuickSpeedPopover } from "./components/workspace/QuickSpeedPopover";
 import { WorkspaceInsightsModal } from "./components/workspace/WorkspaceInsightsModal";
 import {
@@ -139,6 +150,15 @@ import {
   SETTINGS_TARGET_SECTION_KEY,
 } from "./components/workspace/workspace-hub-model";
 import "./styles/workspace-hub.css";
+import "./styles/media-gallery.css";
+
+const GALLERY_COMPATIBLE_FILTERS: readonly FilterKey[] = [
+  "all",
+  "completed",
+  "video",
+  "images",
+  "audio",
+];
 
 const defaults: AppSettings = {
   download_dir: "",
@@ -304,7 +324,8 @@ export default function App() {
   }, [settings.language]);
 
   const [historyDate, setHistoryDate] = useState(defaultHistoryDateRange);
-  const [view, setView] = useState<"main" | "history">("main");
+  const [view, setView] = useState<"main" | "history" | "gallery">("main");
+  const [galleryKind, setGalleryKind] = useState<GalleryKindFilter>("all");
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     TaskStatus | "all"
   >("all");
@@ -1122,7 +1143,22 @@ export default function App() {
     historyTaskIdsRef.current = new Set(partitioned.historyTasks.map((task) => task.id));
   }, [partitioned]);
 
+  const topDomains = useMemo(() => computeTopDomains(tasks), [tasks]);
+  void topDomains;
+  const completedMediaCount = useMemo(
+    () =>
+      tasks.filter((task) => classifyGalleryMediaKind(task) !== null).length,
+    [tasks]
+  );
+
   const visible = useMemo(() => {
+    if (view === "gallery") {
+      return filterAndSortGalleryItems(tasks, {
+        kind: galleryKind,
+        sort: "newest",
+        query: search,
+      }).map((item) => item.task);
+    }
     const source =
       view === "history" ? partitioned.historyTasks : partitioned.mainTasks;
     const query = search.toLowerCase();
@@ -1172,8 +1208,10 @@ export default function App() {
         return sort.desc ? -result : result;
       });
   }, [
+    tasks,
     partitioned,
     view,
+    galleryKind,
     filter,
     historyDate,
     search,
@@ -1258,6 +1296,49 @@ export default function App() {
     setToast({ text, kind }), []);
   notifyRef.current = notify;
   refreshRef.current = refresh;
+
+  const openTaskMediaOrFile = useCallback(
+    (task: DownloadTask) => {
+      if (
+        task.status === "completed" ||
+        (task.task_kind === "bt" && task.downloaded_bytes > 0)
+      ) {
+        const fullPath = buildTaskFilePath(task);
+        const useBuiltin = settings.open_file_action !== "system";
+        const mediaKind = classifyGalleryMediaKind(task);
+        if (
+          useBuiltin &&
+          (isVideoFile(task.file_name) ||
+            mediaKind === "video" ||
+            mediaKind === "audio")
+        ) {
+          void api
+            .openMediaPlayer(fullPath, task.file_name)
+            .catch(() =>
+              api
+                .openFile(task.id)
+                .catch((error) => notify(String(error), "error"))
+            );
+        } else if (
+          useBuiltin &&
+          (isImageFile(task.file_name) || mediaKind === "image")
+        ) {
+          void api
+            .openImageViewer(fullPath, task.file_name)
+            .catch(() =>
+              api
+                .openFile(task.id)
+                .catch((error) => notify(String(error), "error"))
+            );
+        } else {
+          void api
+            .openFile(task.id)
+            .catch((error) => notify(String(error), "error"));
+        }
+      }
+    },
+    [settings.open_file_action, notify]
+  );
 
   const updateSettingsQuick = useCallback(
     async (patch: Partial<AppSettings>, successMessage: string) => {
@@ -1966,12 +2047,38 @@ export default function App() {
     );
 
   const sectionTitle =
-    view === "history"
+    view === "gallery"
+      ? t("nav.mediaGallery")
+      : view === "history"
       ? t("nav.history")
       : ([...getNav(), ...getCategories()].find(
           ([key]) => key === filter
         )?.[1] ?? t("nav.allTasks"));
-  const showCompletedAt = view === "history" || filter === "completed";
+  const showCompletedAt =
+    view === "history" || (view === "main" && filter === "completed");
+  const canToggleGalleryView =
+    view === "gallery" ||
+    (view === "main" && GALLERY_COMPATIBLE_FILTERS.includes(filter));
+  const toggleGalleryView = () => {
+    if (view === "gallery") {
+      setView("main");
+      setSelected(new Set());
+      setPrimaryTaskId(undefined);
+      return;
+    }
+    const nextKind: GalleryKindFilter =
+      filter === "video"
+        ? "video"
+        : filter === "images"
+        ? "image"
+        : filter === "audio"
+        ? "audio"
+        : "all";
+    setGalleryKind(nextKind);
+    setView("gallery");
+    setSelected(new Set());
+    setPrimaryTaskId(undefined);
+  };
   const hasListFilters = !!search ||
     (view === "main" && !isAdvancedFilterEmpty(advancedFilter)) ||
     (view === "history" && historyStatusFilter !== "all") ||
@@ -2089,6 +2196,21 @@ export default function App() {
               <Archive size={14} />
               <span>{t("nav.history")}</span>
               <small>{partitioned.historyTasks.length || ""}</small>
+            </button>
+            <button
+              className={view === "gallery" ? "nav-item active" : "nav-item"}
+              data-nav-view="gallery"
+              onClick={() => {
+                setGalleryKind("all");
+                setView("gallery");
+                setSelected(new Set());
+                setPrimaryTaskId(undefined);
+              }}
+              title={t("nav.mediaGallery")}
+            >
+              <Images size={14} />
+              <span>{t("nav.mediaGallery")}</span>
+              <small>{completedMediaCount || ""}</small>
             </button>
             <button
               className={insightsOpen ? "nav-item active" : "nav-item"}
@@ -2238,6 +2360,30 @@ export default function App() {
                       className="filter-badge"
                       aria-label={t("toolbar.filterApplied")}
                     />
+                  )}
+                </button>
+              )}
+
+              {canToggleGalleryView && (
+                <button
+                  type="button"
+                  className={`action-btn-standalone${
+                    view === "gallery" ? " active" : ""
+                  }`}
+                  data-view-toggle="gallery"
+                  onClick={toggleGalleryView}
+                  title={
+                    view === "gallery"
+                      ? t("toolbar.switchToList")
+                      : t("toolbar.switchToGallery")
+                  }
+                  aria-label={t("toolbar.viewModeToggleAria")}
+                  aria-pressed={view === "gallery"}
+                >
+                  {view === "gallery" ? (
+                    <List size={14} />
+                  ) : (
+                    <LayoutGrid size={14} />
                   )}
                 </button>
               )}
@@ -2468,17 +2614,15 @@ export default function App() {
                 )}
               </div>
             </div>
-          ) : (
-            filter === "completed" && (
-              <HistoryDateFilter
-                value={historyDate}
-                onChange={setHistoryDate}
-                matchedCount={listTelemetry.matchedCount}
-                totalCount={listTelemetry.totalCount}
-                totalBytes={listTelemetry.totalBytes}
-              />
-            )
-          )}
+          ) : view === "main" && filter === "completed" ? (
+            <HistoryDateFilter
+              value={historyDate}
+              onChange={setHistoryDate}
+              matchedCount={listTelemetry.matchedCount}
+              totalCount={listTelemetry.totalCount}
+              totalBytes={listTelemetry.totalBytes}
+            />
+          ) : null}
           {view === "main" && advancedFilterOpen && (
             <AdvancedFilterPanel
               value={advancedFilter}
@@ -2550,16 +2694,60 @@ export default function App() {
               />
             )}
           <section className="content-grid">
-            <div
-              className="task-list-panel"
-              style={
-                Object.fromEntries(
-                  Object.entries(columnWidths)
-                    .filter(([_, v]) => v !== undefined)
-                    .map(([k, v]) => [`--col-${k}`, `${v}px`])
-                ) as CSSProperties
-              }
-            >
+            {view === "gallery" ? (
+              <MediaGalleryView
+                tasks={tasks}
+                query={search}
+                kind={galleryKind}
+                onKindChange={setGalleryKind}
+                selectedIds={visibleSelection.ids}
+                onSelectTask={(task) => {
+                  setPrimaryTaskId(task.id);
+                  setSelected(new Set([task.id]));
+                }}
+                onOpenTask={openTaskMediaOrFile}
+                onOpenFolder={(task) =>
+                  void api
+                    .openFolder(task.id)
+                    .catch((error) => notify(String(error), "error"))
+                }
+                onInspectDetails={(task) => {
+                  setPrimaryTaskId(task.id);
+                  setSelected(new Set([task.id]));
+                  requestShowDetails(true);
+                }}
+                onSendToPhone={(task) => openLanDropForTasks([task])}
+                onContextMenu={(task, event) => {
+                  event.preventDefault();
+                  setPrimaryTaskId(task.id);
+                  setContext({
+                    x: event.clientX,
+                    y: event.clientY,
+                    id: task.id,
+                  });
+                  if (!selected.has(task.id)) {
+                    setSelected(new Set([task.id]));
+                  }
+                }}
+                onClearSearch={() => setSearch("")}
+                onBackToAllTasks={() => {
+                  setView("main");
+                  setFilter("all");
+                  setSelected(new Set());
+                  setPrimaryTaskId(undefined);
+                }}
+              />
+            ) : (
+              <div
+                className="task-list-panel"
+                style={
+                  Object.fromEntries(
+                    Object.entries(columnWidths)
+                      .filter(([_, v]) => v !== undefined)
+                      .map(([k, v]) => [`--col-${k}`, `${v}px`])
+                  ) as CSSProperties
+                }
+              >
               <div className="task-grid">
                 <div className="table-header">
                   <label>
@@ -2649,7 +2837,7 @@ export default function App() {
                   ) : visible.length === 0 ? (
                     <EmptyState
                       filter={filter}
-                      view={view}
+                      view={view === "history" ? "history" : "main"}
                       onAdd={() => setNewOpen(true)}
                       onResetFilters={hasListFilters ? resetListFilters : undefined}
                     />
@@ -2672,40 +2860,7 @@ export default function App() {
                             return next;
                           });
                         }}
-                        onOpen={() => {
-                          if (
-                            task.status === "completed" ||
-                            (task.task_kind === "bt" && task.downloaded_bytes > 0)
-                          ) {
-                            const sep =
-                              task.destination.endsWith("\\") || task.destination.endsWith("/")
-                                ? ""
-                                : "\\";
-                            const fullPath = `${task.destination}${sep}${task.file_name}`;
-                            const useBuiltin = settings.open_file_action !== "system";
-                            if (useBuiltin && isVideoFile(task.file_name)) {
-                              void api
-                                .openMediaPlayer(fullPath, task.file_name)
-                                .catch(() =>
-                                  api
-                                    .openFile(task.id)
-                                    .catch((error) => notify(String(error), "error"))
-                                );
-                            } else if (useBuiltin && isImageFile(task.file_name)) {
-                              void api
-                                .openImageViewer(fullPath, task.file_name)
-                                .catch(() =>
-                                  api
-                                    .openFile(task.id)
-                                    .catch((error) => notify(String(error), "error"))
-                                );
-                            } else {
-                              void api
-                                .openFile(task.id)
-                                .catch((error) => notify(String(error), "error"));
-                            }
-                          }
-                        }}
+                        onOpen={() => openTaskMediaOrFile(task)}
                         onContext={(event) => {
                           event.preventDefault();
                           setPrimaryTaskId(task.id);
@@ -2737,6 +2892,7 @@ export default function App() {
                 </div>
               </div>
             </div>
+            )}
             <div
               className={
                 detailsDrawer.expanded

@@ -1,0 +1,525 @@
+/* ==========================================================================
+   Media Gallery View (媒体画廊)
+   Compact Windows 11 efficiency aesthetic — solid hairline borders,
+   tabular numerals, zero glass blobs or marketing gradients.
+   ========================================================================== */
+
+.mg-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* 1. Top compact toolbar */
+.mg-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-solid);
+}
+
+.mg-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mg-pill:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.mg-pill.active {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.mg-pill:focus-visible,
+.mg-sort-btn:focus-visible,
+.mg-action-btn:focus-visible,
+.mg-empty-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.mg-pill-count {
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.mg-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.mg-telemetry {
+  font-size: 11px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mg-sort-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  gap: 2px;
+}
+
+.mg-sort-btn {
+  height: 21px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mg-sort-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.mg-sort-btn.active {
+  background: var(--accent-light);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 2. Scrollable responsive grid */
+.mg-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px;
+  scrollbar-width: thin;
+}
+
+.mg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+/* 3. Media card */
+.mg-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.mg-card:hover {
+  border-color: var(--border-strong);
+}
+
+.mg-card.selected {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.mg-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mg-card-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mg-thumb-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #111318;
+}
+
+.mg-video-play-indicator {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.72);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.mg-card:hover .mg-video-play-indicator,
+.mg-card:focus-within .mg-video-play-indicator {
+  opacity: 0.25;
+}
+
+/* Typed fallback preview surfaces (browser audit mode, audio, or missing local file) */
+.mg-fallback-surface {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.mg-fallback-surface.is-video {
+  background: color-mix(in srgb, var(--surface-alt) 88%, var(--accent) 12%);
+}
+
+.mg-fallback-surface.is-image {
+  background: color-mix(in srgb, var(--surface-alt) 88%, var(--success) 12%);
+}
+
+.mg-fallback-surface.is-audio {
+  background: color-mix(in srgb, var(--surface-alt) 88%, var(--warning) 12%);
+}
+
+.mg-fallback-icon,
+.mg-audio-disc {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mg-audio-disc {
+  border-radius: 999px;
+}
+
+.mg-fallback-ext {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--subtle);
+}
+
+.mg-audio-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+}
+
+.mg-audio-bars span {
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.mg-audio-bars .mg-bar-1 { height: 6px; }
+.mg-audio-bars .mg-bar-2 { height: 12px; }
+.mg-audio-bars .mg-bar-3 { height: 14px; }
+.mg-audio-bars .mg-bar-4 { height: 9px; }
+.mg-audio-bars .mg-bar-5 { height: 5px; }
+
+/* Corner telemetry badges */
+.mg-stage-badges {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.mg-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: rgba(17, 24, 39, 0.74);
+  color: #f9fafb;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mg-badge-kind.is-video {
+  background: rgba(29, 91, 214, 0.86);
+}
+
+.mg-badge-kind.is-image {
+  background: rgba(21, 128, 61, 0.86);
+}
+
+.mg-badge-kind.is-audio {
+  background: rgba(180, 83, 9, 0.88);
+}
+
+/* Hover / focus-visible quick action bar */
+.mg-card-actions {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.mg-card:hover .mg-card-actions,
+.mg-card:focus-within .mg-card-actions,
+.mg-card.selected .mg-card-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.mg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 23px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.mg-action-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+
+.mg-action-btn.mg-action-primary {
+  flex: 1;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.mg-action-btn.mg-action-primary:hover {
+  background: var(--accent-hover);
+  border-color: transparent;
+}
+
+/* Card footer */
+.mg-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px 8px;
+  min-width: 0;
+}
+
+.mg-card-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mg-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.mg-card-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mg-card-dot {
+  flex: none;
+  opacity: 0.6;
+}
+
+.mg-card-date {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 4. Empty state */
+.mg-empty {
+  height: 100%;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 16px;
+  gap: 8px;
+}
+
+.mg-empty-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.mg-empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mg-empty-desc {
+  margin: 0;
+  max-width: 360px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--subtle);
+}
+
+.mg-empty-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mg-empty-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mg-empty-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.mg-empty-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.mg-empty-btn.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* Frosted window mode adjustments */
+:root[data-window-style="frosted"] .mg-card-actions {
+  background: rgba(248, 250, 252, 0.96);
+}
+
+:root[data-theme="dark"][data-window-style="frosted"] .mg-card-actions {
+  background: rgba(24, 25, 31, 0.96);
+}
