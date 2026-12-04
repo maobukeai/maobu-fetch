@@ -109,12 +109,39 @@ export function AdvancedFilterPanel({
       role="region"
       aria-label={t("advancedFilter.title")}
     >
-      {/* 顶部栏：快捷视图 + 实时命中统计与保存/清除 */}
+      {/* 统一紧凑顶栏：智能快筛 + 已保存快捷视图 + 命中统计与保存/清除 */}
       <div className="af-top-strip">
-        <div className="af-quickviews-wrap">
-          <span className="af-eyebrow">{t("advancedFilter.quickViews")}</span>
-          {quickViews.length > 0 ? (
-            <div className="advanced-filter-chips">
+        <div className="af-presets-group" role="group" aria-label="智能快筛">
+          <span className="af-eyebrow">智能快筛</span>
+          <div className="advanced-filter-chips af-strip-chips">
+            {SMART_FILTER_PRESETS.map((preset) => {
+              const active = isSmartPresetActive(value, preset);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`filter-chip af-smart-chip${active ? " active" : ""}`}
+                  aria-pressed={active}
+                  title={preset.description}
+                  onClick={() => onChange(toggleSmartPreset(value, preset))}
+                >
+                  <i
+                    className="af-dot"
+                    data-tone={preset.tone}
+                    aria-hidden="true"
+                  />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {quickViews.length > 0 && (
+          <div className="af-quickviews-wrap">
+            <span className="af-strip-divider" aria-hidden="true" />
+            <span className="af-eyebrow">{t("advancedFilter.quickViews")}</span>
+            <div className="advanced-filter-chips af-strip-chips">
               {quickViews.map((qv) => (
                 <span key={qv.id} className="quick-view-chip">
                   <button
@@ -139,10 +166,8 @@ export function AdvancedFilterPanel({
                 </span>
               ))}
             </div>
-          ) : (
-            <span className="af-empty-qv">{t("advancedFilter.noQuickViews")}</span>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="af-strip-actions">
           {matchedCount != null && totalCount != null && (
@@ -213,34 +238,7 @@ export function AdvancedFilterPanel({
         </div>
       </div>
 
-      {/* 内置智能快筛条（零已保存视图时也可一键直达） */}
-      <div className="af-smart-strip" role="group" aria-label="智能快筛">
-        <span className="af-eyebrow">智能快筛</span>
-        <div className="advanced-filter-chips">
-          {SMART_FILTER_PRESETS.map((preset) => {
-            const active = isSmartPresetActive(value, preset);
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                className={`filter-chip af-smart-chip${active ? " active" : ""}`}
-                aria-pressed={active}
-                title={preset.description}
-                onClick={() => onChange(toggleSmartPreset(value, preset))}
-              >
-                <i
-                  className="af-dot"
-                  data-tone={preset.tone}
-                  aria-hidden="true"
-                />
-                <span>{preset.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 双栏精密矩阵 */}
+      {/* 均衡双栏紧凑矩阵 */}
       <div className="af-matrix">
         <div className="af-col">
           <div className="af-row">
@@ -303,32 +301,46 @@ export function AdvancedFilterPanel({
             </div>
           </div>
 
-          {tags.length > 0 && (
-            <div className="af-row">
-              <span className="af-eyebrow">{t("advancedFilter.tags")}</span>
-              <div className="advanced-filter-chips">
-                {tags.map((tag) => (
-                  <button
-                    key={tag.id}
-                    className={`filter-chip with-color${
-                      value.tagIds.includes(tag.id) ? " active" : ""
-                    }`}
-                    style={
-                      value.tagIds.includes(tag.id)
-                        ? { background: tag.color, borderColor: tag.color }
-                        : undefined
-                    }
-                    onClick={() => toggleTag(tag.id)}
-                    type="button"
-                    aria-pressed={value.tagIds.includes(tag.id)}
-                    title={tag.name}
-                  >
-                    {tag.name}
-                  </button>
-                ))}
-              </div>
+          <div className="af-row">
+            <span className="af-eyebrow">{t("advancedFilter.addedDate")}</span>
+            <div className="af-inputs-pair">
+              <input
+                type="date"
+                aria-label={t("advancedFilter.startDate")}
+                value={
+                  value.dateFrom
+                    ? new Date(value.dateFrom).toISOString().slice(0, 10)
+                    : ""
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChange({
+                    ...value,
+                    dateFrom: v ? new Date(v + "T00:00:00").getTime() : null,
+                  });
+                }}
+              />
+              <span className="af-range-sep">{t("historyFilter.to")}</span>
+              <input
+                type="date"
+                aria-label={t("advancedFilter.endDate")}
+                value={
+                  value.dateTo
+                    ? new Date(value.dateTo).toISOString().slice(0, 10)
+                    : ""
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChange({
+                    ...value,
+                    dateTo: v
+                      ? new Date(v + "T23:59:59.999").getTime()
+                      : null,
+                  });
+                }}
+              />
             </div>
-          )}
+          </div>
         </div>
 
         <div className="af-col">
@@ -390,47 +402,6 @@ export function AdvancedFilterPanel({
                   })}
                 </div>
               )}
-            </div>
-          </div>
-
-          <div className="af-row">
-            <span className="af-eyebrow">{t("advancedFilter.addedDate")}</span>
-            <div className="af-inputs-pair">
-              <input
-                type="date"
-                aria-label={t("advancedFilter.startDate")}
-                value={
-                  value.dateFrom
-                    ? new Date(value.dateFrom).toISOString().slice(0, 10)
-                    : ""
-                }
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChange({
-                    ...value,
-                    dateFrom: v ? new Date(v + "T00:00:00").getTime() : null,
-                  });
-                }}
-              />
-              <span className="af-range-sep">{t("historyFilter.to")}</span>
-              <input
-                type="date"
-                aria-label={t("advancedFilter.endDate")}
-                value={
-                  value.dateTo
-                    ? new Date(value.dateTo).toISOString().slice(0, 10)
-                    : ""
-                }
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChange({
-                    ...value,
-                    dateTo: v
-                      ? new Date(v + "T23:59:59.999").getTime()
-                      : null,
-                  });
-                }}
-              />
             </div>
           </div>
 
@@ -498,6 +469,33 @@ export function AdvancedFilterPanel({
               })}
             </div>
           </div>
+
+          {tags.length > 0 && (
+            <div className="af-row">
+              <span className="af-eyebrow">{t("advancedFilter.tags")}</span>
+              <div className="advanced-filter-chips">
+                {tags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    className={`filter-chip with-color${
+                      value.tagIds.includes(tag.id) ? " active" : ""
+                    }`}
+                    style={
+                      value.tagIds.includes(tag.id)
+                        ? { background: tag.color, borderColor: tag.color }
+                        : undefined
+                    }
+                    onClick={() => toggleTag(tag.id)}
+                    type="button"
+                    aria-pressed={value.tagIds.includes(tag.id)}
+                    title={tag.name}
+                  >
+                    {tag.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

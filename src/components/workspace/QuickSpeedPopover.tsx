@@ -42,6 +42,23 @@ export function QuickSpeedPopover({
     settings.speed_limit_kbps > 0 ? String(settings.speed_limit_kbps) : ""
   );
   const [busy, setBusy] = useState(false);
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     setCustomKbps(
@@ -80,7 +97,8 @@ export function QuickSpeedPopover({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open && !rendered) return null;
+  const isClosing = !open && closing;
 
   const unlimitedLabel = t("quickSpeed.unlimited");
   const currentLimitLabel = formatSpeedLimitKbps(
@@ -132,9 +150,14 @@ export function QuickSpeedPopover({
   return (
     <div
       ref={popoverRef}
-      className="ws-quick-speed-popover"
+      className={
+        isClosing
+          ? "ws-quick-speed-popover is-closing"
+          : "ws-quick-speed-popover"
+      }
       role="dialog"
       aria-label={t("quickSpeed.title")}
+      aria-hidden={isClosing ? true : undefined}
     >
       <div className="ws-popover-header">
         <div className="ws-popover-title-row">
@@ -165,7 +188,10 @@ export function QuickSpeedPopover({
 
       <div className="ws-popover-section">
         <div className="ws-popover-label">{t("quickSpeed.speedLimitLabel")}</div>
-        <div className="ws-pill-grid ws-pill-grid-3">
+        <div
+          className="ws-pill-grid ws-pill-grid-3"
+          data-magnetic-group="pill"
+        >
           {SPEED_LIMIT_PRESETS.map((kbps) => {
             const active = settings.speed_limit_kbps === kbps;
             return (
@@ -214,7 +240,10 @@ export function QuickSpeedPopover({
           <SlidersHorizontal size={11} />
           <span>{t("quickSpeed.concurrencyLabel")}</span>
         </div>
-        <div className="ws-pill-grid ws-pill-grid-4">
+        <div
+          className="ws-pill-grid ws-pill-grid-4"
+          data-magnetic-group="pill"
+        >
           {CONCURRENCY_PRESETS.map((count) => {
             const active = settings.concurrent_downloads === count;
             return (

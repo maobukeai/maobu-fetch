@@ -342,81 +342,84 @@ export function CommandPalette({
   let lastGroup = "";
   const content = (
     <div
-      className="ws-palette-backdrop"
+      className="modal-layer ws-palette-layer"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
-        className="ws-palette-panel"
+        className="dialog-material ws-palette-material"
         role="dialog"
         aria-modal="true"
         aria-label={t("toolbar.commandPaletteAria")}
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="ws-palette-search">
-          <Search size={15} className="ws-palette-search-icon" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder={t("commandPalette.placeholder")}
-            aria-label={t("commandPalette.placeholder")}
-          />
-          <kbd className="ws-kbd">Esc</kbd>
-        </div>
+        <div className="ws-palette-panel">
+          <div className="ws-palette-search">
+            <Search size={15} className="ws-palette-search-icon" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder={t("commandPalette.placeholder")}
+              aria-label={t("commandPalette.placeholder")}
+            />
+            <kbd className="ws-kbd">Esc</kbd>
+          </div>
 
-        <div className="ws-palette-list" ref={listRef} role="listbox">
-          {filteredItems.length === 0 ? (
-            <div className="ws-palette-empty">{t("commandPalette.empty")}</div>
-          ) : (
-            filteredItems.map((item, idx) => {
-              const showGroup = item.group && item.group !== lastGroup;
-              if (item.group) lastGroup = item.group;
-              const isSelected = idx === activeIndex;
-              return (
-                <div key={item.id}>
-                  {showGroup && (
-                    <div className="ws-palette-group">{item.group}</div>
-                  )}
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-palette-index={idx}
-                    className={
-                      isSelected
-                        ? "ws-palette-item active"
-                        : "ws-palette-item"
-                    }
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => item.onSelect()}
-                  >
-                    <span className="ws-palette-item-icon">{item.icon}</span>
-                    <span className="ws-palette-item-main">
-                      <span className="ws-palette-item-title">{item.title}</span>
-                      {item.subtitle && (
-                        <span className="ws-palette-item-sub">
-                          {item.subtitle}
-                        </span>
+          <div className="ws-palette-list" ref={listRef} role="listbox">
+            {filteredItems.length === 0 ? (
+              <div className="ws-palette-empty">{t("commandPalette.empty")}</div>
+            ) : (
+              filteredItems.map((item, idx) => {
+                const showGroup = item.group && item.group !== lastGroup;
+                if (item.group) lastGroup = item.group;
+                const isSelected = idx === activeIndex;
+                return (
+                  <div key={item.id}>
+                    {showGroup && (
+                      <div className="ws-palette-group">{item.group}</div>
+                    )}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-palette-index={idx}
+                      className={
+                        isSelected
+                          ? "ws-palette-item active"
+                          : "ws-palette-item"
+                      }
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => item.onSelect()}
+                    >
+                      <span className="ws-palette-item-icon">{item.icon}</span>
+                      <span className="ws-palette-item-main">
+                        <span className="ws-palette-item-title">{item.title}</span>
+                        {item.subtitle && (
+                          <span className="ws-palette-item-sub">
+                            {item.subtitle}
+                          </span>
+                        )}
+                      </span>
+                      {item.badge && (
+                        <span className="ws-palette-item-badge">{item.badge}</span>
                       )}
-                    </span>
-                    {item.badge && (
-                      <span className="ws-palette-item-badge">{item.badge}</span>
-                    )}
-                    {isSelected && (
-                      <CornerDownLeft size={12} className="ws-palette-enter" />
-                    )}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
+                      {isSelected && (
+                        <CornerDownLeft size={12} className="ws-palette-enter" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
 
-        <div className="ws-palette-footer">
-          <span>{t("commandPalette.footerHint")}</span>
+          <div className="ws-palette-footer">
+            <span>{t("commandPalette.footerHint")}</span>
+          </div>
         </div>
       </div>
     </div>

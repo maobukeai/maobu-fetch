@@ -54,17 +54,23 @@ export function Select<T extends string | number = string | number>({
     if (isOpen && activeIndex >= 0) document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, isOpen, listId]);
 
-  // 计算定位（更新 top/left/width 以及是否向上弹出）
+  // 计算定位（更新 top/left/width 以及是否向上弹出，并防止溢出视口左右边缘）
   const updateCoords = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
     const dropdownHeight = Math.min(options.length * 32 + 12, 240);
     const spaceBelow = window.innerHeight - rect.bottom;
     const placeAbove = spaceBelow < dropdownHeight && rect.top > spaceBelow;
+    const measuredWidth = Math.max(
+      rect.width,
+      dropdownRef.current?.getBoundingClientRect().width ?? rect.width
+    );
+    const maxLeft = Math.max(8, window.innerWidth - measuredWidth - 8);
+    const clampedLeft = Math.max(8, Math.min(rect.left, maxLeft));
 
     setCoords({
       top: placeAbove ? rect.top - 4 : rect.bottom + 4,
-      left: rect.left,
+      left: clampedLeft,
       width: rect.width,
       placeAbove,
     });
@@ -185,6 +191,7 @@ export function Select<T extends string | number = string | number>({
               top: coords.placeAbove ? "auto" : `${coords.top}px`,
               bottom: coords.placeAbove ? `${window.innerHeight - coords.top}px` : "auto",
               minWidth: `${coords.width}px`,
+              maxWidth: "calc(100vw - 16px)",
               zIndex: 99999,
             }}
           >

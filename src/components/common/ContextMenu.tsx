@@ -1,7 +1,9 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
@@ -42,6 +44,7 @@ import {
   canRefreshTaskUrl,
   clampMenuPosition,
   formatSpeedLimitBadge,
+  type ClampedMenuPosition,
 } from "../modals/light-modals-model";
 import { isImageFile, isMediaTask, isVideoFile } from "./TaskRow";
 import { useHttpDownloadPreview } from "../player/http-download-preview";
@@ -668,21 +671,80 @@ export function ContextMenu({
       separatorCount++;
   }
   const buttonCount = sections.length - separatorCount;
-  const menuWidth = 252;
+  const menuWidth = 248;
   const headerHeight = 32;
   const itemHeight = 30;
   const separatorHeight = 7;
   const padding = 8;
-  const menuHeight =
-    headerHeight + buttonCount * itemHeight + separatorCount * separatorHeight + padding;
-  const pos = clampMenuPosition(
+  const topPadding = 40;
+  const estimatedHeight = Math.min(
+    headerHeight + buttonCount * itemHeight + separatorCount * separatorHeight + padding,
+    Math.max(120, window.innerHeight - topPadding - padding)
+  );
+  const estimatedPos = clampMenuPosition(
     x,
     y,
     menuWidth,
-    menuHeight,
+    estimatedHeight,
     window.innerWidth,
-    window.innerHeight
+    window.innerHeight,
+    padding,
+    topPadding
   );
+
+  const [measuredPos, setMeasuredPos] = useState<ClampedMenuPosition | null>(null);
+
+  useLayoutEffect(() => {
+    const clampToMeasuredRect = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const clamped = clampMenuPosition(
+        x,
+        y,
+        rect.width,
+        rect.height,
+        vw,
+        vh,
+        padding,
+        topPadding
+      );
+      const safeLeft = Math.round(
+        Math.max(padding, Math.min(clamped.left, Math.max(padding, vw - rect.width - padding)))
+      );
+      const safeTop = Math.round(
+        Math.max(
+          topPadding,
+          Math.min(clamped.top, Math.max(topPadding, vh - rect.height - padding))
+        )
+      );
+      setMeasuredPos((prev) => {
+        if (
+          prev &&
+          prev.left === safeLeft &&
+          prev.top === safeTop &&
+          prev.originX === clamped.originX &&
+          prev.originY === clamped.originY
+        ) {
+          return prev;
+        }
+        return {
+          left: safeLeft,
+          top: safeTop,
+          originX: clamped.originX,
+          originY: clamped.originY,
+        };
+      });
+    };
+
+    clampToMeasuredRect();
+    window.addEventListener("resize", clampToMeasuredRect);
+    return () => window.removeEventListener("resize", clampToMeasuredRect);
+  }, [x, y, sections.length]);
+
+  const pos = measuredPos ?? estimatedPos;
 
   const isMultiSelected = targetTaskIds.size > 1;
   const headerLabel = isMultiSelected
@@ -726,7 +788,6 @@ export function ContextMenu({
   const menuStyle: CSSProperties & { "--ctx-origin": string } = {
     left: pos.left,
     top: pos.top,
-    minWidth: menuWidth,
     "--ctx-origin": `${pos.originY} ${pos.originX}`,
   };
 

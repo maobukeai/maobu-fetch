@@ -94,6 +94,28 @@ function runTests() {
     "oversized menu on tiny viewport stays safely clamped"
   );
 
+  // 5. clampMenuPosition with titlebar topPadding (40px) & 4-corner clamping
+  assert.deepEqual(
+    clampMenuPosition(1270, 20, 248, 360, 1280, 720, 8, 40),
+    { left: 1022, top: 40, originX: "right", originY: "top" },
+    "top-right click stays strictly inside right edge and below 38px titlebar"
+  );
+  assert.deepEqual(
+    clampMenuPosition(1280, 300, 248, 300, 1280, 720, 8, 40),
+    { left: 1024, top: 300, originX: "right", originY: "top" },
+    "extreme right-edge click clamps to viewportWidth - menuWidth - padding"
+  );
+  assert.deepEqual(
+    clampMenuPosition(1265, 700, 248, 360, 1280, 720, 8, 40),
+    { left: 1017, top: 340, originX: "right", originY: "bottom" },
+    "bottom-right corner flips cleanly within viewport bounds"
+  );
+  assert.deepEqual(
+    clampMenuPosition(400, 120, 248, 680, 1280, 720, 8, 40),
+    { left: 400, top: 40, originX: "left", originY: "bottom" },
+    "tall menu overflowing bottom never escapes above topPadding"
+  );
+
   console.log("light-modals-model.test.ts: all assertions passed");
 }
 

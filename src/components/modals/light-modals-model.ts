@@ -118,10 +118,12 @@ export function clampMenuPosition(
   menuHeight: number,
   viewportWidth: number,
   viewportHeight: number,
-  padding = 8
+  padding = 8,
+  topPadding = padding
 ): ClampedMenuPosition {
+  const safeTopMin = Math.max(padding, topPadding);
   const maxLeft = Math.max(padding, viewportWidth - menuWidth - padding);
-  const maxTop = Math.max(padding, viewportHeight - menuHeight - padding);
+  const maxTop = Math.max(safeTopMin, viewportHeight - menuHeight - padding);
   const overflowsRight = x + menuWidth + padding > viewportWidth;
   const overflowsBottom = y + menuHeight + padding > viewportHeight;
 
@@ -129,8 +131,8 @@ export function clampMenuPosition(
     ? Math.max(padding, Math.min(x - menuWidth, maxLeft))
     : Math.max(padding, Math.min(x, maxLeft));
   const top = overflowsBottom
-    ? Math.max(padding, Math.min(y - menuHeight, maxTop))
-    : Math.max(padding, Math.min(y, maxTop));
+    ? Math.max(safeTopMin, Math.min(y - menuHeight, maxTop))
+    : Math.max(safeTopMin, Math.min(y, maxTop));
 
   return {
     left: Math.round(left),

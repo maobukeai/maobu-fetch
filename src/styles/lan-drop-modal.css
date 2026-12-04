@@ -75,9 +75,13 @@
   gap: 8px;
   justify-items: center;
   padding: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-alt) 58%, var(--surface));
+  background: rgba(255, 255, 255, 0.44);
+}
+
+:root[data-theme="dark"] .lan-drop-qr-panel {
+  background: rgba(255, 255, 255, 0.045);
 }
 
 /* Always crisp white surface with dark border so QR remains high-contrast in dark mode */
@@ -284,10 +288,14 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 6px;
-  background: var(--control);
+  background: rgba(255, 255, 255, 0.48);
   font-size: 12px;
+}
+
+:root[data-theme="dark"] .lan-drop-received-item {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .lan-drop-received-info {

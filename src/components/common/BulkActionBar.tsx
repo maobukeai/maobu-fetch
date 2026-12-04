@@ -43,7 +43,8 @@ export function BulkActionBar({
   onDeleteFiles: () => void;
   onDeselectAll: () => void;
 }) {
-  useLocale();
+  const locale = useLocale();
+  const isEn = locale === "en";
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const priorityMenuRef = useRef<HTMLDivElement | null>(null);
@@ -141,12 +142,15 @@ export function BulkActionBar({
         </div>
       )}
 
-      <div className="bulk-badge">
-        <CheckSquare size={13} />
-        <span>
-          {t("dialogs.selectedItemsCount", { count: selectedCount }) ||
-            `已选择 ${selectedCount} 项`}
-        </span>
+      <div
+        className="bulk-badge"
+        title={
+          t("dialogs.selectedItemsCount", { count: selectedCount }) ||
+          `已选择 ${selectedCount} 项`
+        }
+      >
+        <CheckSquare size={12} />
+        <span>{isEn ? `${selectedCount} sel.` : `已选 ${selectedCount} 项`}</span>
       </div>
 
       <div className="bulk-separator" />
@@ -156,20 +160,20 @@ export function BulkActionBar({
           type="button"
           className="bulk-btn"
           onClick={onStartAll}
-          title={t("toolbar.startTask") || "全部开始"}
+          title={t("toolbar.bulkStart") || "全部开始"}
         >
-          <Play size={12} />
-          <span>{t("toolbar.bulkStart") || "开始"}</span>
+          <Play size={11} />
+          <span>{isEn ? "Start" : "开始"}</span>
         </button>
 
         <button
           type="button"
           className="bulk-btn"
           onClick={onPauseAll}
-          title={t("toolbar.pauseTask") || "全部暂停"}
+          title={t("toolbar.bulkPause") || "全部暂停"}
         >
-          <Pause size={12} />
-          <span>{t("toolbar.bulkPause") || "暂停"}</span>
+          <Pause size={11} />
+          <span>{isEn ? "Pause" : "暂停"}</span>
         </button>
 
         {onTagsChanged && notify && (
@@ -184,7 +188,7 @@ export function BulkActionBar({
             aria-expanded={tagPopoverOpen}
             title={t("toolbar.bulkTagsTitle")}
           >
-            <TagIcon size={12} />
+            <TagIcon size={11} />
             <span>{t("toolbar.bulkTags")}</span>
           </button>
         )}
@@ -201,7 +205,7 @@ export function BulkActionBar({
             aria-expanded={priorityMenuOpen}
             title={t("toolbar.bulkPriorityTitle")}
           >
-            <ArrowUpDown size={12} />
+            <ArrowUpDown size={11} />
             <span>{t("toolbar.bulkPriority")}</span>
           </button>
         )}
@@ -213,8 +217,8 @@ export function BulkActionBar({
             onClick={onSendToPhone}
             title={t("toolbar.sendToPhoneTitle")}
           >
-            <Smartphone size={12} />
-            <span>{t("toolbar.sendToPhone")}</span>
+            <Smartphone size={11} />
+            <span>{isEn ? "Phone" : "发手机"}</span>
           </button>
         )}
 
@@ -224,8 +228,8 @@ export function BulkActionBar({
           onClick={onDeleteRecords}
           title={t("dialogs.deleteRecordOnly") || "删除记录"}
         >
-          <Trash2 size={12} />
-          <span>{t("dialogs.deleteRecordOnly") || "删除记录"}</span>
+          <Trash2 size={11} />
+          <span>{isEn ? "Records" : "删记录"}</span>
         </button>
 
         <button
@@ -234,8 +238,7 @@ export function BulkActionBar({
           onClick={onDeleteFiles}
           title={t("dialogs.deleteRecordAndFile") || "删除记录与文件"}
         >
-          <Trash2 size={12} />
-          <span>{t("dialogs.deleteRecordAndFile") || "删除记录与文件"}</span>
+          <span>{isEn ? "Files" : "删文件"}</span>
         </button>
       </div>
 
@@ -244,6 +247,7 @@ export function BulkActionBar({
         className="bulk-close-btn"
         onClick={onDeselectAll}
         title={t("common.close") || "取消选择"}
+        aria-label={t("common.close") || "取消选择"}
       >
         <X size={12} />
       </button>

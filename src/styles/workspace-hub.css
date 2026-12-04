@@ -57,41 +57,43 @@
   }
 }
 
-/* 2. Command Palette (Ctrl+K) */
-.ws-palette-backdrop {
-  position: fixed;
-  inset: 0;
+/* 2. Command Palette (Ctrl+K) — unified .modal-layer + .dialog-material */
+.modal-layer.ws-palette-layer,
+.modal-exit-ghost.ws-palette-layer {
   z-index: 1200;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 64px 16px 24px;
-  background: rgba(15, 23, 42, 0.28);
 }
 
-:root[data-theme="dark"] .ws-palette-backdrop {
-  background: rgba(0, 0, 0, 0.48);
+.modal-exit-ghost.ws-palette-layer {
+  z-index: 1199;
 }
 
-.ws-palette-panel {
-  width: min(540px, 100%);
+.dialog-material.ws-palette-material {
+  width: min(540px, calc(100vw - 32px));
   max-height: min(460px, calc(100vh - 96px));
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
+  border-radius: 12px;
+}
+
+.ws-palette-panel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-height: min(460px, calc(100vh - 96px));
+  display: flex;
+  flex-direction: column;
+  border-radius: inherit;
+  border: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   color: var(--text);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.08);
   overflow: hidden;
-}
-
-:root[data-window-style="frosted"] .ws-palette-panel {
-  background: rgba(248, 250, 252, 0.96);
-}
-
-:root[data-theme="dark"][data-window-style="frosted"] .ws-palette-panel {
-  background: rgba(24, 25, 31, 0.97);
 }
 
 .ws-palette-search {
@@ -99,7 +101,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
 .ws-palette-search-icon {
@@ -120,8 +122,27 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 6px;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 80%, transparent) transparent;
+}
+
+.ws-palette-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ws-palette-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ws-palette-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--border-strong) 82%, transparent);
+  border-radius: 99px;
+}
+
+.ws-palette-list::-webkit-scrollbar-thumb:hover {
+  background: var(--subtle);
 }
 
 .ws-palette-group {
@@ -214,41 +235,97 @@
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: rgba(15, 23, 42, 0.03);
   font-size: 10.5px;
   color: var(--subtle);
 }
 
+:root[data-theme="dark"] .ws-palette-footer {
+  background: rgba(255, 255, 255, 0.035);
+}
+
 /* 3. Quick Speed & Concurrency Popover (above .nav-footer) */
+@keyframes wsQuickSpeedIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wsQuickSpeedOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.95);
+  }
+}
+
 .ws-quick-speed-popover {
   position: absolute;
   left: 0;
   bottom: calc(100% + 8px);
-  width: 264px;
+  width: 248px;
   max-width: calc(100vw - 24px);
   z-index: 400;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: rgba(250, 252, 255, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
   color: var(--text);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
-  padding: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 20px 48px rgba(15, 23, 42, 0.16),
+    0 4px 12px rgba(15, 23, 42, 0.06);
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  transform-origin: bottom left;
+  animation: wsQuickSpeedIn 190ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.ws-quick-speed-popover.is-closing {
+  pointer-events: none;
+  animation: wsQuickSpeedOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+:root[data-theme="dark"] .ws-quick-speed-popover,
+:root[data-theme="dark"] .ws-batch-tag-popover,
+:root[data-theme="dark"] .ws-bulk-priority-popover {
+  background: rgba(26, 28, 36, 0.80);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 24px 56px rgba(0, 0, 0, 0.52);
 }
 
 :root[data-window-style="frosted"] .ws-quick-speed-popover,
 :root[data-window-style="frosted"] .ws-batch-tag-popover,
 :root[data-window-style="frosted"] .ws-bulk-priority-popover {
-  background: rgba(248, 250, 252, 0.96);
+  background: rgba(250, 252, 255, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  border-color: rgba(255, 255, 255, 0.72);
 }
 
 :root[data-theme="dark"][data-window-style="frosted"] .ws-quick-speed-popover,
 :root[data-theme="dark"][data-window-style="frosted"] .ws-batch-tag-popover,
 :root[data-theme="dark"][data-window-style="frosted"] .ws-bulk-priority-popover {
-  background: rgba(24, 25, 31, 0.97);
+  background: rgba(26, 28, 36, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .ws-popover-header {
@@ -305,42 +382,46 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 9px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: rgba(15, 23, 42, 0.04);
   font-variant-numeric: tabular-nums;
 }
 
+:root[data-theme="dark"] .ws-quick-speed-telemetry {
+  background: rgba(255, 255, 255, 0.05);
+}
+
 .ws-quick-speed-rate {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--text);
 }
 
 .ws-quick-speed-active {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--muted);
 }
 
 .ws-popover-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .ws-popover-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--muted);
 }
 
 .ws-pill-grid {
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 
 .ws-pill-grid-3 {
@@ -351,19 +432,35 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.ws-pill-grid[data-ms-ready="pill"] {
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.045);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+:root[data-theme="dark"] .ws-pill-grid[data-ms-ready="pill"] {
+  background: rgba(255, 255, 255, 0.055);
+}
+
 .ws-pill-btn {
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--control);
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: rgba(255, 255, 255, 0.56);
   color: var(--text);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+:root[data-theme="dark"] .ws-pill-btn {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .ws-pill-btn:hover:not(:disabled) {
@@ -378,23 +475,52 @@
   font-weight: 600;
 }
 
+.ws-pill-grid[data-ms-ready="pill"] > .ws-pill-btn,
+.ws-pill-grid[data-ms-ready="pill"] > .ws-pill-btn:hover:not(:disabled),
+.ws-pill-grid[data-ms-ready="pill"] > .ws-pill-btn.active {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ws-pill-grid[data-ms-ready="pill"] .ms-hover-pill {
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+:root[data-theme="dark"] .ws-pill-grid[data-ms-ready="pill"] .ms-hover-pill {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ws-pill-grid[data-ms-ready="pill"] .ms-active-pill {
+  border-radius: 5px;
+  background: var(--accent-light);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
 .ws-custom-speed-row {
   display: flex;
-  gap: 6px;
+  gap: 5px;
 }
 
 .ws-custom-speed-row input,
 .ws-batch-tag-input-row input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong);
-  background: var(--control);
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 84%, transparent);
+  background: rgba(255, 255, 255, 0.65);
   color: var(--text);
-  font-size: 11px;
+  font-size: 10.5px;
   outline: none;
+}
+
+:root[data-theme="dark"] .ws-custom-speed-row input,
+:root[data-theme="dark"] .ws-batch-tag-input-row input {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .ws-custom-speed-row input:focus,
@@ -407,13 +533,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
   border: 1px solid var(--accent);
   background: var(--accent);
   color: #ffffff;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -423,21 +549,21 @@
 }
 
 .ws-popover-footer {
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  padding-top: 6px;
 }
 
 .ws-popover-link-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
-  height: 26px;
-  border-radius: 4px;
+  height: 24px;
+  border-radius: 5px;
   background: transparent;
   color: var(--accent);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
 }
 
@@ -512,9 +638,13 @@
   gap: 4px;
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: rgba(15, 23, 42, 0.035);
   font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .ws-kpi-pill {
+  background: rgba(255, 255, 255, 0.045);
 }
 
 .ws-kpi-label {
@@ -552,8 +682,12 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--control);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: rgba(255, 255, 255, 0.45);
+}
+
+:root[data-theme="dark"] .ws-insights-section {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .ws-section-head {
@@ -848,23 +982,41 @@
 }
 
 /* 5. Batch Tag & Bulk Priority Popovers (above .bulk-action-bar) */
+@keyframes wsBulkPopoverUp {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
 .ws-batch-tag-popover {
   position: absolute;
   bottom: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  width: 280px;
+  width: 276px;
   max-width: calc(100vw - 24px);
   z-index: 200;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: rgba(250, 252, 255, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
   color: var(--text);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 20px 48px rgba(15, 23, 42, 0.16),
+    0 4px 12px rgba(15, 23, 42, 0.06);
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transform-origin: bottom center;
+  animation: wsBulkPopoverUp 185ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
 }
 
 .ws-batch-tag-sub {
@@ -878,6 +1030,17 @@
   gap: 3px;
   max-height: 168px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 80%, transparent) transparent;
+}
+
+.ws-batch-tag-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ws-batch-tag-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--border-strong) 82%, transparent);
+  border-radius: 99px;
 }
 
 .ws-batch-tag-row {
@@ -1005,22 +1168,34 @@
   align-items: center;
   gap: 4px;
   padding: 5px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: rgba(250, 252, 255, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 20px 48px rgba(15, 23, 42, 0.16),
+    0 4px 12px rgba(15, 23, 42, 0.06);
+  transform-origin: bottom center;
+  animation: wsBulkPopoverUp 185ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
 }
 
 .ws-priority-pill {
   height: 24px;
   padding: 0 10px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--control);
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: rgba(255, 255, 255, 0.56);
   color: var(--text);
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+:root[data-theme="dark"] .ws-priority-pill {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .ws-priority-pill:hover {
@@ -1030,6 +1205,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ws-quick-speed-popover,
+  .ws-quick-speed-popover.is-closing,
+  .ws-batch-tag-popover,
+  .ws-bulk-priority-popover {
+    animation: none !important;
+  }
   .ws-bar-fill,
   .ws-cmd-trigger,
   .ws-pill-btn,
