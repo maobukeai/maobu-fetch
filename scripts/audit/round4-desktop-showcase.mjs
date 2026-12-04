@@ -650,44 +650,44 @@ async function verifyMediaGallery(page, baseUrl, record, shots) {
   const pillCounts = await page.$$eval(".mg-pill", (pills) =>
     pills.map((p) => ({
       text: p.textContent?.trim() || "",
-      pressed: p.getAttribute("aria-pressed"),
+      selected: p.getAttribute("aria-selected"),
     }))
   );
   assert.equal(pillCounts.length, 4, "Gallery should render 4 kind filter pills");
-  assert.equal(pillCounts[0].pressed, "true", "All kind pill should be pressed initially");
+  assert.equal(pillCounts[0].selected, "true", "All kind pill should be selected initially");
 
   // Click 视频 pill (2nd pill)
-  await page.click(".mg-pill:nth-child(2)");
+  await page.click(".mg-pill:nth-of-type(2)");
   const videoCountAfterFilter = await page.$$eval(".mg-card", (cards) => cards.length);
-  const videoPillPressed = await page.$eval(".mg-pill:nth-child(2)", (el) => el.getAttribute("aria-pressed"));
+  const videoPillSelected = await page.$eval(".mg-pill:nth-of-type(2)", (el) => el.getAttribute("aria-selected"));
   assert.equal(videoCountAfterFilter, 3, "Video filter pill should show 3 video cards");
-  assert.equal(videoPillPressed, "true", "Video filter pill should set aria-pressed='true'");
+  assert.equal(videoPillSelected, "true", "Video filter pill should set aria-selected='true'");
 
   // Click 音频 pill (4th pill)
-  await page.click(".mg-pill:nth-child(4)");
+  await page.click(".mg-pill:nth-of-type(4)");
   const audioCountAfterFilter = await page.$$eval(".mg-card", (cards) => cards.length);
   assert.equal(audioCountAfterFilter, 2, "Audio filter pill should show 2 audio cards");
 
   // Return to 全部 pill
-  await page.click(".mg-pill:nth-child(1)");
+  await page.click(".mg-pill:nth-of-type(1)");
   assert.equal(await page.$$eval(".mg-card", (c) => c.length), 7, "All pill should restore 7 media cards");
 
-  // Verify sort toggle (最新 -> 大小 -> 名称)
+  // Verify sort toggle (最新 -> 名称 -> 大小)
   const newestFirstId = await page.$eval(".mg-card", (el) => el.getAttribute("data-gallery-task-id"));
   assert.equal(newestFirstId, "task-vid-1", "Newest sort should place most recently completed media first");
 
-  await page.click(".mg-sort-btn:nth-child(2)"); // 名称
-  const nameSortPressed = await page.$eval(".mg-sort-btn:nth-child(2)", (el) => el.getAttribute("aria-pressed"));
-  assert.equal(nameSortPressed, "true", "Name sort button should set aria-pressed='true'");
+  await page.click(".mg-sort-btn:nth-of-type(2)"); // 名称
+  const nameSortSelected = await page.$eval(".mg-sort-btn:nth-of-type(2)", (el) => el.getAttribute("aria-selected"));
+  assert.equal(nameSortSelected, "true", "Name sort button should set aria-selected='true'");
   const nameFirstId = await page.$eval(".mg-card", (el) => el.getAttribute("data-gallery-task-id"));
   assert.equal(nameFirstId, "task-aud-2", "Name sort should place ambient-focus-session.mp3 first");
 
-  await page.click(".mg-sort-btn:nth-child(3)"); // 大小
+  await page.click(".mg-sort-btn:nth-of-type(3)"); // 大小
   const sizeFirstId = await page.$eval(".mg-card", (el) => el.getAttribute("data-gallery-task-id"));
   assert.equal(sizeFirstId, "task-vid-1", "Size sort should place 2.42 GB keynote-2026-hdr.mkv first");
 
   // Return to 最新 sort
-  await page.click(".mg-sort-btn:nth-child(1)");
+  await page.click(".mg-sort-btn:nth-of-type(1)");
 
   // Verify live search integration
   await page.type(".search-box input", "nordic");
@@ -748,10 +748,10 @@ async function verifySmartFilterPresetsAndDomains(page, baseUrl, record, shots) 
   // Open AdvancedFilterPanel
   await page.click('.toolbar-actions button[aria-pressed][title*="筛选"]');
   await page.waitForSelector(".advanced-filter-panel");
-  await page.waitForSelector(".af-smart-strip");
+  await page.waitForSelector(".af-presets-group");
 
   // Verify all 4 built-in 智能快筛 presets exist
-  const smartLabels = await page.$$eval(".af-smart-strip .af-smart-chip", (chips) =>
+  const smartLabels = await page.$$eval(".af-presets-group .af-smart-chip", (chips) =>
     chips.map((c) => c.textContent?.trim() || "")
   );
   assert.deepEqual(
@@ -769,7 +769,7 @@ async function verifySmartFilterPresetsAndDomains(page, baseUrl, record, shots) 
   ];
   for (let idx = 0; idx < expectedCounts.length; idx += 1) {
     const { label, count } = expectedCounts[idx];
-    const selector = `.af-smart-strip .af-smart-chip:nth-child(${idx + 1})`;
+    const selector = `.af-presets-group .af-smart-chip:nth-child(${idx + 1})`;
     await page.click(selector);
     const pressedOn = await page.$eval(selector, (el) => el.getAttribute("aria-pressed"));
     assert.equal(pressedOn, "true", `Smart preset '${label}' should set aria-pressed='true'`);
@@ -810,7 +810,7 @@ async function verifySmartFilterPresetsAndDomains(page, baseUrl, record, shots) 
   assert.equal(await page.$$eval(".task-row", (r) => r.length), 12, "Clearing domain should restore 12 tasks");
 
   // Activate '大文件 ≥100MB' + 'cdn.example.com' for crisp showcase showing smart preset + domain chip + clear button + match count
-  await page.click(".af-smart-strip .af-smart-chip:nth-child(1)");
+  await page.click(".af-presets-group .af-smart-chip:nth-child(1)");
   await page.click(".af-domain-chips .af-domain-chip:nth-child(1)");
   await page.waitForSelector(".af-input-clear");
   await assertNoOverflow(page, "smart-filter-dark");

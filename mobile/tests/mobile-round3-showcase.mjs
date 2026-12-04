@@ -562,13 +562,15 @@ async function emitNativePlayerState(page, currentMs, durationMs = 185_000, play
   }, currentMs, durationMs, playing);
 }
 
-async function checkMediaSearchAndAbLoop(page, showcaseDir) {
+async function checkMediaSearchAndPlayerClean(page, showcaseDir) {
   await page.setViewport(SHOWCASE_VIEWPORT);
   await setTheme(page, "dark");
   await dismissToast(page);
 
   await clickButtonIn(page, ".bottomNav", "媒体库", "Switch to Media Library tab");
-  await page.waitForSelector(".mlRoot .mediaSearch input", { timeout: 5000 });
+  await page.waitForSelector(".topBar [data-media-search-toggle]", { timeout: 5000 });
+  await page.click(".topBar [data-media-search-toggle]");
+  await page.waitForSelector(".mlRoot .mlSearchBar .mediaSearch input", { timeout: 5000 });
 
   // Search by hostname ("cinema.maobu.test")
   await setControlledInput(page, ".mediaSearch input", "cinema.maobu.test");
@@ -586,70 +588,39 @@ async function checkMediaSearchAndAbLoop(page, showcaseDir) {
     return badge.includes("1") && titles.length === 1 && titles[0] === "极简播客-EP42.flac";
   }, { timeout: 5000 });
 
-  // Clear search -> all 3 media items restored
+  // Clear search -> all 3 media items restored, then collapse search bar cleanly
   await clickButtonIn(page, ".mediaSearch", "清空媒体搜索", "Clear media search");
   await page.waitForFunction(
     () => document.querySelectorAll(".mlCardTitle, .mlListText strong").length >= 3,
     { timeout: 5000 },
   );
+  await clickButtonIn(page, ".mediaSearch", "清空媒体搜索", "Collapse media search bar");
+  await page.waitForSelector(".mlSearchBar", { hidden: true, timeout: 4000 });
 
-  // Open video in native-mocked player and cycle A-B loop (idle -> pending A -> active A-B -> auto-loop -> cleared).
+  // Open video in native-mocked player and verify A-B repeat loop UI has been completely removed.
   await page.evaluate(() => {
     window.mockNativePlayer = true;
     window.nativePlayerSeeks = [];
   });
   await clickButtonIn(page, ".mlRoot", /打开视频 航拍城市夜景-4K\.mp4/, "Open video in Media Player");
   await page.waitForSelector(".mpOverlay.native-player-active", { timeout: 5000 });
-  await page.waitForSelector(".mpAbPill:not(:disabled)", { timeout: 5000 });
-
-  // Point A at 00:12
   await emitNativePlayerState(page, 12_000);
-  await page.click(".mpAbPill");
-  await page.waitForSelector(".mpAbBadge.isPending", { timeout: 4000 });
-  const pendingState = await page.evaluate(() => ({
-    badgeText: (document.querySelector(".mpAbBadge")?.textContent || "").trim(),
-    hasMarkerA: Boolean(document.querySelector(".mpLoopMarker.isA")),
-    pressed: document.querySelector(".mpAbPill")?.getAttribute("aria-pressed"),
+
+  const abElements = await page.evaluate(() => ({
+    mpAbPill: document.querySelectorAll(".mpAbPill").length,
+    mpAbBadge: document.querySelectorAll(".mpAbBadge").length,
+    mpLoopRange: document.querySelectorAll(".mpLoopRange").length,
   }));
-  assert.match(pendingState.badgeText, /A\s+0?0:12/, `Pending A-B badge must show point A (got: ${pendingState.badgeText})`);
-  assert.equal(pendingState.hasMarkerA, true, "Seek bar must render A-point marker");
-  assert.equal(pendingState.pressed, "mixed", 'Pending A-B pill must expose aria-pressed="mixed"');
-
-  // Point B at 00:42
-  await emitNativePlayerState(page, 42_000);
-  await page.click(".mpAbPill");
-  await page.waitForSelector(".mpAbBadge.isActive", { timeout: 4000 });
-  const activeState = await page.evaluate(() => ({
-    badgeText: (document.querySelector(".mpAbBadge")?.textContent || "").trim(),
-    hasRange: Boolean(document.querySelector(".mpLoopRange")),
-    hasMarkerA: Boolean(document.querySelector(".mpLoopMarker.isA")),
-    hasMarkerB: Boolean(document.querySelector(".mpLoopMarker.isB")),
-    pressed: document.querySelector(".mpAbPill")?.getAttribute("aria-pressed"),
-  }));
-  assert.match(activeState.badgeText, /A-B\s+0?0:12\s+[–-]\s+0?0:42/, `Active A-B badge must display range (got: ${activeState.badgeText})`);
-  assert.equal(activeState.hasRange, true, "Seek bar must render .mpLoopRange highlight");
-  assert.equal(activeState.hasMarkerA, true, "Seek bar must render .mpLoopMarker.isA");
-  assert.equal(activeState.hasMarkerB, true, "Seek bar must render .mpLoopMarker.isB");
-  assert.equal(activeState.pressed, "true", 'Active A-B pill must expose aria-pressed="true"');
-
-  await assertNoHorizontalOverflow(page, [".mpOverlay", ".mpDock", ".mpAbBadge"], "player-ab-390-dark");
-  if (showcaseDir) {
-    await page.screenshot({ path: join(showcaseDir, "mobile-media-search-and-ab-dark.png") });
-  }
-
-  // Verify playback past point B loops back to point A (12000ms).
-  await page.evaluate(() => { window.nativePlayerSeeks = []; });
-  await new Promise(resolve => setTimeout(resolve, 380));
-  await emitNativePlayerState(page, 42_500);
-  await page.waitForFunction(
-    () => (window.nativePlayerSeeks || []).some(ms => Math.abs(ms - 12_000) < 250),
-    { timeout: 4000 },
+  assert.deepEqual(
+    abElements,
+    { mpAbPill: 0, mpAbBadge: 0, mpLoopRange: 0 },
+    `A-B repeat loop elements must be absent in MobilePlayerView (got: ${JSON.stringify(abElements)})`,
   );
 
-  // Cycle 3rd click -> clears A-B loop cleanly.
-  await page.click(".mpAbPill");
-  await page.waitForSelector(".mpAbBadge", { hidden: true, timeout: 4000 });
-  assert.equal(await page.$(".mpLoopRange"), null, "Clearing A-B loop must remove .mpLoopRange");
+  await assertNoHorizontalOverflow(page, [".mpOverlay", ".mpDock"], "player-clean-390-dark");
+  if (showcaseDir) {
+    await page.screenshot({ path: join(showcaseDir, "mobile-media-search-and-player-dark.png") });
+  }
 
   // Exit Player.
   await clickButtonIn(page, ".mpTopBar", "返回", "Close Media Player");
@@ -712,14 +683,16 @@ async function checkResponsiveMatrix(page) {
       await clickButtonIn(page, ".selectBarHeader", "结束多选", "Exit multi-select in matrix");
       await page.waitForSelector(".selectBar", { hidden: true, timeout: 4000 });
 
-      // 5. Media Library Search + Player A-B badge
+      // 5. Media Library Search (compact topBar search toggle + collapsible bar)
       await clickButtonIn(page, ".bottomNav", "媒体库", "Media tab in matrix");
+      await page.waitForSelector(".topBar [data-media-search-toggle]", { timeout: 5000 });
+      await page.click(".topBar [data-media-search-toggle]");
       await page.waitForSelector(".mlRoot .mediaSearch input", { timeout: 5000 });
       await setControlledInput(page, ".mediaSearch input", "cinema.maobu.test");
       await page.waitForSelector(".mlSearchCount", { timeout: 4000 });
-      await assertNoHorizontalOverflow(page, [".mlRoot", ".mlBar", ".mediaSearch"], `matrix-media-search-${tag}`);
-      await clickButtonIn(page, ".mediaSearch", "清空媒体搜索", "Clear media search in matrix");
-      await page.waitForSelector(".mlSearchCount", { hidden: true, timeout: 4000 });
+      await assertNoHorizontalOverflow(page, [".mlRoot", ".mlBar", ".mlToolbarRow", ".mediaSearch"], `matrix-media-search-${tag}`);
+      await page.click(".topBar [data-media-search-toggle]");
+      await page.waitForSelector(".mlSearchBar", { hidden: true, timeout: 4000 });
     }
   }
 }
@@ -770,8 +743,8 @@ export async function checkMobileRound3Showcase(page, baseUrl, options = {}) {
     // 4. Multi-Select BatchTagSheet tri-state + inline tag creation + apply (Dark showcase)
     await checkBatchTagSheet(page, showcaseDir);
 
-    // 5. Media Library Search & Player A-B Loop (Dark showcase)
-    await checkMediaSearchAndAbLoop(page, showcaseDir);
+    // 5. Media Library Search & Clean Player (A-B loop removed)
+    await checkMediaSearchAndPlayerClean(page, showcaseDir);
 
     // 6. Full 320 / 360 / 390 x Light / Dark zero-overflow responsive matrix
     await checkResponsiveMatrix(page);

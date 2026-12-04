@@ -478,7 +478,9 @@ async function checkMediaLibrarySort({ page, click }) {
     "MediaLibrary default '最新' sort should order newest completed items first",
   );
 
-  await clickButtonIn(page, ".mlRoot", /^名称$/, "MediaLibrary sort by 名称");
+  await page.waitForSelector('.mlRoot [data-ml-sort="newest"]', { timeout: 5000 });
+  await page.click('.mlRoot [data-ml-sort]');
+  await page.waitForSelector('.mlRoot [data-ml-sort="name"]', { timeout: 5000 });
   await page.waitForFunction(() => {
     const first = document.querySelector(".mlCardTitle, .mlListText strong")?.textContent?.trim();
     return first === "alpha-photo.png";
@@ -489,7 +491,8 @@ async function checkMediaLibrarySort({ page, click }) {
     "MediaLibrary '名称' sort should order items alphabetically",
   );
 
-  await clickButtonIn(page, ".mlRoot", /^大小$/, "MediaLibrary sort by 大小");
+  await page.click('.mlRoot [data-ml-sort]');
+  await page.waitForSelector('.mlRoot [data-ml-sort="size"]', { timeout: 5000 });
   await page.waitForFunction(() => {
     const first = document.querySelector(".mlCardTitle, .mlListText strong")?.textContent?.trim();
     return first === "mid-video.mp4";
@@ -500,7 +503,8 @@ async function checkMediaLibrarySort({ page, click }) {
     "MediaLibrary '大小' sort should order largest files first",
   );
 
-  await clickButtonIn(page, ".mlRoot", /^最新$/, "MediaLibrary sort back to 最新");
+  await page.click('.mlRoot [data-ml-sort]');
+  await page.waitForSelector('.mlRoot [data-ml-sort="newest"]', { timeout: 5000 });
   await page.waitForFunction(() => {
     const first = document.querySelector(".mlCardTitle, .mlListText strong")?.textContent?.trim();
     return first === "zeta-audio.mp3";

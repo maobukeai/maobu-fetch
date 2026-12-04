@@ -658,7 +658,7 @@ async function verifyQuickSpeedAndBatchTags(page, baseUrl, record, shots) {
 async function verifyInsightsModal(page, baseUrl, record, shots) {
   await waitAppReady(page, baseUrl, "light");
 
-  // Click sidebar "统计与计划" button
+  // Click sidebar "统计与计划" button -> inline full-pane view (no modal popup)
   const opened = await page.$$eval(".nav-pane .nav-item", (items) => {
     const btn = items.find((el) => (el.textContent || "").includes("统计与计划"));
     if (!btn) return false;
@@ -666,46 +666,48 @@ async function verifyInsightsModal(page, baseUrl, record, shots) {
     return true;
   });
   assert.equal(opened, true, "Sidebar should render 统计与计划 entry");
-  await page.waitForSelector(".ws-insights-dialog");
+  await page.waitForSelector('.ws-insights-pane[data-view="insights"]');
+  const modalLayerCount = await page.$$eval(".modal-layer", (els) => els.length);
+  assert.equal(modalLayerCount, 0, "WorkspaceInsightsView should render inline without .modal-layer popup");
 
   // Verify 4 KPI cards
-  const kpiCount = await page.$$eval(".ws-kpi-pill", (els) => els.length);
-  assert.equal(kpiCount, 4, "WorkspaceInsightsModal should show 4 real KPI stats");
+  const kpiCount = await page.$$eval(".wsi-kpi-card", (els) => els.length);
+  assert.equal(kpiCount, 4, "WorkspaceInsightsView should show 4 real KPI stats");
 
   // Verify interactive 7-day trend bar chart
-  const barCount = await page.$$eval(".ws-bar-col", (els) => els.length);
+  const barCount = await page.$$eval(".wsi-bar-col", (els) => els.length);
   assert.equal(barCount, 7, "7-day trend chart should render 7 daily bars");
-  const initialSummary = await page.$eval(".ws-day-detail-summary", (el) => el.textContent || "");
-  await page.click(".ws-bar-col:nth-child(4)");
-  const clickedSummary = await page.$eval(".ws-day-detail-summary", (el) => el.textContent || "");
+  const initialSummary = await page.$eval(".wsi-day-summary", (el) => el.textContent || "");
+  await page.click(".wsi-bar-col:nth-child(4)");
+  const clickedSummary = await page.$eval(".wsi-day-summary", (el) => el.textContent || "");
   assert.notEqual(
     clickedSummary,
     initialSummary,
     "Clicking a 7-day bar should update the selected day detail summary"
   );
   // Return to today (7th bar) which has multiple completed tasks
-  await page.click(".ws-bar-col:nth-child(7)");
+  await page.click(".wsi-bar-col:nth-child(7)");
 
   // Verify file-type breakdown bars
-  const categoryBars = await page.$$eval(".ws-cat-row", (els) => els.length);
+  const categoryBars = await page.$$eval(".wsi-cat-row", (els) => els.length);
   assert.ok(categoryBars >= 4, `Expected >=4 file-type breakdown bars, got ${categoryBars}`);
 
   // Verify scheduled tasks queue tab
-  await page.click('.ws-insights-tabs button[role="tab"]:nth-child(2)');
-  await page.waitForSelector(".ws-schedule-row");
-  const scheduledRows = await page.$$eval(".ws-schedule-row", (els) => els.length);
+  await page.click('.wsi-tabs button[role="tab"]:nth-child(2)');
+  await page.waitForSelector(".wsi-schedule-row");
+  const scheduledRows = await page.$$eval(".wsi-schedule-row", (els) => els.length);
   assert.equal(scheduledRows, 2, "Scheduled queue tab should display 2 scheduled tasks");
 
   // Switch back to Overview tab so KPIs (incl. 计划队列=2), 7-day interactive bar chart, and file-type breakdown bars shine
-  await page.click('.ws-insights-tabs button[role="tab"]:nth-child(1)');
-  await page.waitForSelector(".ws-bar-chart");
+  await page.click('.wsi-tabs button[role="tab"]:nth-child(1)');
+  await page.waitForSelector(".wsi-chart");
   await assertNoOverflow(page, "insights-light");
   shots.push({
     ...(await captureShot(page, "desktop-insights-light.png")),
-    caption: "桌面端浅色模式「统计与计划」中心（4 项实时 KPI、7 天交互趋势柱图、文件类型占比与计划队列计数）",
+    caption: "桌面端浅色模式「统计与计划」内嵌主工作区视图（4 项实时 KPI、7 天交互趋势柱图、文件类型占比与计划队列计数）",
   });
 
-  record("WorkspaceInsightsModal (4 KPIs, interactive 7-day chart, category breakdown, scheduled queue)");
+  record("WorkspaceInsightsView (inline pane, 4 KPIs, interactive 7-day chart, category breakdown, scheduled queue)");
 }
 
 async function verifyComposerCurlAndDetailsChecksum(page, baseUrl, record, shots) {

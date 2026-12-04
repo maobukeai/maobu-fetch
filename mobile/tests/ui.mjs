@@ -21,6 +21,7 @@ import { checkMobileUpgrades } from "./mobile-upgrades.mjs";
 import { checkMobileUiOverhaul } from "./mobile-ui-overhaul.mjs";
 import { checkMobileRound3Showcase } from "./mobile-round3-showcase.mjs";
 import { checkMobileRound4Showcase } from "./mobile-round4-showcase.mjs";
+import { checkMobileRound5RemediationAudit } from "./mobile-round5-remediation-audit.mjs";
 
 const assets = process.env.MAOBU_TEST_ANDROID_WEB_ASSETS
   || fileURLToPath(new URL("../app/build/generated/webAssets/", import.meta.url));
@@ -768,6 +769,13 @@ try {
         }
         if (name === "lan_drop_pull") {
           window.lanDropCalls = [...(window.lanDropCalls || []), { name, ...a }];
+          if (window.mockLanDropPullResult) {
+            const next = typeof window.mockLanDropPullResult === "function"
+              ? window.mockLanDropPullResult(a)
+              : window.mockLanDropPullResult;
+            ok(next);
+            return;
+          }
           ok({ device: "桌面工作站", links: ["https://mirror.example.org/from-desktop.iso", "https://example.org/notes.pdf"], expires_at: Date.now() + 300000 }); return;
         }
         if (name === "lan_drop_push") {
@@ -1105,6 +1113,7 @@ try {
   const lastFormats = () => page.evaluate(() => window.mediaCalls.filter(c => c.name === "media_add").map(c => [c.key, c.format]));
   await clip(); await has("默认最高可用画质"); await click("开始下载"); await page.waitForSelector(".sheet", { hidden: true });
   assert.deepEqual(await lastFormats(), [["ep1", 0]]);
+  await page.evaluate(() => document.querySelector(".toast")?.click());
   await clip(); await click("画质与选集"); await has("测试剧集");
   await page.click('.mediaGroup button[role="radio"][data-format-id="1"]'); await click("全选"); await click("开始下载"); await has("已添加 2 个下载任务");
   assert.deepEqual((await lastFormats()).slice(-2), [["ep1", 1], ["ep2", 1]]);
@@ -1752,6 +1761,8 @@ try {
     await page.waitForSelector(`.mlRoot [aria-label="${label}"]`);
   }
   assert.equal(await page.$('.mlRoot [aria-label="打开图片 未选/不应出现.png"]'), null);
+  await page.click('.topBar [data-media-search-toggle]');
+  await page.waitForSelector('.mlSearch input');
   await page.type('.mlSearch input', "第二目录");
   await page.waitForFunction(() => document.querySelectorAll('.mlCard').length === 1);
   await click("打开视频 第二目录/同名样片.mp4");
@@ -1760,6 +1771,8 @@ try {
   await click("返回");
   await page.waitForSelector('.mpOverlay', { hidden: true });
   await click("清空媒体搜索");
+  await page.click('.topBar [data-media-search-toggle]');
+  await page.waitForSelector('.mlSearchBar', { hidden: true });
 
   const mediaOpenChoice = 'select[aria-label="已完成媒体的打开方式"]';
   await click("下载设置");
@@ -1821,10 +1834,15 @@ try {
   for (const theme of ["light", "dark"]) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
     await page.waitForFunction(() => {
-      const row = document.querySelector(".mlLocalActions");
-      return row && row.scrollWidth <= row.clientWidth && [...row.querySelectorAll("button")].every(button => {
+      const row = document.querySelector(".topBar .iconGroup");
+      const pickers = row ? [
+        row.querySelector("[data-media-import-video]"),
+        row.querySelector("[data-media-import-image]"),
+      ].filter(Boolean) : [];
+      return row && pickers.length === 2 && row.scrollWidth <= row.clientWidth && pickers.every(button => {
         const box = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        return box.width > 0 && box.height > 0
+          && button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       });
     });
     await page.screenshot({ path: join(out, `media-local-pickers-320-${theme}.png`) });
@@ -3805,6 +3823,10 @@ try {
     showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
   });
   await checkMobileRound4Showcase(page, "http://127.0.0.1:" + server.address().port, {
+    out,
+    showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
+  });
+  await checkMobileRound5RemediationAudit(page, "http://127.0.0.1:" + server.address().port, {
     out,
     showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
   });
