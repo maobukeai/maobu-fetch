@@ -1,5 +1,9 @@
 //! Ephemeral, user-triggered Local-First LAN link drop server (Maobu LAN Drop v1).
 //! Never touches 127.0.0.1:17433 and never runs persistently.
+use aes_gcm::{
+    aead::{Aead, Payload},
+    Aes256Gcm, Nonce,
+};
 use axum::{
     body::Bytes, extract::{DefaultBodyLimit, State}, http::{HeaderMap, StatusCode},
     response::IntoResponse, routing::get, Json, Router,
@@ -15,7 +19,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 const SESSION_TTL_SECS: u64 = 300;
@@ -29,6 +33,10 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const FORBIDDEN_BRIDGE_PORT: u16 = 17433;
 const DROP_PATH: &str = "/v1/drop";
 const EVENT_RECEIVED: &str = "lan-drop-received";
+const SITE_CREDS_SUBKEY_SUFFIX: &[u8] = b":maobu-lan-site-creds-v1";
+const SITE_CREDS_AAD: &[u8] = b"maobu-lan-site-creds-v1";
+const SITE_CREDS_VERSION: &str = "v1";
+const SITE_CREDS_NONCE_LEN: usize = 12;
 
 type HmacSha256 = Hmac<Sha256>;
 static ACTIVE: Mutex<Option<ActiveSession>> = Mutex::new(None);
@@ -57,6 +65,31 @@ struct PostBody {
     device: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SyncedSiteCredential {
+    pub domain: String,
+    pub cookie: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Serialize)]
+struct GetDropResponse {
+    device: String,
+    links: Vec<String>,
+    expires_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encrypted_credentials: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PostDropResponse {
+    accepted: usize,
+    device: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encrypted_credentials: Option<String>,
+}
+
 struct SharedState {
     key: [u8; 32],
     device: String,
@@ -65,6 +98,8 @@ struct SharedState {
     links: Mutex<Vec<String>>,
     nonces: Mutex<HashSet<String>>,
     requests: Mutex<VecDeque<u64>>,
+    #[cfg(test)]
+    test_credentials: Option<Vec<SyncedSiteCredential>>,
 }
 
 struct ActiveSession {
@@ -286,6 +321,127 @@ fn verify_request(
     Ok(())
 }
 
+fn derive_site_creds_subkey(key: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(key);
+    hasher.update(SITE_CREDS_SUBKEY_SUFFIX);
+    hasher.finalize().into()
+}
+
+fn has_control_chars(value: &str) -> bool {
+    value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0))
+}
+
+pub(crate) fn encrypt_site_credentials(
+    key: &[u8; 32],
+    creds: &[SyncedSiteCredential],
+) -> Result<Option<String>, String> {
+    let filtered: Vec<SyncedSiteCredential> = creds
+        .iter()
+        .filter_map(|item| {
+            let domain = item.domain.trim();
+            let cookie = item.cookie.trim();
+            if domain.is_empty()
+                || cookie.is_empty()
+                || has_control_chars(domain)
+                || has_control_chars(cookie)
+            {
+                return None;
+            }
+            Some(SyncedSiteCredential {
+                domain: domain.to_owned(),
+                cookie: cookie.to_owned(),
+                updated_at: item.updated_at.trim().to_owned(),
+            })
+        })
+        .collect();
+    if filtered.is_empty() {
+        return Ok(None);
+    }
+    let subkey = derive_site_creds_subkey(key);
+    let plaintext = serde_json::to_vec(&filtered).map_err(|_| "站点凭证序列化失败".to_owned())?;
+    let mut nonce_bytes = [0u8; SITE_CREDS_NONCE_LEN];
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let cipher = <Aes256Gcm as aes_gcm::KeyInit>::new_from_slice(&subkey)
+        .map_err(|_| "站点凭证密钥派生失败".to_owned())?;
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload { msg: &plaintext, aad: SITE_CREDS_AAD },
+        )
+        .map_err(|_| "站点凭证加密失败".to_owned())?;
+    Ok(Some(format!(
+        "{SITE_CREDS_VERSION}.{}.{}",
+        URL_SAFE_NO_PAD.encode(nonce_bytes),
+        URL_SAFE_NO_PAD.encode(ciphertext)
+    )))
+}
+
+#[cfg(test)]
+pub(crate) fn decrypt_site_credentials(
+    key: &[u8; 32],
+    token: &str,
+) -> Result<Vec<SyncedSiteCredential>, String> {
+    let mut parts = token.split('.');
+    let version = parts.next().ok_or_else(|| "加密凭证格式无效".to_owned())?;
+    let nonce_b64 = parts.next().ok_or_else(|| "加密凭证格式无效".to_owned())?;
+    let ct_b64 = parts.next().ok_or_else(|| "加密凭证格式无效".to_owned())?;
+    if version != SITE_CREDS_VERSION || parts.next().is_some() {
+        return Err("不支持的加密凭证版本或格式".to_owned());
+    }
+    let nonce_bytes = URL_SAFE_NO_PAD
+        .decode(nonce_b64)
+        .map_err(|_| "加密凭证随机数解码失败".to_owned())?;
+    if nonce_bytes.len() != SITE_CREDS_NONCE_LEN {
+        return Err("加密凭证随机数长度无效".to_owned());
+    }
+    let ciphertext = URL_SAFE_NO_PAD
+        .decode(ct_b64)
+        .map_err(|_| "加密凭证密文解码失败".to_owned())?;
+    if ciphertext.is_empty() {
+        return Err("加密凭证密文为空".to_owned());
+    }
+    let subkey = derive_site_creds_subkey(key);
+    let cipher = <Aes256Gcm as aes_gcm::KeyInit>::new_from_slice(&subkey)
+        .map_err(|_| "站点凭证密钥派生失败".to_owned())?;
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload { msg: &ciphertext, aad: SITE_CREDS_AAD },
+        )
+        .map_err(|_| "站点凭证解密失败".to_owned())?;
+    serde_json::from_slice(&plaintext).map_err(|_| "站点凭证解析失败".to_owned())
+}
+
+async fn collect_site_credentials(state: &SharedState) -> Vec<SyncedSiteCredential> {
+    #[cfg(test)]
+    if let Some(override_creds) = &state.test_credentials {
+        return override_creds.clone();
+    }
+    let Some(app) = state.app.as_ref() else {
+        return Vec::new();
+    };
+    let Some(manager) = app.try_state::<crate::manager::SharedManager>() else {
+        return Vec::new();
+    };
+    let Ok(saved) = manager.store.media_credential_list().await else {
+        return Vec::new();
+    };
+    saved
+        .into_iter()
+        .map(|item| SyncedSiteCredential {
+            domain: item.domain,
+            cookie: item.cookie,
+            updated_at: item.updated_at,
+        })
+        .collect()
+}
+
+async fn load_encrypted_credentials(state: &SharedState) -> Option<String> {
+    let creds = collect_site_credentials(state).await;
+    encrypt_site_credentials(&state.key, &creds).ok().flatten()
+}
+
 fn err_json(code: StatusCode, msg: &str) -> axum::response::Response {
     (code, Json(serde_json::json!({ "error": msg }))).into_response()
 }
@@ -295,9 +451,17 @@ async fn handle_get(State(state): State<Arc<SharedState>>, headers: HeaderMap) -
         return err_json(code, msg);
     }
     let links = state.links.lock().map(|g| g.clone()).unwrap_or_default();
-    (StatusCode::OK, Json(serde_json::json!({
-        "device": state.device, "links": links, "expires_at": state.expires_at,
-    }))).into_response()
+    let encrypted_credentials = load_encrypted_credentials(&state).await;
+    (
+        StatusCode::OK,
+        Json(GetDropResponse {
+            device: state.device.clone(),
+            links,
+            expires_at: state.expires_at,
+            encrypted_credentials,
+        }),
+    )
+        .into_response()
 }
 
 async fn handle_post(
@@ -323,7 +487,16 @@ async fn handle_post(
             links: clean, device: from_device, received_at: now_secs(),
         });
     }
-    (StatusCode::OK, Json(serde_json::json!({ "accepted": accepted, "device": state.device }))).into_response()
+    let encrypted_credentials = load_encrypted_credentials(&state).await;
+    (
+        StatusCode::OK,
+        Json(PostDropResponse {
+            accepted,
+            device: state.device.clone(),
+            encrypted_credentials,
+        }),
+    )
+        .into_response()
 }
 
 fn build_router(state: Arc<SharedState>) -> Router {
@@ -364,6 +537,8 @@ pub(crate) async fn start(app: AppHandle, bind_ip: &str, links: Vec<String>) -> 
         key, device: device.clone(), expires_at, app: Some(app),
         links: Mutex::new(clean_links.clone()), nonces: Mutex::new(HashSet::new()),
         requests: Mutex::new(VecDeque::new()),
+        #[cfg(test)]
+        test_credentials: None,
     });
     let (tx, rx) = oneshot::channel::<()>();
     {
@@ -462,6 +637,7 @@ mod tests {
             key, device: "TestPC".into(), expires_at: now_secs() + 120, app: None,
             links: Mutex::new(vec!["https://example.org/demo.zip".into()]),
             nonces: Mutex::new(HashSet::new()), requests: Mutex::new(VecDeque::new()),
+            test_credentials: None,
         });
         let (listener, port) = bind_ephemeral(Ipv4Addr::LOCALHOST).await.unwrap();
         let (tx, rx) = oneshot::channel::<()>();
@@ -490,7 +666,190 @@ mod tests {
             .header("X-Maobu-Drop-Ts", ts.to_string()).header("X-Maobu-Drop-Nonce", nonce2)
             .header("X-Maobu-Drop-Sig", sig2).body(post_bytes.to_vec()).send().await.unwrap();
         assert_eq!(post_res.status(), StatusCode::OK);
-        assert_eq!(post_res.json::<serde_json::Value>().await.unwrap()["accepted"], 1);
+        let post_body = post_res.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(post_body["accepted"], 1);
+        assert!(body.get("encrypted_credentials").is_none());
+        assert!(post_body.get("encrypted_credentials").is_none());
+        let _ = tx.send(());
+    }
+
+    #[test]
+    fn site_credentials_encrypt_decrypt_round_trip_and_aad_integrity() {
+        let key = [0x42u8; 32];
+        let wrong_key = [0x24u8; 32];
+        let input = vec![
+            SyncedSiteCredential {
+                domain: " bilibili.com ".into(),
+                cookie: " SESSDATA=abc123; bili_jct=xyz ".into(),
+                updated_at: "2026-12-04T08:00:00Z".into(),
+            },
+            SyncedSiteCredential {
+                domain: "   ".into(),
+                cookie: "ignored=1".into(),
+                updated_at: "".into(),
+            },
+            SyncedSiteCredential {
+                domain: "douyin.com".into(),
+                cookie: "  ".into(),
+                updated_at: "".into(),
+            },
+            SyncedSiteCredential {
+                domain: "x.com".into(),
+                cookie: "auth_token=tok_001".into(),
+                updated_at: "2026-12-04T08:01:00Z".into(),
+            },
+        ];
+
+        let token = encrypt_site_credentials(&key, &input)
+            .expect("encryption succeeds")
+            .expect("non-empty credentials produce token");
+        assert!(token.starts_with("v1."));
+        assert!(!token.contains("SESSDATA"));
+        assert!(!token.contains("auth_token"));
+
+        let decoded = decrypt_site_credentials(&key, &token).expect("decryption succeeds");
+        assert_eq!(
+            decoded,
+            vec![
+                SyncedSiteCredential {
+                    domain: "bilibili.com".into(),
+                    cookie: "SESSDATA=abc123; bili_jct=xyz".into(),
+                    updated_at: "2026-12-04T08:00:00Z".into(),
+                },
+                SyncedSiteCredential {
+                    domain: "x.com".into(),
+                    cookie: "auth_token=tok_001".into(),
+                    updated_at: "2026-12-04T08:01:00Z".into(),
+                },
+            ]
+        );
+
+        // Wrong key must fail decryption
+        assert!(decrypt_site_credentials(&wrong_key, &token).is_err());
+
+        // Tampered ciphertext must fail authentication
+        let parts: Vec<&str> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let mut ct = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        ct[0] ^= 0xff;
+        let tampered_ct = format!("{}.{}.{}", parts[0], parts[1], URL_SAFE_NO_PAD.encode(&ct));
+        assert!(decrypt_site_credentials(&key, &tampered_ct).is_err());
+
+        // Tampered nonce must fail authentication
+        let mut nonce = URL_SAFE_NO_PAD.decode(parts[1]).unwrap();
+        nonce[0] ^= 0x01;
+        let tampered_nonce = format!("{}.{}.{}", parts[0], URL_SAFE_NO_PAD.encode(&nonce), parts[2]);
+        assert!(decrypt_site_credentials(&key, &tampered_nonce).is_err());
+
+        // Wrong AAD must fail authentication (explicitly verify AAD binding)
+        let subkey = derive_site_creds_subkey(&key);
+        let cipher = <Aes256Gcm as aes_gcm::KeyInit>::new_from_slice(&subkey).unwrap();
+        let orig_nonce = URL_SAFE_NO_PAD.decode(parts[1]).unwrap();
+        let orig_ct = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        assert!(
+            cipher
+                .decrypt(
+                    Nonce::from_slice(&orig_nonce),
+                    Payload { msg: &orig_ct, aad: b"wrong-aad" },
+                )
+                .is_err()
+        );
+
+        // Empty or blank-only list returns None
+        assert_eq!(encrypt_site_credentials(&key, &[]).unwrap(), None);
+        assert_eq!(
+            encrypt_site_credentials(
+                &key,
+                &[
+                    SyncedSiteCredential {
+                        domain: "  ".into(),
+                        cookie: "a=1".into(),
+                        updated_at: "".into(),
+                    },
+                    SyncedSiteCredential {
+                        domain: "bilibili.com".into(),
+                        cookie: "".into(),
+                        updated_at: "".into(),
+                    },
+                ],
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn get_and_post_attach_encrypted_credentials_when_present() {
+        let key = [0x19u8; 32];
+        let creds = vec![SyncedSiteCredential {
+            domain: "bilibili.com".into(),
+            cookie: "SESSDATA=secret_demo".into(),
+            updated_at: "2026-12-04T08:05:00Z".into(),
+        }];
+        let state = Arc::new(SharedState {
+            key,
+            device: "CredPC".into(),
+            expires_at: now_secs() + 120,
+            app: None,
+            links: Mutex::new(vec!["https://example.org/video.mp4".into()]),
+            nonces: Mutex::new(HashSet::new()),
+            requests: Mutex::new(VecDeque::new()),
+            test_credentials: Some(creds.clone()),
+        });
+        let (listener, port) = bind_ephemeral(Ipv4Addr::LOCALHOST).await.unwrap();
+        let (tx, rx) = oneshot::channel::<()>();
+        let router = build_router(Arc::clone(&state));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+
+        let client = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}{DROP_PATH}");
+        let ts = now_secs();
+
+        let nonce1 = "nonce_creds_get_01";
+        let sig1 = sign_request(&key, "GET", DROP_PATH, ts, nonce1, &[]).unwrap();
+        let get_res = client
+            .get(&url)
+            .header("X-Maobu-Drop-Ts", ts.to_string())
+            .header("X-Maobu-Drop-Nonce", nonce1)
+            .header("X-Maobu-Drop-Sig", sig1)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let get_body: serde_json::Value = get_res.json().await.unwrap();
+        let get_token = get_body["encrypted_credentials"]
+            .as_str()
+            .expect("GET /v1/drop should include encrypted_credentials");
+        assert_eq!(decrypt_site_credentials(&key, get_token).unwrap(), creds);
+
+        let post_bytes = br#"{"links":["https://example.org/from-phone.mp4"],"device":"Phone"}"#;
+        let nonce2 = "nonce_creds_post02";
+        let sig2 = sign_request(&key, "POST", DROP_PATH, ts, nonce2, post_bytes).unwrap();
+        let post_res = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-Maobu-Drop-Ts", ts.to_string())
+            .header("X-Maobu-Drop-Nonce", nonce2)
+            .header("X-Maobu-Drop-Sig", sig2)
+            .body(post_bytes.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post_res.status(), StatusCode::OK);
+        let post_body: serde_json::Value = post_res.json().await.unwrap();
+        let post_token = post_body["encrypted_credentials"]
+            .as_str()
+            .expect("POST /v1/drop should include encrypted_credentials");
+        assert_eq!(decrypt_site_credentials(&key, post_token).unwrap(), creds);
+        // Each response must use a fresh random nonce.
+        assert_ne!(get_token, post_token);
+
         let _ = tx.send(());
     }
 }

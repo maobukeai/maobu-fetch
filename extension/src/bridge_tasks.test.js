@@ -16,12 +16,31 @@ globalThis.crypto ??= webcrypto;
 // 因此 background.js 改为顶层 await 动态导入。
 globalThis.chrome = {
   storage: { local: { get: async () => ({}), set: async () => {} }, session: { set: async () => {} } },
-  runtime: { id: "test-extension-id", onInstalled: { addListener: () => {} }, onMessage: { addListener: (fn) => { (globalThis.__bgMessageHandlers ||= []).push(fn); } } },
+  runtime: {
+    id: "test-extension-id",
+    getURL: (path) => `chrome-extension://test-extension-id/${path}`,
+    onInstalled: { addListener: () => {} },
+    onMessage: { addListener: (fn) => { (globalThis.__bgMessageHandlers ||= []).push(fn); } },
+  },
   contextMenus: { removeAll: (cb) => cb && cb(), create: () => {}, onClicked: { addListener: (fn) => { (globalThis.__bgContextMenuHandlers ||= []).push(fn); } } },
   downloads: { onCreated: { addListener: () => {} } },
-  tabs: { query: async () => [], sendMessage: async () => ({}), onUpdated: { addListener: () => {} } },
+  tabs: {
+    query: async (...args) => (globalThis.__bgTabsQuery ? globalThis.__bgTabsQuery(...args) : []),
+    sendMessage: async () => ({}),
+    onUpdated: { addListener: () => {} },
+    onRemoved: { addListener: () => {} },
+  },
+  windows: {
+    create: async (...args) => (globalThis.__bgWindowsCreate ? globalThis.__bgWindowsCreate(...args) : { id: 99, tabs: [{ id: 199 }] }),
+    remove: async () => {},
+    onRemoved: { addListener: () => {} },
+  },
   cookies: { getAll: async () => [] },
-  notifications: { create: () => {} },
+  notifications: {
+    create: () => {},
+    onClicked: { addListener: (fn) => { (globalThis.__bgNotificationClickHandlers ||= []).push(fn); } },
+  },
+  action: { openPopup: async () => {} },
 };
 
 const {
@@ -1087,13 +1106,16 @@ test("handleContextMenuDownload: 成功时携带推导文件名与认证头发�
     title: "ChatGPT",
   };
 
+  let focusCalls = 0;
   const success = await handleContextMenuDownload(info, tab, {
     sendTask: mockSendTask,
     notify: mockNotify,
     cookies: mockCookiesApi,
+    focusDesktop: () => { focusCalls += 1; },
   });
 
   assert.equal(success, true);
+  assert.equal(focusCalls, 0, "handleContextMenuDownload must NOT auto-focus desktop");
   assert.equal(sentUrl, "https://chatgpt.com/backend-api/estuary/content?id=file_kitten_123");
   assert.equal(sentFileName, "file_kitten_123.png");
   assert.equal(sentExtra?.headers?.["Referer"], "https://chatgpt.com/");
@@ -1321,6 +1343,200 @@ test("lumaget-selection: 划词单条直链按目标 URL 读取 Cookie 且支持
       assert.equal(taskBodies.length, 1);
       assert.equal(taskBodies[0].url, "https://cdn.example.com/video_(1080p).mp4");
       assert.equal(taskBodies[0].headers.Cookie, "dl_auth=ok_1");
+    },
+  );
+});
+
+// === 静默接管回归：所有下载路径不得自动调用 POST /v1/focus，仅显式唤起与通知点击允许 ===
+
+test("silent takeover: sendPageMedia (normal & pikpak), send-pikpak-task, and handleContextMenuDownload never call /v1/focus", async () => {
+  const focusCalls = [];
+  const taskUrls = [];
+  let probeMode = "normal";
+
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok" },
+      fetchImpl: async (url, options = {}) => {
+        const text = String(url);
+        if (text.includes("/v1/focus")) {
+          focusCalls.push({ url: text, method: options.method });
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        if (text.includes("/v1/media/probe")) {
+          if (probeMode === "pikpak") {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                title: "PikPak Demo",
+                extractor: "pikpak",
+                formats: [{ id: "src", url: "https://dl.mypikpak.com/demo.mp4", height: 1080, has_video: true, has_audio: true, extension: "mp4" }],
+              }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              title: "Bilibili Demo",
+              extractor: "bilibili",
+              formats: [{ id: "mp4-1080", height: 1080, has_video: true, has_audio: true, extension: "mp4" }],
+            }),
+          };
+        }
+        if (text.includes("/v1/tasks")) {
+          taskUrls.push(JSON.parse(options.body).url);
+          return { ok: true, status: 201, json: async () => ({ id: `t-${taskUrls.length}` }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async (handler) => {
+      globalThis.chrome.cookies = { getAll: async () => [] };
+
+      // 1. sendPageMedia (normal branch)
+      probeMode = "normal";
+      const normalRes = await sendBackgroundMessage(handler, {
+        type: "download-page-media",
+        url: "https://www.bilibili.com/video/BV1demo",
+        title: "Bilibili Demo",
+      });
+      assert.equal(normalRes.ok, true);
+
+      // 2. sendPageMedia (pikpak branch)
+      probeMode = "pikpak";
+      const pikpakProbeRes = await sendBackgroundMessage(handler, {
+        type: "download-page-media",
+        url: "https://mypikpak.com/drive/file/demo",
+        title: "PikPak Demo",
+      });
+      assert.equal(pikpakProbeRes.ok, true);
+
+      // 3. send-pikpak-task
+      const pikpakTaskRes = await sendBackgroundMessage(handler, {
+        type: "send-pikpak-task",
+        url: "https://dl.mypikpak.com/direct.mp4",
+        fileName: "direct.mp4",
+        connectionCount: 16,
+      });
+      assert.equal(pikpakTaskRes.ok, true);
+
+      // 4. handleContextMenuDownload (without custom sendTask/focusDesktop, hitting real signedFetch)
+      const ctxOk = await handleContextMenuDownload(
+        { linkUrl: "https://example.com/archive.zip" },
+        { id: 1, url: "https://example.com/", title: "Example" },
+        { notify: () => {}, cookies: { getAll: async () => [] } },
+      );
+      assert.equal(ctxOk, true);
+
+      assert.equal(taskUrls.length, 4);
+      assert.equal(focusCalls.length, 0, "download paths must NEVER call POST /v1/focus");
+    },
+  );
+});
+
+test("silent takeover: send-landisk-batch-task creates task without calling /v1/focus", async () => {
+  const { resetDesktopGateCacheForTest } = await import("./background.js");
+  resetDesktopGateCacheForTest();
+  const focusCalls = [];
+  const taskBodies = [];
+
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok", intercept: true },
+      fetchImpl: async (url, options = {}) => {
+        const text = String(url);
+        if (text.includes("/v1/focus")) {
+          focusCalls.push(text);
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        if (text.includes("/v1/health")) {
+          return { ok: true, status: 200, json: async () => ({ takeover_enabled: true }) };
+        }
+        if (text.includes("/v1/tasks")) {
+          taskBodies.push(JSON.parse(options.body));
+          return { ok: true, status: 201, json: async () => ({ id: "landisk-1" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async (handler) => {
+      const sourceTab = { id: 55, url: "http://192.168.1.50:8080/files", incognito: false };
+      globalThis.chrome.tabs.get = async (id) => (id === 55 ? sourceTab : null);
+      globalThis.chrome.webNavigation = {
+        getFrame: async () => ({ documentId: "doc-landisk-1", url: sourceTab.url }),
+      };
+      globalThis.chrome.cookies = { getAll: async () => [] };
+      const prevWinCreate = globalThis.__bgWindowsCreate;
+      globalThis.__bgWindowsCreate = async (opts) => {
+        const approvalId = decodeURIComponent(String(opts.url).split("#")[1] || "");
+        setTimeout(() => {
+          handler(
+            { type: "landisk-approval-choice", id: approvalId, accepted: true },
+            { url: opts.url, tab: { id: 902 } },
+            () => {},
+          );
+        }, 0);
+        return { id: 901, tabs: [{ id: 902 }] };
+      };
+      try {
+        const response = await new Promise((resolve) => {
+          handler(
+            {
+              type: "send-landisk-batch-task",
+              url: "http://192.168.1.50:8080/api/download/batch",
+              body: "files=movie.mp4&folderName=demo",
+              fileName: "demo.zip",
+            },
+            {
+              tab: sourceTab,
+              frameId: 0,
+              documentId: "doc-landisk-1",
+              url: sourceTab.url,
+              origin: "http://192.168.1.50:8080",
+            },
+            resolve,
+          );
+        });
+        assert.equal(response.ok, true);
+        assert.equal(taskBodies.length, 1);
+        assert.equal(taskBodies[0].url, "http://192.168.1.50:8080/api/download/batch");
+        assert.equal(focusCalls.length, 0, "send-landisk-batch-task must NEVER call POST /v1/focus");
+      } finally {
+        globalThis.__bgWindowsCreate = prevWinCreate;
+      }
+    },
+  );
+});
+
+test("explicit focus: focus-desktop message and notification click DO call POST /v1/focus", async () => {
+  const focusCalls = [];
+
+  await withMagnetEnv(
+    {
+      storageLocal: { bridgeToken: "tok" },
+      fetchImpl: async (url, options = {}) => {
+        const text = String(url);
+        if (text.includes("/v1/focus") && options.method === "POST") {
+          focusCalls.push(text);
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    },
+    async (handler) => {
+      // 1. Explicit #focusDesktop button message
+      const res = await sendBackgroundMessage(handler, { type: "focus-desktop" });
+      assert.equal(res.ok, true);
+      assert.equal(focusCalls.length, 1);
+
+      // 2. Explicit user click on a clickable notification
+      const onNotifyClick = globalThis.__bgNotificationClickHandlers.at(-1);
+      assert.equal(typeof onNotifyClick, "function");
+      onNotifyClick("takeover-added");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(focusCalls.length, 2);
     },
   );
 });

@@ -32,6 +32,17 @@ export async function exerciseTasks(config) {
   await action(cancelled.id,'cancel');await wait(cancelled.id,'cancelled');
   const completed=await send('/v1/tasks',{...base,url:config.source_url,file_name:'complete.bin',connection_count:4,expected_checksum:config.expected_sha256});
   await action(completed.id,'resume');await wait(completed.id,'completed');
+  // Verify context-menu takeover stays silent and never calls POST /v1/focus automatically.
+  let focusCalls=0;
+  let focusRequests=0;
+  const origFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{if(String(url).includes('/v1/focus'))focusRequests+=1;return origFetch(url,options);};
+  try {
+    await background.handleContextMenuDownload({linkUrl:config.source_url},tab,{sendTask:async()=>({id:'silent-check'}),notify:()=>{},focusDesktop:()=>{focusCalls+=1;}});
+  } finally {
+    globalThis.fetch=origFetch;
+  }
+  if(focusCalls!==0||focusRequests!==0)throw new Error('Context-menu download must not auto-focus desktop');
   return {cancelled_task:cancelled.id,completed_task:completed.id,created_status:201,pause:true,resume:true,cancel:true,completed:true};
 }
 
@@ -42,7 +53,9 @@ export async function downloadWhileOffline(config) {
   const background=await import('./background.js');
   const tab=(await chrome.tabs.query({})).find(tab=>tab.url===new URL('/',config.source_url).href);
   const notifications=[];
-  await background.handleContextMenuDownload({linkUrl:config.source_url},tab,{notify:title=>notifications.push(title),focusDesktop:()=>{}});
+  let focusCalls=0;
+  await background.handleContextMenuDownload({linkUrl:config.source_url},tab,{notify:title=>notifications.push(title),focusDesktop:()=>{focusCalls+=1;}});
+  if(focusCalls!==0)throw new Error('Offline download fallback must not call focusDesktop');
   const deadline=Date.now()+10000;
   while(Date.now()<deadline) {
     const downloads=await chrome.downloads.search({url:config.source_url});

@@ -123,3 +123,17 @@ test("wiring: manifest content_scripts 与 background 兜底注入保持一致",
     assert.ok(existsSync(join(__dirname, file.replace(/^src\//, ""))), `注入文件不存在：${file}`);
   }
 });
+
+// ---- 4. 静默接管契约（仅显式唤起与通知点击允许调用 focusDesktop） ----
+
+test("wiring: background.js 仅在 focus-desktop 与通知点击中调用 focusDesktop，interceptor.js 绝不调用", () => {
+  const bg = read("background.js");
+  const interceptor = read("interceptor.js");
+  const focusInvocations = [...bg.matchAll(/\bfocusDesktop\s*\(/g)];
+  assert.equal(
+    focusInvocations.length,
+    2,
+    `background.js 只允许 2 处显式调用 focusDesktop()（focus-desktop 消息与通知点击），实际发现 ${focusInvocations.length} 处`,
+  );
+  assert.ok(!/\bfocusDesktop\b|\/v1\/focus/.test(interceptor), "interceptor.js 不得调用 focusDesktop 或 /v1/focus");
+});

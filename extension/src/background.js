@@ -214,12 +214,10 @@ async function sendPageMedia(url, title, tab) {
       connection_count: 16,
     });
     notify("已添加到猫步下载器", `已开启 16 线程极速下载：${fileName}`);
-    void focusDesktop();
     return;
   }
 
   await sendTask(probeUrl, task.fileName, { media: task.media });
-  void focusDesktop();
 }
 
 /// 从媒体 URL 推导规范文件名（特别针对 ChatGPT 生成图片从 id 参数推导）。
@@ -272,7 +270,6 @@ export async function handleContextMenuDownload(info, tab, deps = {}) {
   const notifyFn = deps.notify || notify;
   const downloadsApi = deps.downloads || (typeof chrome !== "undefined" ? chrome?.downloads : undefined);
   const cookiesApi = deps.cookies || (typeof chrome !== "undefined" ? chrome?.cookies : undefined);
-  const focusDesktopFn = deps.focusDesktop || focusDesktop;
 
   let url = info.linkUrl || info.srcUrl || info.pageUrl;
   if (!url) return false;
@@ -294,7 +291,6 @@ export async function handleContextMenuDownload(info, tab, deps = {}) {
   try {
     await sendTaskFn(url, fileName, { headers });
     notifyFn("已发送到猫步下载器", fileName || tab?.title || url);
-    void focusDesktopFn?.();
     return true;
   } catch (error) {
     // 桌面端未开启、离线或受到网络/Cloudflare/403拦截时，自动安全回退至浏览器下载
@@ -773,7 +769,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           connection_count: connectionCount,
         });
         notify("猫步下载器", `已添加 PikPak 任务 (${connectionCount} 线程)：${message.fileName || "文件"}`);
-        void focusDesktop();
         return { ok: true, item: task };
       } catch (error) {
         const friendly = friendlyBridgeError(error);
@@ -804,7 +799,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         headers, method: "POST", body: request.body, connection_count: 16,
       });
       notify("猫步下载器", `已添加打包下载：${request.fileName}`);
-      void focusDesktop();
       return { ok: true, item: task };
     }
     // 页内悬浮按钮（page 模式）：MSE 站点（B 站/YouTube 等）拿不到 http(s) 直链，
