@@ -271,5 +271,8 @@
   "statsSummaryTopTypes": "Top file types: {types}",
   "statsSummaryTypeItem": "{label} {count} ({size})",
   "statsListSep": ", ",
-  "statsChartDayAria": "{day}, {count} completed, {size}"
+  "statsChartDayAria": "{day}, {count} completed, {size}",
+  "syncFromPc": "Sync from PC",
+  "syncFromPcTitle": "Auto-sync PC site sessions",
+  "syncFromPcHint": "Connecting to your PC via LAN Drop automatically encrypts and syncs all saved PC site logins to your phone."
 }

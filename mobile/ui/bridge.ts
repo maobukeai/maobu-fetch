@@ -29,8 +29,18 @@ export interface Incoming {
 }
 export interface LanDropTarget { addr: string; key: string; }
 export interface LanDropScanResult { uri: string; cancelled?: boolean; }
-export interface LanDropPullResult { device: string; links: string[]; expires_at?: number; }
-export interface LanDropPushResult { accepted: number; device: string; }
+export interface LanDropSyncedSessions { count: number; site_ids?: string[]; site_names?: string[]; }
+export interface LanDropPullResult {
+  device: string;
+  links: string[];
+  expires_at?: number;
+  synced_sessions?: LanDropSyncedSessions;
+}
+export interface LanDropPushResult {
+  accepted: number;
+  device: string;
+  synced_sessions?: LanDropSyncedSessions;
+}
 export interface SafeInsetsInfo { topPx: number; bottomPx: number; webTopPx: number; }
 export interface StartupRecoveryReport {
   interrupted_count: number;

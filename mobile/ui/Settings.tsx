@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Archive, Bell, CalendarClock, ChevronRight, FolderCog, FolderOpen, Globe, Info,
   KeyRound, Layers, QrCode, RotateCcw, Save, Search, SlidersHorizontal, Wifi, X,
@@ -92,6 +92,46 @@ function SettingsWorkbenchBar({
   hasSearch: boolean;
   text: SettingsTranslator;
 }) {
+  const stripRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pillRefs = useRef<Map<SettingsCategoryId, HTMLButtonElement>>(new Map());
+  const [slider, setSlider] = useState({ left: 0, width: 0, ready: false });
+  const [isAnimated, setIsAnimated] = useState(false);
+
+  const measure = useCallback(() => {
+    const activeBtn = pillRefs.current.get(activeCategory);
+    if (!activeBtn) return;
+    const left = activeBtn.offsetLeft;
+    const width = activeBtn.offsetWidth;
+    if (width <= 0) return;
+    setSlider(prev => (
+      prev.ready && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5
+        ? prev
+        : { left, width, ready: true }
+    ));
+  }, [activeCategory]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, text, hasSearch]);
+
+  useEffect(() => {
+    if (!slider.ready || isAnimated) return;
+    const raf = requestAnimationFrame(() => setIsAnimated(true));
+    return () => cancelAnimationFrame(raf);
+  }, [slider.ready, isAnimated]);
+
+  useEffect(() => {
+    const strip = stripRef.current;
+    const track = trackRef.current;
+    if (!strip || !track || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(strip);
+    observer.observe(track);
+    for (const node of pillRefs.current.values()) observer.observe(node);
+    return () => observer.disconnect();
+  }, [measure, text]);
+
   return <div className="settingsWorkbench">
     <div className="settingsSearchBox">
       <Search className="settingsSearchIcon" aria-hidden="true" />
@@ -107,19 +147,43 @@ function SettingsWorkbenchBar({
         <X aria-hidden="true" />
       </button>}
     </div>
-    <div className="settingsCatStrip" role="group" aria-label={text("categoryFilterLabel")}>
-      {SETTINGS_CATEGORIES.map(cat => {
-        const active = !hasSearch && activeCategory === cat.id;
-        return <button
-          key={cat.id}
-          type="button"
-          className={"settingsCatPill" + (active ? " active" : "")}
-          aria-pressed={active}
-          onClick={() => onCategoryChange(cat.id)}
-        >
-          {text(cat.labelKey)}
-        </button>;
-      })}
+    <div
+      ref={stripRef}
+      className={"settingsCatStrip" + (isAnimated ? " isAnimated" : "")}
+      role="group"
+      aria-label={text("categoryFilterLabel")}
+    >
+      <div ref={trackRef} className="settingsCatTrack">
+        {slider.ready && (
+          <span
+            className={"settingsCatSlider" + (hasSearch ? " isHidden" : "")}
+            aria-hidden="true"
+            style={{
+              width: `${slider.width}px`,
+              transform: `translate3d(${slider.left}px, 0, 0)`,
+            }}
+          />
+        )}
+        {SETTINGS_CATEGORIES.map(cat => {
+          const active = !hasSearch && activeCategory === cat.id;
+          return <button
+            key={cat.id}
+            ref={el => {
+              if (el) pillRefs.current.set(cat.id, el);
+              else pillRefs.current.delete(cat.id);
+            }}
+            type="button"
+            className={"settingsCatPill" + (active ? " active" : "")}
+            aria-pressed={active}
+            onClick={event => {
+              event.currentTarget.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+              onCategoryChange(cat.id);
+            }}
+          >
+            {text(cat.labelKey)}
+          </button>;
+        })}
+      </div>
     </div>
   </div>;
 }
@@ -297,6 +361,7 @@ export function Settings({
   const [updatingTrackers, setUpdatingTrackers] = useState(false);
   const [baseline, setBaseline] = useState<SettingsDraftSnapshot | null>(null);
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("all");
+  const [catRevealTick, setCatRevealTick] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
   const autoOpenedFoldsRef = useRef<WeakSet<HTMLDetailsElement>>(new WeakSet());
@@ -383,6 +448,7 @@ export function Settings({
     });
   }
   function handleCategoryChange(next: SettingsCategoryId) {
+    if (next !== activeCategory || searchQuery) setCatRevealTick(tick => tick + 1);
     setActiveCategory(next);
     if (searchQuery) setSearchQuery("");
     bodyRef.current?.closest(".mainPane")?.scrollTo({ top: 0, behavior: "auto" });
@@ -555,7 +621,11 @@ export function Settings({
       hasSearch={hasSearch}
       text={text}
     />
-    <div className="settingsBody" ref={bodyRef}>
+    <div
+      className="settingsBody"
+      ref={bodyRef}
+      data-cat-reveal={catRevealTick === 0 ? undefined : (catRevealTick % 2 === 1 ? "a" : "b")}
+    >
       {hasUpdate && updateResult && !hasSearch && (activeCategory === "all" || activeCategory === "storage") && (
         <div className="aboutUpdateBanner" role="status">
           <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>

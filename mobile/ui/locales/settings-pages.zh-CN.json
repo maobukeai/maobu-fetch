@@ -271,5 +271,8 @@
   "statsSummaryTopTypes": "主要文件类型：{types}",
   "statsSummaryTypeItem": "{label} {count} 项（{size}）",
   "statsListSep": "、",
-  "statsChartDayAria": "{day}，{count} 项，{size}"
+  "statsChartDayAria": "{day}，{count} 项，{size}",
+  "syncFromPc": "从电脑同步",
+  "syncFromPcTitle": "自动同步电脑端登录态",
+  "syncFromPcHint": "通过局域网传链接连接电脑时，自动加密同步电脑已保存的站点登录态到手机。"
 }

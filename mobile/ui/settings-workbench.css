@@ -95,49 +95,107 @@
 }
 
 .settingsCatStrip {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding: 1px 0;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--soft);
   min-width: 0;
   max-width: 100%;
 }
 .settingsCatStrip::-webkit-scrollbar {
   display: none;
 }
+.settingsCatTrack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 100%;
+}
+.settingsCatSlider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--mb-pill-shadow, 0 1px 3px rgba(15, 23, 42, 0.1), 0 1px 1px rgba(15, 23, 42, 0.05)),
+    inset 0 0 0 1px color-mix(in srgb, var(--blue) 18%, transparent);
+  pointer-events: none;
+  opacity: 1;
+  will-change: transform, width, opacity;
+}
+.settingsCatStrip.isAnimated .settingsCatSlider {
+  transition: transform 240ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    width 240ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity 160ms ease;
+}
+.settingsCatSlider.isHidden {
+  opacity: 0;
+}
 .settingsCatPill {
-  flex: 0 0 auto;
-  min-height: 28px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--page);
+  position: relative;
+  z-index: 1;
+  flex: 1 0 auto;
+  min-height: 29px;
+  padding: 4px 11px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 550;
   line-height: 1.3;
   white-space: nowrap;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+  transition: color 180ms ease, transform 120ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
 }
-.settingsCatPill:active {
+.settingsCatPill:not(:disabled):active {
+  background: transparent;
   transform: scale(0.96);
 }
 .settingsCatPill.active {
-  border-color: var(--blue);
-  background: var(--blue);
-  color: #ffffff;
-  font-weight: 600;
+  color: var(--blue);
+  font-weight: 650;
 }
-:root[data-theme="dark"] .settingsCatPill.active {
-  color: #0f253a;
+:root[data-theme="dark"] .settingsCatStrip {
+  background: color-mix(in srgb, var(--page) 78%, var(--soft));
+}
+:root[data-theme="dark"] .settingsCatSlider {
+  background: var(--card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .settingsCatPill.active {
-    color: #0f253a;
+  :root:not([data-theme="light"]) .settingsCatStrip {
+    background: color-mix(in srgb, var(--page) 78%, var(--soft));
   }
+  :root:not([data-theme="light"]) .settingsCatSlider {
+    background: var(--card);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
+  }
+}
+
+.settingsBody[data-cat-reveal="a"] {
+  animation: settingsSectionRevealA 160ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+}
+.settingsBody[data-cat-reveal="b"] {
+  animation: settingsSectionRevealB 160ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+}
+@keyframes settingsSectionRevealA {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes settingsSectionRevealB {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 /* Block visibility wrapper & Semantic section headers */
@@ -607,7 +665,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .settingsBody[data-cat-reveal="a"],
+  .settingsBody[data-cat-reveal="b"] {
+    animation: none !important;
+  }
   .settingsSearchBox,
+  .settingsCatSlider,
   .settingsCatPill,
   .settingsPage .field select,
   .settingsPage .settingsToolTile,

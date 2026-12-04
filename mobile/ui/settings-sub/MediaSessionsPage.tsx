@@ -1,6 +1,6 @@
 import { useSettingsPageText } from "./settings-sub-text";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, HardDrive, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Tv } from "lucide-react";
+import { ArrowLeft, ExternalLink, HardDrive, Laptop, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Tv } from "lucide-react";
 import { call, message } from "../bridge";
 import { DEFAULT_SITE_SESSIONS, siteLoginUrl, type SiteSession } from "./rules-model";
 import { PlatformNamingSettings } from "./PlatformNamingSettings";
@@ -11,6 +11,8 @@ import "./settings-sub.css";
 export interface MediaSessionsPageProps {
   onBack: () => void;
   onNotify: (msg: string) => void;
+  onOpenLanDrop?: () => void;
+  refreshKey?: number;
 }
 
 type SessionFilter = "all" | "signed" | "media" | "drive";
@@ -40,7 +42,7 @@ interface ClearReply {
   sites?: SiteSession[];
 }
 
-export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) {
+export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey = 0 }: MediaSessionsPageProps) {
   const text = useSettingsPageText();
   const [sites, setSites] = useState<SiteSession[]>(DEFAULT_SITE_SESSIONS);
   const [loading, setLoading] = useState(true);
@@ -65,6 +67,10 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    if (refreshKey > 0) void reload(true);
+  }, [refreshKey, reload]);
 
   const mediaCount = useMemo(() => sites.filter(s => s.category !== "drive").length, [sites]);
   const driveCount = useMemo(() => sites.filter(s => s.category === "drive").length, [sites]);
@@ -207,6 +213,27 @@ export function MediaSessionsPage({ onBack, onNotify }: MediaSessionsPageProps) 
                 {text("confirmClearAll")}
               </button>
             </div>
+          </div>
+        )}
+        {onOpenLanDrop && (
+          <div className="sessPcSyncCard">
+            <div className="sessPcSyncInfo">
+              <span className="sessPcSyncIcon" aria-hidden="true"><Laptop /></span>
+              <div className="sessPcSyncText">
+                <strong>{text("syncFromPcTitle")}</strong>
+                <small>{text("syncFromPcHint")}</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="sessPcSyncBtn"
+              data-sessions-pc-sync="true"
+              disabled={busyKey !== ""}
+              onClick={onOpenLanDrop}
+            >
+              <Laptop aria-hidden="true" />
+              <span>{text("syncFromPc")}</span>
+            </button>
           </div>
         )}
         <div className="sessFilterStrip" role="group" aria-label={text("sessionsTitle")}>

@@ -485,6 +485,96 @@
 .sessConfirmStrip {
   margin-top: 2px;
 }
+.sessPcSyncCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--blueSoft);
+  border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent);
+  min-width: 0;
+}
+.sessPcSyncInfo {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.sessPcSyncIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.sessPcSyncIcon svg {
+  width: 15px;
+  height: 15px;
+}
+.sessPcSyncText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sessPcSyncText strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.sessPcSyncText small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.sessPcSyncBtn {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--blue);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 130ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1)), background-color 140ms ease;
+}
+.sessPcSyncBtn svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+.sessPcSyncBtn:not(:disabled):active {
+  background: var(--blueActive);
+  transform: scale(0.95);
+}
+:root[data-theme="dark"] .sessPcSyncBtn {
+  color: #0f253a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sessPcSyncBtn {
+    color: #0f253a;
+  }
+}
+@media (max-width: 360px) {
+  .sessPcSyncCard {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .sessPcSyncBtn {
+    width: 100%;
+    justify-content: center;
+  }
+}
 .sessFilterStrip {
   display: flex;
   align-items: center;
@@ -1325,6 +1415,7 @@
   .sessPage .sessionRow.sessTile,
   .sessPage .sessionActions button.sessActionBtn,
   .sessPage .sessTrashBtn,
+  .sessPcSyncBtn,
   .sessFilterChip,
   .sessVarChip,
   .catPage .ruleControls button.catActBtn,

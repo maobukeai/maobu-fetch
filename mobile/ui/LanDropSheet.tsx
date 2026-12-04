@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDownToLine, CheckCircle2, ClipboardPaste, History, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck, X,
+  ArrowDownToLine, CheckCircle2, ClipboardPaste, History, KeyRound, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck, X,
 } from "lucide-react";
 import {
   call, message,
-  type LanDropPullResult, type LanDropPushResult, type LanDropScanResult, type LanDropTarget,
+  type LanDropPullResult, type LanDropPushResult, type LanDropScanResult, type LanDropSyncedSessions, type LanDropTarget,
 } from "./bridge";
 import { SegmentedSlider } from "./components/SegmentedSlider";
 import {
@@ -83,15 +83,29 @@ export function clearRecentLanSession(): void {
   clearRecentLanSessionRecord();
 }
 
+function formatSyncedSiteList(summary: LanDropSyncedSessions): string {
+  const names = (summary.site_names?.length ? summary.site_names : summary.site_ids ?? [])
+    .map(item => item.trim())
+    .filter(Boolean);
+  if (!names.length) return "";
+  const sep = workspaceText("lan.siteListSep");
+  if (names.length > 4) {
+    return `${names.slice(0, 4).join(sep)}${workspaceText("lan.siteListMore")}`;
+  }
+  return names.join(sep);
+}
+
 export function LanDropSheet({
   initialUri = "",
   initialSendText = "",
   onPullLinks,
+  onSessionsSynced,
   close,
 }: {
   initialUri?: string;
   initialSendText?: string;
   onPullLinks: (pulled: string[], device: string) => void;
+  onSessionsSynced?: (summary: LanDropSyncedSessions) => void;
   close: () => void;
 }) {
   const t = useWorkspaceText();
@@ -105,6 +119,7 @@ export function LanDropSheet({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pulled, setPulled] = useState<LanDropPullResult | null>(null);
+  const [syncedSessions, setSyncedSessions] = useState<LanDropSyncedSessions | null>(null);
   const [recentSession, setRecentSession] = useState<RecentLanSession | null>(() => (
     initialUri ? null : loadRecentLanSession()
   ));
@@ -250,20 +265,35 @@ export function LanDropSheet({
     }
   }
 
+  function handleSyncedSessions(synced?: LanDropSyncedSessions): LanDropSyncedSessions | null {
+    if (!synced || typeof synced.count !== "number" || synced.count <= 0) return null;
+    setSyncedSessions(synced);
+    onSessionsSynced?.(synced);
+    return synced;
+  }
+
   async function pullFromDesktop(targetAddr = addr, targetKey = key) {
     const issue = validateLanDropInput(targetAddr, targetKey);
     if (issue) { setError(issue); return; }
-    setBusy(true); setError(""); setNotice(""); setPulled(null);
+    setBusy(true); setError(""); setNotice(""); setPulled(null); setSyncedSessions(null);
     try {
       const res = await call<LanDropPullResult>("lan_drop_pull", {
         uri: buildLanUri(targetAddr, targetKey), addr: targetAddr.trim(), key: targetKey.trim(),
       });
       rememberSession({ addr: targetAddr.trim(), key: targetKey.trim() });
+      const synced = handleSyncedSessions(res?.synced_sessions);
       const list = Array.isArray(res?.links) ? res.links : [];
       if (!list.length) {
-        setNotice(workspaceText("lan.noQueuedLinks", { device: res?.device || workspaceText("lan.desktop") }));
+        setNotice(synced
+          ? workspaceText("lan.pulledEmptyWithSessions", { count: synced.count })
+          : workspaceText("lan.noQueuedLinks", { device: res?.device || workspaceText("lan.desktop") }));
       } else {
-        setPulled({ device: res.device || workspaceText("lan.desktop"), links: list, expires_at: res.expires_at });
+        setPulled({
+          device: res.device || workspaceText("lan.desktop"),
+          links: list,
+          expires_at: res.expires_at,
+          synced_sessions: res.synced_sessions,
+        });
       }
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
@@ -274,13 +304,14 @@ export function LanDropSheet({
     const outgoing = outgoingOverride ?? links(sendText);
     if (!outgoing.length) { setError(workspaceText("lan.badLinks")); return; }
     if (outgoing.length > 30) { setError(workspaceText("lan.tooMany")); return; }
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setSyncedSessions(null);
     try {
       const res = await call<LanDropPushResult>("lan_drop_push", {
         uri: buildLanUri(targetAddr, targetKey), addr: targetAddr.trim(), key: targetKey.trim(),
         links: outgoing, device: "猫步手机端",
       });
       rememberSession({ addr: targetAddr.trim(), key: targetKey.trim() });
+      handleSyncedSessions(res?.synced_sessions);
       setNotice(workspaceText("lan.sent", { count: res?.accepted ?? outgoing.length, device: res?.device || workspaceText("lan.desktop") }));
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
@@ -308,43 +339,15 @@ export function LanDropSheet({
             className="lanRecentChip"
             role="group"
             aria-label={isEn ? "Recent LAN connection" : "最近局域网连接"}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-              padding: "3px 4px 3px 10px",
-              borderRadius: "999px",
-              border: "1px solid color-mix(in srgb, var(--blue) 32%, var(--line))",
-              background: "var(--blueSoft)",
-              color: "var(--ink)",
-              minWidth: 0,
-              maxWidth: "100%",
-              boxSizing: "border-box",
-            }}
           >
             <button
               type="button"
+              className="lanRecentApplyBtn"
               disabled={busy || scanning}
               onClick={applyRecentSession}
-              style={{
-                flex: "1 1 auto",
-                minWidth: 0,
-                minHeight: "30px",
-                padding: "2px 4px",
-                border: 0,
-                background: "transparent",
-                color: "var(--blue)",
-                fontSize: "12px",
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                textAlign: "left",
-                overflow: "hidden",
-              }}
             >
-              <History size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <History size={13} aria-hidden="true" />
+              <span>
                 {isEn
                   ? `Reuse recent (${recentSession.addr} · ${recentLanSessionRemainingMinutes(recentSession, nowMs)} min left)`
                   : `复用最近连接（${recentSession.addr} · 剩余 ${recentLanSessionRemainingMinutes(recentSession, nowMs)} 分钟）`}
@@ -352,24 +355,10 @@ export function LanDropSheet({
             </button>
             <button
               type="button"
+              className="lanRecentDismissBtn"
               disabled={busy || scanning}
               aria-label={isEn ? "Clear recent connection" : "清除最近连接"}
               onClick={dismissRecentSession}
-              style={{
-                flexShrink: 0,
-                width: "26px",
-                height: "26px",
-                minWidth: "26px",
-                minHeight: "26px",
-                padding: 0,
-                border: 0,
-                borderRadius: "999px",
-                background: "transparent",
-                color: "var(--muted)",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
             >
               <X size={14} aria-hidden="true" />
             </button>
@@ -486,6 +475,21 @@ export function LanDropSheet({
           </div>
         </div>
       )}
+
+      {syncedSessions && syncedSessions.count > 0 && (() => {
+        const siteList = formatSyncedSiteList(syncedSessions);
+        return (
+          <div className="lanSyncSuccessBanner" role="status" data-lan-sessions-synced={syncedSessions.count}>
+            <span className="lanSyncSuccessIcon" aria-hidden="true">
+              <KeyRound size={15} />
+            </span>
+            <div className="lanSyncSuccessText">
+              <strong>{t("lan.syncBannerTitle", { count: syncedSessions.count })}</strong>
+              {siteList && <small>{siteList}</small>}
+            </div>
+          </div>
+        );
+      })()}
 
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}

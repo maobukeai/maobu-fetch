@@ -10,9 +10,25 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px 4px;
+  padding: 4px 8px 3px;
   background: var(--surface);
   flex-shrink: 0;
+}
+
+.mlSearchBar {
+  transform-origin: top center;
+  animation: mlSearchSlide 160ms var(--mb-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@keyframes mlSearchSlide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scaleY(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
 }
 
 .mlSearch {
@@ -120,85 +136,59 @@
   }
 }
 
+.mlToolbarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 3px 8px 5px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
 .mlFilters {
   display: flex;
   align-items: center;
-  padding: 2px 8px 4px;
-  background: var(--surface);
-  flex-shrink: 0;
-}
-
-.mlSortBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px 8px 6px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  flex-shrink: 0;
+  flex: 1 1 auto;
   min-width: 0;
+  padding: 0;
+  background: transparent;
 }
 
-.mlSortMeta {
+.mlSortToggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mlSortMeta svg {
-  width: 12px;
-  height: 12px;
-  opacity: 0.8;
-}
-
-.mlSortPills {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.mlSortPills::-webkit-scrollbar {
-  display: none;
-}
-
-.mlSortPill {
-  min-height: 26px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
   background: var(--soft);
-  color: var(--muted);
+  color: var(--ink);
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.mlSortPill:active {
-  transform: scale(0.95);
-}
-
-.mlSortPill.isActive {
-  background: var(--blueSoft);
+.mlSortToggle svg {
+  width: 13px;
+  height: 13px;
   color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 36%, transparent);
+  flex-shrink: 0;
 }
 
-@media (max-width: 340px) {
-  .mlSortPill {
-    padding: 2px 7px;
-    font-size: 11px;
-  }
+.mlSortToggle:not(:disabled):active {
+  transform: scale(0.95);
+  background: var(--blueSoft);
+  border-color: color-mix(in srgb, var(--blue) 36%, transparent);
+  color: var(--blue);
 }
 
 .mlFilters .mbSeg.mbSeg-pill {
@@ -216,23 +206,34 @@
 }
 
 .mlFilters .mbSeg.mbSeg-pill .mbSegBtn {
-  min-height: 27px;
-  padding: 3px 4px;
+  min-height: 26px;
+  padding: 2px 4px;
   gap: 3px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .mlFilters .mbSegBadge {
-  min-width: 15px;
+  min-width: 14px;
   padding: 0 4px;
-  font-size: 10px;
-  line-height: 15px;
+  font-size: 9.5px;
+  line-height: 14px;
 }
 
 @media (max-width: 360px) {
-  .mlFilters .mbSeg.mbSeg-pill .mbSegBtn { padding: 3px 2px; gap: 2px; font-size: 11.5px; }
-  .mlFilters .mbSegBadge { min-width: 13px; padding: 0 3px; font-size: 9.5px; }
+  .mlToolbarRow {
+    gap: 4px;
+    padding: 3px 6px 5px;
+  }
+  .mlFilters .mbSeg.mbSeg-pill .mbSegBtn { padding: 2px 2px; gap: 2px; font-size: 11px; }
+  .mlFilters .mbSegBadge { min-width: 13px; padding: 0 3px; font-size: 9px; }
+  .mlSortToggle { padding: 0 7px; gap: 3px; font-size: 11px; }
+}
+
+@media (max-width: 330px) {
+  .mlFilters .mbSeg.mbSeg-pill .mbSegBtn { padding: 2px 1px; gap: 1px; font-size: 10.5px; }
+  .mlFilters .mbSegBadge { min-width: 12px; padding: 0 2px; font-size: 8.5px; }
+  .mlSortToggle { padding: 0 6px; font-size: 10.5px; }
 }
 
 .mlBody {
@@ -579,8 +580,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mlSearchBar {
+    animation: none !important;
+  }
   .mlSearch,
-  .mlSortPill,
+  .mlSortToggle,
   .mlCard,
   .mlThumbFallback,
   .mlThumbImg,

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, History, Inbox, Info, Laptop, LayoutGrid, List,
+  AlertCircle, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, FolderOpen, History, Image as ImageIcon, Inbox, Info, Laptop, LayoutGrid, List,
   MoreVertical, Plus, RotateCcw, Search, SearchX, X,
 } from "lucide-react";
 import icon from "../../src-tauri/icons/app-icon.svg";
 import {
   applyThemeMode, call, copyToClipboard, message, type BtFileEntry, type DownloadTask, type ExportResult, type Incoming,
-  type MobileAppSettings, type SavedFilterView, type Snapshot, type StartupRecoveryReport, type Tag, type TaskTagsMap, type ThemeMode,
+  type LanDropSyncedSessions, type MobileAppSettings, type SavedFilterView, type Snapshot, type StartupRecoveryReport, type Tag, type TaskTagsMap, type ThemeMode,
 } from "./bridge";
 import {
   active, applyEvents, bytes, canPauseTask, canResumeTask, computeStatusCounts, FILE_TYPE_TABS, isTaskEvent, matchesFileType,
@@ -67,6 +67,9 @@ function App() {
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const [mainTab, setMainTab] = useState<MainTab>("tasks");
   const [mediaLayout, setMediaLayout] = useState<MediaLayout>("grid");
+  const [mediaSearchOpen, setMediaSearchOpen] = useState(false);
+  const [mediaQuery, setMediaQuery] = useState("");
+  const [sessionsRevision, setSessionsRevision] = useState(0);
   const [settingsSub, setSettingsSub] = useState<SettingsSubPage | null>(null);
   const [completedHistory, setCompletedHistory] = useState(loadCompletedHistoryPolicy);
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
@@ -274,12 +277,13 @@ function App() {
       if (draft && mainTab === "tasks") { closeComposer(draft.key); return true; }
       if (selecting) { closeSelection(); return true; }
       if (search) { setSearch(false); setQuery(""); return true; }
+      if (mainTab === "media" && (mediaSearchOpen || mediaQuery)) { setMediaSearchOpen(false); setMediaQuery(""); return true; }
       if (mainTab === "settings" && backupBackRef.current?.()) return true;
       if (mainTab === "settings" && settingsSub) { setSettingsSub(null); return true; }
       if (mainTab !== "tasks") { setMainTab("tasks"); return true; }
       return false;
     };
-  }, [working, updateModal, deleting.length, completedClear.length, historyRedownload.length, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchMenu, batchTagIds.length, queuePriorityIds.length, filterOpen, draft, details, selecting, search, mainTab, settingsSub, playerState, viewerState, closeComposer]);
+  }, [working, updateModal, deleting.length, completedClear.length, historyRedownload.length, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchMenu, batchTagIds.length, queuePriorityIds.length, filterOpen, draft, details, selecting, search, mediaSearchOpen, mediaQuery, mainTab, settingsSub, playerState, viewerState, closeComposer]);
 
   const archived = useMemo(() => completedHistoryIds(tasks, completedHistory), [tasks, completedHistory, mainTab]);
   const counts = useMemo(() => computeStatusCounts(tasks, archived), [tasks, archived]);
@@ -659,6 +663,23 @@ function App() {
     else if (kind === "image") openViewerFor(file);
     else openPlayerFor(file);
   }
+  const handleLanSessionsSynced = useCallback((summary: LanDropSyncedSessions) => {
+    if (!summary || summary.count <= 0) return;
+    setSessionsRevision(rev => rev + 1);
+    const names = (summary.site_names?.length ? summary.site_names : summary.site_ids ?? [])
+      .map(item => item.trim())
+      .filter(Boolean);
+    const sep = workspaceText("lan.siteListSep");
+    const preview = names.length
+      ? (names.length > 3
+        ? `${names.slice(0, 3).join(sep)}${workspaceText("lan.siteListMore")}`
+        : names.join(sep))
+      : "";
+    notify(preview
+      ? workspaceText("lan.sessionsSyncedWithNames", { count: summary.count, sites: preview })
+      : workspaceText("lan.sessionsSynced", { count: summary.count }));
+  }, [notify]);
+
   const openUpdateModal = (res: AppUpdateCheckResult) => { setUpdateProgress(null); setUpdateModal(res); };
   const inSubPage = mainTab === "settings" && settingsSub !== null;
 
@@ -710,6 +731,46 @@ function App() {
         <button
           type="button"
           className="icon"
+          data-media-search-toggle="true"
+          aria-label={mediaText("library.search")}
+          aria-pressed={mediaSearchOpen || Boolean(mediaQuery.trim())}
+          onClick={() => {
+            if (mediaSearchOpen || mediaQuery) {
+              setMediaSearchOpen(false);
+              setMediaQuery("");
+            } else {
+              setMediaSearchOpen(true);
+            }
+          }}
+        >
+          <Search />
+        </button>
+        {isNativePlayerBridgeAvailable() && <>
+          <button
+            type="button"
+            className="icon"
+            data-media-import-video="true"
+            aria-label={mediaText("library.pickVideo")}
+            disabled={pickingLibraryVideos || pickingLibraryImages}
+            onClick={() => void openLocalPlayer()}
+          >
+            <FolderOpen />
+          </button>
+          <button
+            type="button"
+            className="icon"
+            data-media-import-image="true"
+            aria-label={mediaText("library.pickImage")}
+            disabled={pickingLibraryVideos || pickingLibraryImages}
+            onClick={() => void openLocalImages()}
+          >
+            <ImageIcon />
+          </button>
+        </>}
+        <button
+          type="button"
+          className="icon"
+          data-media-layout-toggle="true"
           aria-label={mediaLayout === "grid" ? mediaText("library.listView") : mediaText("library.gridView")}
           aria-pressed={mediaLayout === "list"}
           onClick={() => setMediaLayout(current => (current === "grid" ? "list" : "grid"))}
@@ -795,6 +856,8 @@ function App() {
     {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel" aria-labelledby={tabId("media")}>
       <MediaLibraryView tasks={tasks}
         layout={mediaLayout} onLayoutChange={setMediaLayout}
+        searchOpen={mediaSearchOpen} onSearchOpenChange={setMediaSearchOpen}
+        query={mediaQuery} onQueryChange={setMediaQuery}
         onOpenPlayer={systemMediaOpen ? openExternalTask : openPlayerFor}
         onOpenViewer={systemMediaOpen ? openExternalTask : openViewerFor}
         onOpenLocalVideos={isNativePlayerBridgeAvailable() ? () => void openLocalPlayer() : undefined} pickingLocalVideos={pickingLibraryVideos}
@@ -808,7 +871,8 @@ function App() {
         onBack={() => setSettingsSub(null)} onCheckUpdate={() => checkAppUpdate(false)}
         onToggleAutoCheck={toggleAutoCheck} onOpenUpdateModal={openUpdateModal} onNotify={notify} />
       : settingsSub === "categories" ? <CategoryAndTemplatesPage onBack={() => setSettingsSub(null)} onNotify={notify} />
-      : settingsSub === "sessions" ? <MediaSessionsPage onBack={() => setSettingsSub(null)} onNotify={notify} />
+      : settingsSub === "sessions" ? <MediaSessionsPage onBack={() => setSettingsSub(null)} onNotify={notify}
+        onOpenLanDrop={() => setLanDrop({})} refreshKey={sessionsRevision} />
       : settingsSub === "rules" ? <RulesAndPresetsPage onBack={() => setSettingsSub(null)} onNotify={notify} />
       : settingsSub === "schedule" ? <ScheduleAndStatsPage tasks={tasks} onBack={() => setSettingsSub(null)} onNotify={notify} />
       : <Settings version={version} themeMode={themeMode} onThemeChange={setThemeMode} tags={tags} online={online} metered={metered}
@@ -864,6 +928,7 @@ function App() {
       onSendToDesktop={() => void handleTaskDownloadLink(menuTask.id, "computer")} onCopyUrl={() => void handleTaskDownloadLink(menuTask.id, "clipboard")}
       onArchive={() => confirmRemove([menuTask.id], true)} onRemove={() => confirmRemove([menuTask.id])} />}
     {lanDrop && <LanDropSheet initialUri={lanDrop.uri} initialSendText={lanDrop.sendText} close={() => setLanDrop(null)}
+      onSessionsSynced={handleLanSessionsSynced}
       onPullLinks={(pulledLinks, device) => { setLanDrop(null); setMainTab("tasks"); presentComposer({ text: pulledLinks.join("\n") }, "share"); notify(workspaceText("pulledLinks", { device, count: pulledLinks.length })); }} />}
     {filterOpen && <FilterSheet filter={filter} dateField={dateField} tags={tags} domains={domains} sources={sources} savedViews={savedViews} onChange={setFilter}
       onClear={() => setFilter(EMPTY_FILTER)} onSaveView={saveFilterView} onDeleteView={deleteFilterView} close={() => setFilterOpen(false)} />}
@@ -926,7 +991,7 @@ function App() {
 
 function toastTone(text: string): "success" | "warn" | "info" {
   if (/失败|无法|错误|已满|无效|上限|为空|没有|请检查|未识别|failed|couldn’t|error|full|empty|invalid|cannot/i.test(text)) return "warn";
-  if (/已|完成|保存|复制|清理|归档|暂停|恢复|更新|添加|带入|发送|置顶|updated|copied|saved|cleared|archived|paused|resumed|added|received|sent|queued|removed/i.test(text)) return "success";
+  if (/已|完成|保存|复制|清理|归档|暂停|恢复|更新|添加|带入|发送|置顶|同步|updated|copied|saved|cleared|archived|paused|resumed|added|received|sent|queued|removed|synced/i.test(text)) return "success";
   return "info";
 }
 

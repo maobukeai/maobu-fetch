@@ -41,6 +41,10 @@ export interface MediaLibraryViewProps {
   pickingLocalImages?: boolean;
   layout?: MediaLayout;
   onLayoutChange?: (layout: MediaLayout) => void;
+  searchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
+  query?: string;
+  onQueryChange?: (query: string) => void;
 }
 
 const MEDIA_FILTERS = ["all", "video", "image", "audio"] as const;
@@ -90,17 +94,34 @@ export function MediaLibraryView({
   tasks, onOpenPlayer, onOpenViewer, onExport, onInspectTask, onGoTasks,
   onOpenLocalVideos, pickingLocalVideos, onOpenLocalImages, pickingLocalImages,
   layout: controlledLayout, onLayoutChange,
+  searchOpen: controlledSearchOpen, onSearchOpenChange,
+  query: controlledQuery, onQueryChange,
 }: MediaLibraryViewProps) {
   const viewText = useMediaText();
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [sort, setSort] = useState<MediaSort>("newest");
-  const [query, setQuery] = useState("");
+  const [innerQuery, setInnerQuery] = useState("");
+  const [innerSearchOpen, setInnerSearchOpen] = useState(false);
+  const query = controlledQuery ?? innerQuery;
+  const setQuery = onQueryChange ?? setInnerQuery;
+  const searchOpen = controlledSearchOpen ?? innerSearchOpen;
+  const setSearchOpen = onSearchOpenChange ?? setInnerSearchOpen;
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [innerLayout, setInnerLayout] = useState<MediaLayout>("grid");
   const layout = controlledLayout ?? innerLayout;
   const setLayout = onLayoutChange ?? setInnerLayout;
   const [thumbs, setThumbs] = useState<Record<string, ThumbMeta>>({});
   const tokensRef = useRef<Map<string, string>>(new Map());
   const pendingRef = useRef<Set<string>>(new Set());
+
+  const activeSortIndex = MEDIA_SORTS.findIndex(item => item.value === sort);
+  const activeSortOption = MEDIA_SORTS[activeSortIndex >= 0 ? activeSortIndex : 0];
+  const cycleSort = () => {
+    const next = MEDIA_SORTS[(Math.max(0, activeSortIndex) + 1) % MEDIA_SORTS.length];
+    setSort(next.value);
+  };
+  const showSearchBar = Boolean(searchOpen || query.length > 0);
+  const hasTopBarControls = Boolean(onSearchOpenChange);
 
   const allItems = useMemo(() => collectMediaItems(tasks), [tasks]);
   const counts = useMemo(() => countByMediaKind(allItems), [allItems]);
@@ -199,72 +220,86 @@ export function MediaLibraryView({
   }
 
   return <section className="mlRoot" aria-label={viewText("library.title")}>
-    <div className="mlBar">
-      <div className={"mlSearch mediaSearch" + (query.trim() ? " hasQuery" : "")}>
-        <Search size={15} />
-        <input
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder={viewText("library.searchHint")}
-          aria-label={viewText("library.search")}
-        />
-        {query.trim() && (
-          <span className="mlSearchCount num" aria-live="polite">
-            {viewText("library.searchMatches", { count: visible.length })}
-          </span>
-        )}
-        {query && (
-          <button type="button" className="icon searchClear" aria-label={viewText("library.clearSearch")} onClick={() => setQuery("")}>
+    {showSearchBar && (
+      <div className="mlBar mlSearchBar">
+        <div className={"mlSearch mediaSearch" + (query.trim() ? " hasQuery" : "")}>
+          <Search size={15} aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            autoFocus
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setQuery("");
+                setSearchOpen(false);
+              }
+            }}
+            placeholder={viewText("library.searchHint")}
+            aria-label={viewText("library.search")}
+          />
+          {query.trim() && (
+            <span className="mlSearchCount num" aria-live="polite">
+              {viewText("library.searchMatches", { count: visible.length })}
+            </span>
+          )}
+          <button
+            type="button"
+            className="icon searchClear"
+            aria-label={viewText("library.clearSearch")}
+            onClick={() => {
+              if (query) {
+                setQuery("");
+                searchInputRef.current?.focus();
+              } else {
+                setSearchOpen(false);
+              }
+            }}
+          >
             <X size={14} />
           </button>
-        )}
+        </div>
+        {!hasTopBarControls && (onOpenLocalVideos || onOpenLocalImages) && <div className="mlLocalActions">
+          {onOpenLocalVideos && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickVideo")}
+            disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalVideos}><FolderOpen size={14} /><span>{viewText("library.localVideoShort")}</span></button>}
+          {onOpenLocalImages && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickImage")}
+            disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalImages}><ImageIcon size={14} /><span>{viewText("library.localImageShort")}</span></button>}
+        </div>}
+        {!onLayoutChange && <button
+          type="button"
+          className="icon"
+          aria-label={layout === "grid" ? viewText("library.listView") : viewText("library.gridView")}
+          aria-pressed={layout === "list"}
+          onClick={() => setLayout(layout === "grid" ? "list" : "grid")}
+        >
+          {layout === "grid" ? <List size={18} /> : <LayoutGrid size={18} />}
+        </button>}
       </div>
-      {(onOpenLocalVideos || onOpenLocalImages) && <div className="mlLocalActions">
-        {onOpenLocalVideos && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickVideo")}
-          disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalVideos}><FolderOpen size={14} /><span>{viewText("library.localVideoShort")}</span></button>}
-        {onOpenLocalImages && <button type="button" className="mlLocalMini" aria-label={viewText("library.pickImage")}
-          disabled={pickingLocalVideos || pickingLocalImages} onClick={onOpenLocalImages}><ImageIcon size={14} /><span>{viewText("library.localImageShort")}</span></button>}
-      </div>}
-      {!onLayoutChange && <button
+    )}
+
+    <div className="mlToolbarRow">
+      <div className="mlFilters">
+        <SegmentedSlider
+          options={MEDIA_FILTERS.map(value => ({ value, label: viewText(`library.${value}`), badge: counts[value] }))}
+          value={filter}
+          onChange={setFilter}
+          variant="pill"
+          size="sm"
+          ariaLabel={viewText("library.filter")}
+        />
+      </div>
+      <button
         type="button"
-        className="icon"
-        aria-label={layout === "grid" ? viewText("library.listView") : viewText("library.gridView")}
-        aria-pressed={layout === "list"}
-        onClick={() => setLayout(layout === "grid" ? "list" : "grid")}
+        className="mlSortToggle"
+        data-ml-sort={sort}
+        aria-label={`${viewText("library.sort")} · ${viewText(activeSortOption.key)}`}
+        title={`${viewText("library.sort")} · ${viewText(activeSortOption.key)}`}
+        onClick={cycleSort}
       >
-        {layout === "grid" ? <List size={18} /> : <LayoutGrid size={18} />}
-      </button>}
-    </div>
-
-    <div className="mlFilters">
-      <SegmentedSlider
-        options={MEDIA_FILTERS.map(value => ({ value, label: viewText(`library.${value}`), badge: counts[value] }))}
-        value={filter}
-        onChange={setFilter}
-        variant="pill"
-        size="sm"
-        ariaLabel={viewText("library.filter")}
-      />
-    </div>
-
-    <div className="mlSortBar mediaSort">
-      <span className="mlSortMeta num">
-        <ArrowUpDown size={12} aria-hidden="true" />
-        <span>{viewText("library.summaryCount", { count: visible.length })}</span>
-      </span>
-      <div className="mlSortPills" role="group" aria-label={viewText("library.sort")}>
-        {MEDIA_SORTS.map(option => (
-          <button
-            key={option.value}
-            type="button"
-            className={`mlSortPill${sort === option.value ? " isActive" : ""}`}
-            aria-pressed={sort === option.value}
-            onClick={() => setSort(option.value)}
-          >
-            {viewText(option.key)}
-          </button>
-        ))}
-      </div>
+        <ArrowUpDown size={13} aria-hidden="true" />
+        <span>{viewText(activeSortOption.key)}</span>
+      </button>
     </div>
 
     <div className="mlBody">
