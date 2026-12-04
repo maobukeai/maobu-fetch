@@ -29,16 +29,22 @@ export function LanzouPicker({
       themeColor="#0284c7"
       shareInfo={{
         title: shareInfo.title,
-        files: shareInfo.files.map((f) => ({
-          id: f.id,
-          name: f.name,
-          kind: f.kind === "folder" ? "drive#folder" : "drive#file",
-          size: f.size,
-          path: f.name,
-          extension: f.name.includes(".") ? f.name.split(".").pop() : undefined,
-          category: "file",
-          mimeType: "application/octet-stream",
-        })),
+        files: shareInfo.files.map((f) => {
+          const dotIdx = f.name.lastIndexOf(".");
+          return {
+            id: f.id,
+            name: f.name,
+            kind: f.kind === "folder" ? "drive#folder" : "drive#file",
+            size: f.size,
+            path: f.name,
+            extension:
+              dotIdx > 0 && dotIdx < f.name.length - 1
+                ? f.name.slice(dotIdx + 1)
+                : undefined,
+            category: "file",
+            mimeType: "application/octet-stream",
+          };
+        }),
         fileCount,
         folderCount,
         totalSize,

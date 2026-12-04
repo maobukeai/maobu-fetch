@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Save, X } from "lucide-react";
 import { t } from "../../i18n";
 import type { AdvancedFilter, QuickView, Tag, TaskStatus } from "../../types";
@@ -8,9 +8,12 @@ import {
   FILTER_STATUS_TONES,
   PRIMARY_FILTER_STATUSES,
   SIZE_PRESETS_MB,
+  SMART_FILTER_PRESETS,
   countExtraSelectedStatuses,
   isSizePresetActive,
+  isSmartPresetActive,
   toggleSizePreset,
+  toggleSmartPreset,
 } from "./advanced-filter-model";
 
 const SOURCE_KEYS: Record<string, string> = {
@@ -32,6 +35,7 @@ export function AdvancedFilterPanel({
   onClear,
   matchedCount,
   totalCount,
+  domains,
 }: {
   value: AdvancedFilter;
   onChange: (next: AdvancedFilter) => void;
@@ -43,12 +47,29 @@ export function AdvancedFilterPanel({
   onClear: () => void;
   matchedCount?: number;
   totalCount?: number;
+  domains?: string[];
 }) {
   const [saveName, setSaveName] = useState("");
   const [showSaveInput, setShowSaveInput] = useState(false);
   const [showMoreStatuses, setShowMoreStatuses] = useState(
     () => countExtraSelectedStatuses(value) > 0
   );
+
+  const uniqueDomains = useMemo(() => {
+    if (!domains || domains.length === 0) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const raw of domains) {
+      const normalized = raw.trim();
+      if (!normalized) continue;
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(normalized);
+      if (result.length >= 8) break;
+    }
+    return result;
+  }, [domains]);
 
   const visibleStatuses = showMoreStatuses
     ? [...PRIMARY_FILTER_STATUSES, ...EXTRA_FILTER_STATUSES]
@@ -192,6 +213,33 @@ export function AdvancedFilterPanel({
         </div>
       </div>
 
+      {/* 内置智能快筛条（零已保存视图时也可一键直达） */}
+      <div className="af-smart-strip" role="group" aria-label="智能快筛">
+        <span className="af-eyebrow">智能快筛</span>
+        <div className="advanced-filter-chips">
+          {SMART_FILTER_PRESETS.map((preset) => {
+            const active = isSmartPresetActive(value, preset);
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`filter-chip af-smart-chip${active ? " active" : ""}`}
+                aria-pressed={active}
+                title={preset.description}
+                onClick={() => onChange(toggleSmartPreset(value, preset))}
+              >
+                <i
+                  className="af-dot"
+                  data-tone={preset.tone}
+                  aria-hidden="true"
+                />
+                <span>{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* 双栏精密矩阵 */}
       <div className="af-matrix">
         <div className="af-col">
@@ -284,16 +332,65 @@ export function AdvancedFilterPanel({
         </div>
 
         <div className="af-col">
-          <div className="af-row">
+          <div className="af-row af-row-domain">
             <span className="af-eyebrow">{t("advancedFilter.domain")}</span>
-            <input
-              type="text"
-              className="af-domain-input"
-              placeholder={t("advancedFilter.domainPlaceholder")}
-              value={value.domain}
-              onChange={(e) => onChange({ ...value, domain: e.target.value })}
-              aria-label={t("advancedFilter.domain")}
-            />
+            <div className="af-domain-control">
+              <div className="af-domain-input-wrap">
+                <input
+                  type="text"
+                  className="af-domain-input"
+                  placeholder={t("advancedFilter.domainPlaceholder")}
+                  value={value.domain}
+                  onChange={(e) =>
+                    onChange({ ...value, domain: e.target.value })
+                  }
+                  aria-label={t("advancedFilter.domain")}
+                />
+                {value.domain.length > 0 && (
+                  <button
+                    type="button"
+                    className="af-input-clear"
+                    onClick={() => onChange({ ...value, domain: "" })}
+                    title="清空域名筛选"
+                    aria-label="清空域名筛选"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+              {uniqueDomains.length > 0 && (
+                <div
+                  className="af-domain-chips"
+                  role="group"
+                  aria-label="常用域名快选"
+                >
+                  {uniqueDomains.map((domain) => {
+                    const active =
+                      value.domain.trim().toLowerCase() ===
+                      domain.toLowerCase();
+                    return (
+                      <button
+                        key={domain}
+                        type="button"
+                        className={`filter-chip af-domain-chip${
+                          active ? " active" : ""
+                        }`}
+                        aria-pressed={active}
+                        title={domain}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            domain: active ? "" : domain,
+                          })
+                        }
+                      >
+                        {domain}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="af-row">
@@ -383,20 +480,22 @@ export function AdvancedFilterPanel({
                 }}
                 aria-label={t("advancedFilter.sizeMaxPlaceholder")}
               />
-              {SIZE_PRESETS_MB.map((preset) => (
-                <button
-                  key={preset.minMb}
-                  type="button"
-                  className={
-                    isSizePresetActive(value, preset.minMb)
-                      ? "filter-chip active"
-                      : "filter-chip"
-                  }
-                  onClick={() => onChange(toggleSizePreset(value, preset.minMb))}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {SIZE_PRESETS_MB.map((preset) => {
+                const active = isSizePresetActive(value, preset.minMb);
+                return (
+                  <button
+                    key={preset.minMb}
+                    type="button"
+                    className={active ? "filter-chip active" : "filter-chip"}
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange(toggleSizePreset(value, preset.minMb))
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

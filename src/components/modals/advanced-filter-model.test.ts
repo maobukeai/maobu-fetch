@@ -4,13 +4,16 @@ import {
   FILTER_STATUS_TONES,
   PRIMARY_FILTER_STATUSES,
   SIZE_PRESETS_MB,
+  SMART_FILTER_PRESETS,
   buildActiveFilterChips,
   countActiveFilterConditions,
   countExtraSelectedStatuses,
   isSizePresetActive,
+  isSmartPresetActive,
   removeFilterChip,
   summarizeHistoryTasks,
   toggleSizePreset,
+  toggleSmartPreset,
 } from "./advanced-filter-model";
 
 const assert = {
@@ -121,4 +124,66 @@ assert.deepEqual(summary, {
   totalBytes: 3072,
 });
 
-console.log("Passed 5 / 5 advanced-filter-model tests.");
+// 6. 内置智能快筛预设（4 项）与状态判定/切换
+assert.equal(SMART_FILTER_PRESETS.length, 4);
+assert.equal(new Set(SMART_FILTER_PRESETS.map((p) => p.id)).size, 4);
+const [largePreset, attentionPreset, extensionPreset, activePreset] =
+  SMART_FILTER_PRESETS;
+assert.equal(largePreset.label, "大文件 ≥100MB");
+assert.equal(attentionPreset.label, "异常待处理");
+assert.equal(extensionPreset.label, "扩展接管");
+assert.equal(activePreset.label, "活动传输中");
+
+for (const preset of SMART_FILTER_PRESETS) {
+  assert.equal(
+    isSmartPresetActive(EMPTY_FILTER, preset),
+    false,
+    `Preset ${preset.id} should be inactive on empty filter`
+  );
+  const applied = toggleSmartPreset(EMPTY_FILTER, preset);
+  assert.equal(
+    isSmartPresetActive(applied, preset),
+    true,
+    `Preset ${preset.id} should be active after toggle on`
+  );
+  const removed = toggleSmartPreset(applied, preset);
+  assert.deepEqual(
+    removed,
+    EMPTY_FILTER,
+    `Preset ${preset.id} should cleanly revert to empty filter after toggle off`
+  );
+}
+
+// 组合叠加与局部匹配边界测试
+const seeded: AdvancedFilter = {
+  ...EMPTY_FILTER,
+  domain: "github.com",
+  statuses: ["failed"],
+};
+assert.equal(isSmartPresetActive(seeded, attentionPreset), false);
+const withAttention = toggleSmartPreset(seeded, attentionPreset);
+assert.equal(isSmartPresetActive(withAttention, attentionPreset), true);
+assert.equal(withAttention.domain, "github.com");
+assert.deepEqual(withAttention.statuses, [
+  "failed",
+  "interrupted",
+  "remote-changed",
+  "paused-by-low-disk",
+]);
+
+const combinedPresets = toggleSmartPreset(
+  toggleSmartPreset(withAttention, largePreset),
+  extensionPreset
+);
+assert.equal(isSmartPresetActive(combinedPresets, attentionPreset), true);
+assert.equal(isSmartPresetActive(combinedPresets, largePreset), true);
+assert.equal(isSmartPresetActive(combinedPresets, extensionPreset), true);
+assert.equal(isSizePresetActive(combinedPresets, 100), true);
+
+const afterDropExtension = toggleSmartPreset(combinedPresets, extensionPreset);
+assert.equal(isSmartPresetActive(afterDropExtension, extensionPreset), false);
+assert.equal(isSmartPresetActive(afterDropExtension, attentionPreset), true);
+assert.equal(isSmartPresetActive(afterDropExtension, largePreset), true);
+assert.equal(afterDropExtension.domain, "github.com");
+
+console.log("Passed 6 / 6 advanced-filter-model tests.");

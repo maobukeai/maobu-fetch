@@ -1,5 +1,5 @@
-import React from "react";
-import { CheckSquare, Square, Clock } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { CheckSquare, Square, Clock, Search, X } from "lucide-react";
 import { MediaEpisode } from "../types";
 import { Select } from "./Select";
 
@@ -39,24 +39,57 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
   onQualityChange,
   ffmpegAvailable = false,
 }) => {
-  const allSelected = episodes.length > 0 && selectedIndices.size === episodes.length;
+  const [search, setSearch] = useState("");
+
+  const filteredEpisodes = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return episodes;
+    return episodes.filter(
+      (ep) =>
+        ep.title.toLowerCase().includes(query) ||
+        `p${ep.index}`.includes(query) ||
+        String(ep.index).includes(query)
+    );
+  }, [episodes, search]);
+
+  const allSelected =
+    filteredEpisodes.length > 0 &&
+    filteredEpisodes.every((ep) => selectedIndices.has(ep.index));
+
+  const firstTenIndices = useMemo(
+    () => filteredEpisodes.slice(0, 10).map((ep) => ep.index),
+    [filteredEpisodes]
+  );
+
+  const firstTenActive =
+    firstTenIndices.length > 0 &&
+    selectedIndices.size === firstTenIndices.length &&
+    firstTenIndices.every((idx) => selectedIndices.has(idx));
 
   const handleToggleAll = () => {
-    if (allSelected) {
-      onChange(new Set());
-    } else {
-      onChange(new Set(episodes.map((e) => e.index)));
+    const next = new Set(selectedIndices);
+    for (const ep of filteredEpisodes) {
+      if (allSelected) next.delete(ep.index);
+      else next.add(ep.index);
     }
+    onChange(next);
   };
 
   const handleInvert = () => {
-    const next = new Set<number>();
-    for (const ep of episodes) {
-      if (!selectedIndices.has(ep.index)) {
-        next.add(ep.index);
-      }
+    const next = new Set(selectedIndices);
+    for (const ep of filteredEpisodes) {
+      if (next.has(ep.index)) next.delete(ep.index);
+      else next.add(ep.index);
     }
     onChange(next);
+  };
+
+  const handleSelectFirstTen = () => {
+    if (firstTenActive) {
+      onChange(new Set());
+      return;
+    }
+    onChange(new Set(firstTenIndices));
   };
 
   const isDraggingRef = React.useRef(false);
@@ -115,33 +148,47 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          flexWrap: "nowrap",
-          whiteSpace: "nowrap",
-          gap: "8px",
-          padding: "4px 8px",
-          background: "var(--card-bg, rgba(255, 255, 255, 0.04))",
+          flexWrap: "wrap",
+          gap: "6px 8px",
+          padding: "5px 8px",
+          background: "var(--card-bg)",
           borderRadius: "6px",
-          border: "1px solid var(--border-color, rgba(255, 255, 255, 0.08))",
+          border: "1px solid var(--border-color)",
           fontSize: "11.5px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "nowrap", flexShrink: 0 }}>
-          <span style={{ fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap", fontSize: "11px" }}>
-            已选 <span style={{ color: "var(--accent, #0078d4)" }}>{selectedIndices.size}</span>/{episodes.length} 集
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+          <span
+            style={{
+              fontWeight: 600,
+              color: "var(--text-primary)",
+              whiteSpace: "nowrap",
+              fontSize: "11px",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            已选 <span style={{ color: "var(--accent)" }}>{selectedIndices.size}</span> / {episodes.length} 集
+            {search.trim() ? (
+              <span style={{ color: "var(--text-secondary)", fontWeight: 400 }}>
+                {" "}· 显示 {filteredEpisodes.length}
+              </span>
+            ) : null}
           </span>
-          <div style={{ display: "flex", gap: "4px" }}>
+          <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
             <button
               type="button"
               className="input-button compact"
               onClick={handleToggleAll}
+              disabled={filteredEpisodes.length === 0}
               style={{
                 padding: "0 6px",
                 fontSize: "11px",
                 whiteSpace: "nowrap",
                 height: "22px",
                 minHeight: "22px",
-                lineHeight: "22px",
-                cursor: "pointer",
+                lineHeight: "20px",
+                cursor: filteredEpisodes.length === 0 ? "not-allowed" : "pointer",
+                opacity: filteredEpisodes.length === 0 ? 0.45 : 1,
               }}
             >
               {allSelected ? "取消全选" : "全选"}
@@ -150,22 +197,50 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
               type="button"
               className="input-button compact"
               onClick={handleInvert}
+              disabled={filteredEpisodes.length === 0}
+              title="反选当前显示的分集"
               style={{
                 padding: "0 6px",
                 fontSize: "11px",
                 whiteSpace: "nowrap",
                 height: "22px",
                 minHeight: "22px",
-                lineHeight: "22px",
-                cursor: "pointer",
+                lineHeight: "20px",
+                cursor: filteredEpisodes.length === 0 ? "not-allowed" : "pointer",
+                opacity: filteredEpisodes.length === 0 ? 0.45 : 1,
               }}
             >
               反选
             </button>
+            {episodes.length > 10 && (
+              <button
+                type="button"
+                className="input-button compact"
+                aria-pressed={firstTenActive}
+                onClick={handleSelectFirstTen}
+                disabled={filteredEpisodes.length === 0}
+                title="快速选中当前列表前 10 项"
+                style={{
+                  padding: "0 6px",
+                  fontSize: "11px",
+                  whiteSpace: "nowrap",
+                  height: "22px",
+                  minHeight: "22px",
+                  lineHeight: "20px",
+                  cursor: filteredEpisodes.length === 0 ? "not-allowed" : "pointer",
+                  opacity: filteredEpisodes.length === 0 ? 0.45 : 1,
+                  borderColor: firstTenActive ? "var(--accent)" : undefined,
+                  background: firstTenActive ? "var(--accent-bg-subtle)" : undefined,
+                  color: firstTenActive ? "var(--accent)" : undefined,
+                }}
+              >
+                前 10 项
+              </button>
+            )}
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", flexShrink: 0, marginLeft: "auto" }}>
           <span style={{ color: "var(--text-secondary)", fontSize: "11px", whiteSpace: "nowrap" }}>画质偏好：</span>
           <Select
             value={qualityPreference}
@@ -176,6 +251,68 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
           />
         </div>
       </div>
+
+      {episodes.length > 6 && (
+        <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+          <Search
+            size={13}
+            style={{
+              position: "absolute",
+              left: "8px",
+              color: "var(--text-secondary)",
+              pointerEvents: "none",
+            }}
+          />
+          <input
+            type="text"
+            className="input-text"
+            placeholder="快速筛选分集标题或序号 (如 P12)..."
+            aria-label="筛选分集"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && search) {
+                e.stopPropagation();
+                setSearch("");
+              }
+            }}
+            style={{
+              paddingLeft: "26px",
+              paddingRight: search ? "24px" : "8px",
+              paddingTop: "3px",
+              paddingBottom: "3px",
+              fontSize: "11.5px",
+              height: "26px",
+              width: "100%",
+            }}
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label="清空分集筛选"
+              title="清空筛选"
+              onClick={() => setSearch("")}
+              style={{
+                position: "absolute",
+                right: "5px",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: "16px",
+                height: "16px",
+                padding: 0,
+                border: "none",
+                borderRadius: "3px",
+                background: "transparent",
+                color: "var(--text-secondary)",
+                cursor: "pointer",
+              }}
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      )}
 
       {!ffmpegAvailable && (
         <div className="media-empty-hint">当前仅下载带音轨的单文件画质；更高清的分离音视频需要安装 FFmpeg。</div>
@@ -195,7 +332,7 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
           WebkitUserSelect: "none",
         }}
       >
-        {episodes.map((ep) => {
+        {filteredEpisodes.map((ep) => {
           const isSelected = selectedIndices.has(ep.index);
           return (
             <div
@@ -221,14 +358,14 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
                 gap: "8px",
                 padding: "6px 10px",
                 borderRadius: "5px",
-                background: isSelected ? "var(--accent-bg-subtle, rgba(0, 120, 212, 0.1))" : "var(--item-bg, rgba(255, 255, 255, 0.02))",
-                border: isSelected ? "1px solid var(--accent, #0078d4)" : "1px solid var(--border-color, rgba(255, 255, 255, 0.05))",
+                background: isSelected ? "var(--accent-bg-subtle)" : "var(--item-bg)",
+                border: isSelected ? "1px solid var(--accent)" : "1px solid var(--border-color)",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.12s ease, border-color 0.12s ease",
                 userSelect: "none",
               }}
             >
-              <div style={{ color: isSelected ? "var(--accent, #0078d4)" : "var(--text-tertiary)", display: "flex", alignItems: "center" }}>
+              <div style={{ color: isSelected ? "var(--accent)" : "var(--text-tertiary)", display: "flex", alignItems: "center" }}>
                 {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
               </div>
               <span
@@ -237,7 +374,9 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
                   borderRadius: "3px",
                   fontSize: "10px",
                   fontWeight: 600,
-                  background: isSelected ? "var(--accent, #0078d4)" : "rgba(255, 255, 255, 0.1)",
+                  fontVariantNumeric: "tabular-nums",
+                  background: isSelected ? "var(--accent)" : "var(--control)",
+                  border: isSelected ? "1px solid transparent" : "1px solid var(--border-color)",
                   color: isSelected ? "#fff" : "var(--text-secondary)",
                 }}
               >
@@ -248,6 +387,7 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
                   flex: 1,
                   fontSize: "12px",
                   color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
+                  fontWeight: isSelected ? 500 : 400,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -257,7 +397,7 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
                 {ep.title}
               </span>
               {ep.duration && (
-                <span style={{ fontSize: "11px", color: "var(--text-tertiary)", display: "flex", alignItems: "center", gap: "3px" }}>
+                <span style={{ fontSize: "11px", color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums", display: "flex", alignItems: "center", gap: "3px" }}>
                   <Clock size={11} />
                   {formatDuration(ep.duration)}
                 </span>
@@ -265,6 +405,32 @@ export const EpisodePicker: React.FC<EpisodePickerProps> = ({
             </div>
           );
         })}
+        {filteredEpisodes.length === 0 && (
+          <div
+            style={{
+              padding: "14px",
+              textAlign: "center",
+              fontSize: "12px",
+              color: "var(--text-secondary)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            <span>没有匹配的分集</span>
+            {search && (
+              <button
+                type="button"
+                className="input-button compact"
+                onClick={() => setSearch("")}
+                style={{ padding: "0 8px", height: "22px", fontSize: "11px", cursor: "pointer" }}
+              >
+                清空筛选
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

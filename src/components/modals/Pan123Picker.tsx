@@ -53,16 +53,22 @@ export function Pan123Picker({
         themeColor="#16a34a"
         shareInfo={{
           title: shareInfo.title,
-          files: shareInfo.files.map((f) => ({
-            id: String(f.id),
-            name: f.name,
-            kind: f.kind === "folder" ? "drive#folder" : "drive#file",
-            size: f.size,
-            path: f.name,
-            extension: f.name.includes(".") ? f.name.split(".").pop() : undefined,
-            category: "file",
-            mimeType: "application/octet-stream",
-          })),
+          files: shareInfo.files.map((f) => {
+            const dotIdx = f.name.lastIndexOf(".");
+            return {
+              id: String(f.id),
+              name: f.name,
+              kind: f.kind === "folder" ? "drive#folder" : "drive#file",
+              size: f.size,
+              path: f.name,
+              extension:
+                dotIdx > 0 && dotIdx < f.name.length - 1
+                  ? f.name.slice(dotIdx + 1)
+                  : undefined,
+              category: "file",
+              mimeType: "application/octet-stream",
+            };
+          }),
           fileCount,
           folderCount,
           totalSize,
@@ -147,10 +153,11 @@ export function Pan123Picker({
                 style={{
                   padding: "4px 12px",
                   borderRadius: 4,
-                  background: "#16a34a",
+                  background: "var(--success, #16a34a)",
                   color: "#fff",
                   border: "none",
                   cursor: credToken.trim() ? "pointer" : "not-allowed",
+                  opacity: credToken.trim() ? 1 : 0.5,
                   fontSize: 12,
                   whiteSpace: "nowrap",
                 }}
@@ -159,7 +166,14 @@ export function Pan123Picker({
               </button>
             </div>
             {savedMsg && (
-              <div style={{ color: savedMsg.includes("失败") ? "#ef4444" : "#16a34a", fontSize: 11 }}>
+              <div
+                style={{
+                  color: savedMsg.includes("失败")
+                    ? "var(--danger, #ef4444)"
+                    : "var(--success, #16a34a)",
+                  fontSize: 11,
+                }}
+              >
                 {savedMsg}
               </div>
             )}

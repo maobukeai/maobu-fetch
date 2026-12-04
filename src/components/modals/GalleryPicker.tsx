@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
-import { CheckSquare, FileImage, Square } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckSquare, FileImage, Search, Square, X } from "lucide-react";
 import type { MediaFormat } from "../../types";
 import { formatBytes } from "../../formatters";
 
@@ -14,12 +14,54 @@ export function GalleryPicker({
   selectedIds: Set<string>;
   onChange: (next: Set<string>) => void;
 }) {
+  const [search, setSearch] = useState("");
+
   const imageItems = useMemo(
-    () => formats.filter((item) => item.image_url),
+    () =>
+      formats
+        .filter((item) => item.image_url)
+        .map((item, index) => ({ item, order: index + 1 })),
     [formats]
   );
+
+  const filteredItems = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return imageItems;
+    return imageItems.filter(({ item, order }) => {
+      const label = (item.label || `图片 ${order}`).toLowerCase();
+      const ext = (item.extension || "").toLowerCase();
+      return (
+        label.includes(query) ||
+        ext.includes(query) ||
+        `#${order}`.includes(query) ||
+        String(order).includes(query)
+      );
+    });
+  }, [imageItems, search]);
+
+  const selectedBytes = useMemo(
+    () =>
+      imageItems.reduce(
+        (sum, { item }) =>
+          selectedIds.has(item.id) ? sum + (item.file_size || 0) : sum,
+        0
+      ),
+    [imageItems, selectedIds]
+  );
+
   const allSelected =
-    imageItems.length > 0 && selectedIds.size === imageItems.length;
+    filteredItems.length > 0 &&
+    filteredItems.every(({ item }) => selectedIds.has(item.id));
+
+  const firstTenIds = useMemo(
+    () => filteredItems.slice(0, 10).map(({ item }) => item.id),
+    [filteredItems]
+  );
+
+  const firstTenActive =
+    firstTenIds.length > 0 &&
+    selectedIds.size === firstTenIds.length &&
+    firstTenIds.every((id) => selectedIds.has(id));
 
   const toggle = (id: string) => {
     const next = new Set(selectedIds);
@@ -27,14 +69,28 @@ export function GalleryPicker({
     else next.add(id);
     onChange(next);
   };
-  const toggleAll = () =>
-    onChange(new Set(allSelected ? [] : imageItems.map((item) => item.id)));
-  const invert = () => {
-    const next = new Set<string>();
-    for (const item of imageItems) {
-      if (!selectedIds.has(item.id)) next.add(item.id);
+  const toggleAll = () => {
+    const next = new Set(selectedIds);
+    for (const { item } of filteredItems) {
+      if (allSelected) next.delete(item.id);
+      else next.add(item.id);
     }
     onChange(next);
+  };
+  const invert = () => {
+    const next = new Set(selectedIds);
+    for (const { item } of filteredItems) {
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+    }
+    onChange(next);
+  };
+  const selectFirstTen = () => {
+    if (firstTenActive) {
+      onChange(new Set());
+      return;
+    }
+    onChange(new Set(firstTenIds));
   };
 
   const isDraggingRef = useRef(false);
@@ -87,13 +143,12 @@ export function GalleryPicker({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          flexWrap: "nowrap",
-          whiteSpace: "nowrap",
-          gap: "8px",
-          padding: "4px 8px",
-          background: "var(--card-bg, rgba(255, 255, 255, 0.04))",
+          flexWrap: "wrap",
+          gap: "6px 8px",
+          padding: "5px 8px",
+          background: "var(--card-bg)",
           borderRadius: "6px",
-          border: "1px solid var(--border-color, rgba(255, 255, 255, 0.08))",
+          border: "1px solid var(--border-color)",
           fontSize: "11.5px",
         }}
       >
@@ -102,8 +157,7 @@ export function GalleryPicker({
             display: "flex",
             alignItems: "center",
             gap: "6px",
-            flexWrap: "nowrap",
-            flexShrink: 0,
+            flexWrap: "wrap",
           }}
         >
           <span
@@ -112,27 +166,40 @@ export function GalleryPicker({
               color: "var(--text-primary)",
               whiteSpace: "nowrap",
               fontSize: "11px",
+              fontVariantNumeric: "tabular-nums",
             }}
           >
             已选{" "}
-            <span style={{ color: "var(--accent, #0078d4)" }}>
+            <span style={{ color: "var(--accent)" }}>
               {selectedIds.size}
-            </span>
-            /{imageItems.length} 张
+            </span>{" "}
+            / {imageItems.length} 张
+            {selectedBytes > 0 ? (
+              <span style={{ color: "var(--text-secondary)", fontWeight: 400 }}>
+                {" "}· 合计 {formatBytes(selectedBytes)}
+              </span>
+            ) : null}
+            {search.trim() ? (
+              <span style={{ color: "var(--text-secondary)", fontWeight: 400 }}>
+                {" "}· 显示 {filteredItems.length}
+              </span>
+            ) : null}
           </span>
-          <div style={{ display: "flex", gap: "4px" }}>
+          <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
             <button
               type="button"
               className="input-button compact"
               onClick={toggleAll}
+              disabled={filteredItems.length === 0}
               style={{
                 padding: "0 6px",
                 fontSize: "11px",
                 whiteSpace: "nowrap",
                 height: "22px",
                 minHeight: "22px",
-                lineHeight: "22px",
-                cursor: "pointer",
+                lineHeight: "20px",
+                cursor: filteredItems.length === 0 ? "not-allowed" : "pointer",
+                opacity: filteredItems.length === 0 ? 0.45 : 1,
               }}
             >
               {allSelected ? "取消全选" : "全选"}
@@ -141,22 +208,112 @@ export function GalleryPicker({
               type="button"
               className="input-button compact"
               onClick={invert}
-              disabled={imageItems.length === 0}
+              disabled={filteredItems.length === 0}
+              title="反选当前显示的图片"
               style={{
                 padding: "0 6px",
                 fontSize: "11px",
                 whiteSpace: "nowrap",
                 height: "22px",
                 minHeight: "22px",
-                lineHeight: "22px",
-                cursor: "pointer",
+                lineHeight: "20px",
+                cursor: filteredItems.length === 0 ? "not-allowed" : "pointer",
+                opacity: filteredItems.length === 0 ? 0.45 : 1,
               }}
             >
               反选
             </button>
+            {imageItems.length > 10 && (
+              <button
+                type="button"
+                className="input-button compact"
+                aria-pressed={firstTenActive}
+                onClick={selectFirstTen}
+                disabled={filteredItems.length === 0}
+                title="快速选中当前列表前 10 项"
+                style={{
+                  padding: "0 6px",
+                  fontSize: "11px",
+                  whiteSpace: "nowrap",
+                  height: "22px",
+                  minHeight: "22px",
+                  lineHeight: "20px",
+                  cursor: filteredItems.length === 0 ? "not-allowed" : "pointer",
+                  opacity: filteredItems.length === 0 ? 0.45 : 1,
+                  borderColor: firstTenActive ? "var(--accent)" : undefined,
+                  background: firstTenActive ? "var(--accent-bg-subtle)" : undefined,
+                  color: firstTenActive ? "var(--accent)" : undefined,
+                }}
+              >
+                前 10 项
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {imageItems.length > 6 && (
+        <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+          <Search
+            size={13}
+            style={{
+              position: "absolute",
+              left: "8px",
+              color: "var(--text-secondary)",
+              pointerEvents: "none",
+            }}
+          />
+          <input
+            type="text"
+            className="input-text"
+            placeholder="快速筛选图片名称、格式或序号 (如 #5 / png)..."
+            aria-label="筛选图集图片"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && search) {
+                e.stopPropagation();
+                setSearch("");
+              }
+            }}
+            style={{
+              paddingLeft: "26px",
+              paddingRight: search ? "24px" : "8px",
+              paddingTop: "3px",
+              paddingBottom: "3px",
+              fontSize: "11.5px",
+              height: "26px",
+              width: "100%",
+            }}
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label="清空图片筛选"
+              title="清空筛选"
+              onClick={() => setSearch("")}
+              style={{
+                position: "absolute",
+                right: "5px",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: "16px",
+                height: "16px",
+                padding: 0,
+                border: "none",
+                borderRadius: "3px",
+                background: "transparent",
+                color: "var(--text-secondary)",
+                cursor: "pointer",
+              }}
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      )}
+
       <div
         className="episode-picker-list"
         style={{
@@ -172,7 +329,7 @@ export function GalleryPicker({
         role="group"
         aria-label="图集图片选择"
       >
-        {imageItems.map((item, index) => {
+        {filteredItems.map(({ item, order }) => {
           const selected = selectedIds.has(item.id);
           const thumbSrc = item.image_url ?? thumbnail ?? "";
           return (
@@ -181,7 +338,7 @@ export function GalleryPicker({
               role="checkbox"
               tabIndex={0}
               aria-checked={selected}
-              aria-label={`图片 ${index + 1}`}
+              aria-label={`图片 ${order}`}
               onKeyDown={event => {
                 if (event.key === " " || event.key === "Enter") {
                   event.preventDefault();
@@ -190,7 +347,7 @@ export function GalleryPicker({
               }}
               onMouseDown={(e) => handleMouseDownItem(e, item.id)}
               onMouseEnter={() => handleMouseEnterItem(item.id)}
-              title={item.label || `图片 ${index + 1}`}
+              title={item.label || `图片 ${order}`}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -198,20 +355,20 @@ export function GalleryPicker({
                 padding: "6px 10px",
                 borderRadius: "5px",
                 background: selected
-                  ? "var(--accent-bg-subtle, rgba(0, 120, 212, 0.1))"
-                  : "var(--item-bg, rgba(255, 255, 255, 0.02))",
+                  ? "var(--accent-bg-subtle)"
+                  : "var(--item-bg)",
                 border: selected
-                  ? "1px solid var(--accent, #0078d4)"
-                  : "1px solid var(--border-color, rgba(255, 255, 255, 0.05))",
+                  ? "1px solid var(--accent)"
+                  : "1px solid var(--border-color)",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.12s ease, border-color 0.12s ease",
                 userSelect: "none",
               }}
             >
               <div
                 style={{
                   color: selected
-                    ? "var(--accent, #0078d4)"
+                    ? "var(--accent)"
                     : "var(--text-tertiary)",
                   display: "flex",
                   alignItems: "center",
@@ -225,18 +382,22 @@ export function GalleryPicker({
                   borderRadius: "3px",
                   fontSize: "10px",
                   fontWeight: 600,
+                  fontVariantNumeric: "tabular-nums",
                   background: selected
-                    ? "var(--accent, #0078d4)"
-                    : "rgba(255, 255, 255, 0.1)",
+                    ? "var(--accent)"
+                    : "var(--control)",
+                  border: selected
+                    ? "1px solid transparent"
+                    : "1px solid var(--border-color)",
                   color: selected ? "#fff" : "var(--text-secondary)",
                 }}
               >
-                #{index + 1}
+                #{order}
               </span>
               {thumbSrc ? (
                 <img
                   src={thumbSrc}
-                  alt={item.label || `图片 ${index + 1}`}
+                  alt={item.label || `图片 ${order}`}
                   loading="lazy"
                   referrerPolicy="no-referrer"
                   style={{
@@ -245,7 +406,7 @@ export function GalleryPicker({
                     objectFit: "cover",
                     borderRadius: "3px",
                     flexShrink: 0,
-                    background: "var(--card-bg, rgba(255,255,255,0.04))",
+                    background: "var(--bg-alt)",
                   }}
                   onError={(e) => {
                     const target = e.currentTarget;
@@ -261,7 +422,7 @@ export function GalleryPicker({
                     alignItems: "center",
                     justifyContent: "center",
                     borderRadius: "3px",
-                    background: "var(--card-bg, rgba(255,255,255,0.04))",
+                    background: "var(--bg-alt)",
                     color: "var(--text-tertiary)",
                     flexShrink: 0,
                   }}
@@ -276,17 +437,19 @@ export function GalleryPicker({
                   color: selected
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
+                  fontWeight: selected ? 500 : 400,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                 }}
               >
-                {item.label || `图片 ${index + 1}`}
+                {item.label || `图片 ${order}`}
               </span>
               <span
                 style={{
                   fontSize: "11px",
                   color: "var(--text-tertiary)",
+                  fontVariantNumeric: "tabular-nums",
                   whiteSpace: "nowrap",
                 }}
               >
@@ -296,6 +459,32 @@ export function GalleryPicker({
             </div>
           );
         })}
+        {filteredItems.length === 0 && (
+          <div
+            style={{
+              padding: "14px",
+              textAlign: "center",
+              fontSize: "12px",
+              color: "var(--text-secondary)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            <span>没有匹配的图片</span>
+            {search && (
+              <button
+                type="button"
+                className="input-button compact"
+                onClick={() => setSearch("")}
+                style={{ padding: "0 8px", height: "22px", fontSize: "11px", cursor: "pointer" }}
+              >
+                清空筛选
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

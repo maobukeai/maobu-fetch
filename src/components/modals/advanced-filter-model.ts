@@ -43,6 +43,148 @@ export const SIZE_PRESETS_MB: ReadonlyArray<{ label: string; minMb: number }> = 
   { label: ">1GB", minMb: 1024 },
 ];
 
+export interface SmartFilterPreset {
+  id: string;
+  label: string;
+  description: string;
+  tone: "accent" | "success" | "warning" | "danger" | "muted";
+  patch: {
+    statuses?: ReadonlyArray<TaskStatus>;
+    sources?: ReadonlyArray<string>;
+    sizeMin?: number | null;
+    sizeMax?: number | null;
+  };
+}
+
+export const SMART_FILTER_PRESETS: ReadonlyArray<SmartFilterPreset> = [
+  {
+    id: "large-files",
+    label: "大文件 ≥100MB",
+    description: "筛选体积大于等于 100 MB 的任务",
+    tone: "accent",
+    patch: {
+      sizeMin: 100 * 1024 * 1024,
+      sizeMax: null,
+    },
+  },
+  {
+    id: "needs-attention",
+    label: "异常待处理",
+    description: "筛选失败、中断、远端变更或磁盘不足暂停的任务",
+    tone: "danger",
+    patch: {
+      statuses: [
+        "failed",
+        "interrupted",
+        "remote-changed",
+        "paused-by-low-disk",
+      ],
+    },
+  },
+  {
+    id: "extension-capture",
+    label: "扩展接管",
+    description: "筛选来自浏览器扩展接管的下载任务",
+    tone: "warning",
+    patch: {
+      sources: ["extension"],
+    },
+  },
+  {
+    id: "active-transfer",
+    label: "活动传输中",
+    description: "筛选正在下载、排队或校验中的任务",
+    tone: "success",
+    patch: {
+      statuses: ["downloading", "queued", "verifying"],
+    },
+  },
+];
+
+export function isSmartPresetActive(
+  value: AdvancedFilter,
+  preset: SmartFilterPreset
+): boolean {
+  const { statuses, sources, sizeMin, sizeMax } = preset.patch;
+  const hasAnyCriterion =
+    (statuses != null && statuses.length > 0) ||
+    (sources != null && sources.length > 0) ||
+    sizeMin !== undefined ||
+    sizeMax !== undefined;
+  if (!hasAnyCriterion) return false;
+
+  if (statuses != null && statuses.length > 0) {
+    if (!statuses.every((status) => value.statuses.includes(status))) {
+      return false;
+    }
+  }
+  if (sources != null && sources.length > 0) {
+    if (!sources.every((source) => value.sources.includes(source))) {
+      return false;
+    }
+  }
+  if (sizeMin !== undefined && value.sizeMin !== sizeMin) {
+    return false;
+  }
+  if (sizeMax !== undefined && value.sizeMax !== sizeMax) {
+    return false;
+  }
+  return true;
+}
+
+export function toggleSmartPreset(
+  value: AdvancedFilter,
+  preset: SmartFilterPreset
+): AdvancedFilter {
+  const active = isSmartPresetActive(value, preset);
+  const { statuses, sources, sizeMin, sizeMax } = preset.patch;
+  const next: AdvancedFilter = {
+    ...value,
+    statuses: [...value.statuses],
+    sources: [...value.sources],
+  };
+
+  if (active) {
+    if (statuses != null && statuses.length > 0) {
+      const toRemove = new Set<TaskStatus>(statuses);
+      next.statuses = next.statuses.filter((status) => !toRemove.has(status));
+    }
+    if (sources != null && sources.length > 0) {
+      const toRemove = new Set<string>(sources);
+      next.sources = next.sources.filter((source) => !toRemove.has(source));
+    }
+    if (sizeMin !== undefined) {
+      next.sizeMin = null;
+    }
+    if (sizeMax !== undefined) {
+      next.sizeMax = null;
+    }
+    return next;
+  }
+
+  if (statuses != null && statuses.length > 0) {
+    for (const status of statuses) {
+      if (!next.statuses.includes(status)) {
+        next.statuses.push(status);
+      }
+    }
+  }
+  if (sources != null && sources.length > 0) {
+    for (const source of sources) {
+      if (!next.sources.includes(source)) {
+        next.sources.push(source);
+      }
+    }
+  }
+  if (sizeMin !== undefined) {
+    next.sizeMin = sizeMin;
+  }
+  if (sizeMax !== undefined) {
+    next.sizeMax = sizeMax;
+  }
+  return next;
+}
+
 export type ActiveFilterChipKind =
   | "status"
   | "source"

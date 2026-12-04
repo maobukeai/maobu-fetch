@@ -133,6 +133,39 @@
   font-weight: 600;
 }
 
+/* ---------------- 内置智能快筛条 ---------------- */
+.af-smart-strip {
+  min-height: 30px;
+  padding: 4px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.af-smart-chip {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--control);
+  border-color: var(--border-strong);
+}
+
+.af-smart-chip.active {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .af-smart-chip.active {
+  color: var(--accent);
+}
+
 /* ---------------- 双栏精密矩阵 ---------------- */
 .af-matrix {
   display: grid;
@@ -198,10 +231,83 @@
   box-shadow: 0 0 0 2px var(--accent-light);
 }
 
+.af-row-domain {
+  align-items: flex-start;
+}
+
+.af-row-domain .af-eyebrow {
+  line-height: 24px;
+}
+
+.af-domain-control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.af-domain-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 280px;
+  min-width: 140px;
+}
+
 .af-row input.af-domain-input {
   flex: 1;
-  min-width: 140px;
-  max-width: 280px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding-right: 24px;
+}
+
+.af-input-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.af-input-clear:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.af-input-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.af-domain-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.af-domain-chip {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  height: 20px;
+  padding: 0 7px;
 }
 
 .af-row input[type="date"] {
@@ -318,6 +424,7 @@
 }
 
 :root[data-window-style="frosted"] .af-top-strip,
+:root[data-window-style="frosted"] .af-smart-strip,
 :root[data-window-style="frosted"] .active-filter-strip,
 :root[data-window-style="frosted"] .history-filter-bar {
   background: var(--surface-alt);
@@ -335,5 +442,14 @@
   .advanced-filter-panel,
   .active-filter-strip {
     animation: none;
+  }
+
+  .af-inline-btn,
+  .af-input-clear,
+  .af-row input[type="text"],
+  .af-row input[type="date"],
+  .af-row input[type="number"],
+  .history-filter-reset {
+    transition: none;
   }
 }
