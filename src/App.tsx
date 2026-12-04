@@ -1144,7 +1144,6 @@ export default function App() {
   }, [partitioned]);
 
   const topDomains = useMemo(() => computeTopDomains(tasks), [tasks]);
-  void topDomains;
   const completedMediaCount = useMemo(
     () =>
       tasks.filter((task) => classifyGalleryMediaKind(task) !== null).length,
@@ -2628,6 +2627,7 @@ export default function App() {
               value={advancedFilter}
               onChange={setAdvancedFilter}
               tags={tags}
+              domains={topDomains}
               quickViews={quickViews}
               matchedCount={visible.length}
               totalCount={partitioned.mainTasks.length}
