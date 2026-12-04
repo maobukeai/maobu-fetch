@@ -508,6 +508,130 @@ async function waitAppReady(page, url, { width, height, theme, frosted }) {
   await delay(120);
 }
 
+async function assertNoBackdropRootTrap(page, selector, label, failures, { useBefore = false } = {}) {
+  const result = await page.evaluate(
+    ({ sel, before }) => {
+      const el = document.querySelector(sel);
+      if (!el) return { missing: true };
+      const targetCs = before ? getComputedStyle(el, "::before") : getComputedStyle(el);
+      const targetBlur = targetCs.backdropFilter || targetCs.webkitBackdropFilter || "";
+      const traps = [];
+      if (before) {
+        const hostCs = getComputedStyle(el);
+        if (hostCs.isolation === "isolate") traps.push(`host(${el.className}): isolation=isolate`);
+        if (hostCs.overflow === "hidden" || hostCs.overflowX === "hidden" || hostCs.overflowY === "hidden") {
+          traps.push(`host(${el.className}): overflow=hidden`);
+        }
+        if ((hostCs.backdropFilter || "none") !== "none") {
+          traps.push(`host(${el.className}): backdropFilter=${hostCs.backdropFilter}`);
+        }
+      }
+      let p = el.parentElement;
+      while (p && p !== document.documentElement) {
+        const cs = getComputedStyle(p);
+        const bf = cs.backdropFilter || cs.webkitBackdropFilter || "none";
+        if (bf !== "none") traps.push(`ancestor(${p.tagName}.${p.className}): backdropFilter=${bf}`);
+        if (cs.isolation === "isolate") traps.push(`ancestor(${p.tagName}.${p.className}): isolation=isolate`);
+        if ((cs.filter || "none") !== "none") traps.push(`ancestor(${p.tagName}.${p.className}): filter=${cs.filter}`);
+        if (parseFloat(cs.opacity || "1") < 0.999) traps.push(`ancestor(${p.tagName}.${p.className}): opacity=${cs.opacity}`);
+        if ((cs.clipPath || "none") !== "none") traps.push(`ancestor(${p.tagName}.${p.className}): clipPath=${cs.clipPath}`);
+        p = p.parentElement;
+      }
+      return { missing: false, targetBlur, traps };
+    },
+    { sel: selector, before: useBefore }
+  );
+
+  if (result.missing) {
+    failures.push(`${label} BackdropTrap(${selector}): element not found`);
+    return;
+  }
+  if (!result.targetBlur.includes("blur(")) {
+    failures.push(`${label} BackdropTrap(${selector}): missing blur( ('${result.targetBlur}')`);
+  }
+  if (result.traps.length > 0) {
+    failures.push(`${label} BackdropTrap(${selector}): blocked by Chromium Backdrop Root -> ${result.traps.join(" | ")}`);
+  }
+}
+
+async function assertRealPixelBlur(page, selector, label, failures) {
+  const probe = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 24) return null;
+    const stripe = document.createElement("div");
+    stripe.id = "__r5_blur_probe_stripes";
+    stripe.style.cssText = [
+      "position: fixed",
+      `left: ${Math.max(0, Math.floor(r.left) - 4)}px`,
+      `top: ${Math.max(0, Math.floor(r.top) - 4)}px`,
+      `width: ${Math.ceil(r.width) + 8}px`,
+      `height: ${Math.ceil(r.height) + 8}px`,
+      "z-index: 45",
+      "pointer-events: none",
+      "background: repeating-linear-gradient(90deg, #000000 0 4px, #ffffff 4px 8px)",
+    ].join(";");
+    document.body.appendChild(stripe);
+    const clip = {
+      x: Math.floor(r.left + 8),
+      y: Math.floor(r.top + 3),
+      width: Math.min(48, Math.floor(r.width - 16)),
+      height: 5,
+    };
+    return { clip };
+  }, selector);
+
+  if (!probe) {
+    failures.push(`${label} RealPixelBlur(${selector}): element missing or too small`);
+    return;
+  }
+
+  try {
+    await delay(60);
+    const pngB64 = await page.screenshot({ encoding: "base64", clip: probe.clip });
+    const stats = await page.evaluate(async (b64) => {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = `data:image/png;base64,${b64}`;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const y = Math.floor(height / 2);
+      let maxDelta = 0;
+      let sumDelta = 0;
+      let count = 0;
+      for (let x = 2; x < width - 3; x++) {
+        const i1 = (y * width + x) * 4;
+        const i2 = (y * width + (x + 1)) * 4;
+        const l1 = 0.299 * data[i1] + 0.587 * data[i1 + 1] + 0.114 * data[i1 + 2];
+        const l2 = 0.299 * data[i2] + 0.587 * data[i2 + 1] + 0.114 * data[i2 + 2];
+        const d = Math.abs(l2 - l1);
+        if (d > maxDelta) maxDelta = d;
+        sumDelta += d;
+        count++;
+      }
+      return { maxDelta, avgDelta: count ? sumDelta / count : 0 };
+    }, pngB64);
+
+    if (stats.maxDelta > 22) {
+      failures.push(
+        `${label} RealPixelBlur(${selector}): sharp unblurred stripe edges leaked through! maxDelta=${stats.maxDelta.toFixed(1)} > 22 (avg=${stats.avgDelta.toFixed(2)})`
+      );
+    }
+  } finally {
+    await page.evaluate(() => {
+      document.getElementById("__r5_blur_probe_stripes")?.remove();
+    });
+  }
+}
+
 async function assertNoOverflow(page, label) {
   const m = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -928,17 +1052,28 @@ async function checkQuickSpeedAndBulkBar(page, label, captureLightShots, shots, 
     failures.push(`${label} BulkActionBar: backdropFilter missing blur( ('${bulkMetrics.backdrop}')`);
   }
 
-  // Open BatchTagPopover and verify frosted glass
+  // Open BatchTagPopover and verify frosted glass + ZERO Backdrop Root trap + real pixel blur
   await page.click('[data-bulk-tag-trigger="true"]');
   await page.waitForSelector(".ws-batch-tag-popover");
   await delay(220);
-  const tagBackdrop = await page.$eval(".ws-batch-tag-popover", (el) => {
-    const cs = getComputedStyle(el);
-    return cs.backdropFilter || cs.webkitBackdropFilter || "";
-  });
-  if (!tagBackdrop.includes("blur(")) {
-    failures.push(`${label} BatchTagPopover: backdropFilter missing blur( ('${tagBackdrop}')`);
+  await assertNoBackdropRootTrap(page, ".bulk-action-bar", label, failures);
+  await assertNoBackdropRootTrap(page, ".ws-batch-tag-popover", label, failures);
+  if (captureLightShots) {
+    await assertRealPixelBlur(page, ".ws-batch-tag-popover", label, failures);
   }
+
+  // Also test BulkPriorityPopover frosted glass + ZERO Backdrop Root trap + real pixel blur
+  await page.click('[data-bulk-priority-trigger="true"]');
+  await page.waitForSelector(".ws-bulk-priority-popover");
+  await delay(220);
+  await assertNoBackdropRootTrap(page, ".ws-bulk-priority-popover", label, failures);
+  if (captureLightShots) {
+    await assertRealPixelBlur(page, ".ws-bulk-priority-popover", label, failures);
+  }
+  // Re-open BatchTagPopover for the composite light screenshot
+  await page.click('[data-bulk-tag-trigger="true"]');
+  await page.waitForSelector(".ws-batch-tag-popover");
+  await delay(240);
 
   if (captureLightShots) {
     // Also open QuickSpeedPopover via synthetic DOM click so both frosted popovers + single-row bulk bar appear together
@@ -1075,6 +1210,10 @@ async function checkContextMenuCorners(page, label, captureLightShots, shots, fa
     if (!hasBlur) {
       failures.push(`${label} ContextMenu (${corner.name}): missing backdrop blur (el='${m.elBackdrop}', ::before='${m.beforeBackdrop}')`);
     }
+    await assertNoBackdropRootTrap(page, ".context-menu", `${label}-${corner.name}`, failures);
+    if (captureLightShots && corner.name === "top-right") {
+      await assertRealPixelBlur(page, ".context-menu", `${label}-${corner.name}`, failures);
+    }
     if (m.outlineStyle !== "none" && m.outlineWidth !== "0px") {
       failures.push(`${label} ContextMenu (${corner.name}): unexpected focus outline (${m.outlineStyle} ${m.outlineWidth})`);
     }
@@ -1123,6 +1262,14 @@ async function checkMediaPlayerAbRemoved(browser, playerUrl, failures) {
   );
   if (abCount !== 0) {
     failures.push(`MediaPlayerView (?view=player): expected 0 A-B repeat elements, found ${abCount}`);
+  }
+  await assertNoBackdropRootTrap(playerPage, ".maobu-player-controls-panel", "MediaPlayer", failures, { useBefore: true });
+  const rateBtn = await playerPage.$(".maobu-player-rate-btn");
+  if (rateBtn) {
+    await rateBtn.click();
+    await playerPage.waitForSelector(".maobu-player-popup-menu", { timeout: 4000 });
+    await delay(120);
+    await assertNoBackdropRootTrap(playerPage, ".maobu-player-popup-menu", "MediaPlayer", failures);
   }
   if (playerErrors.length > 0) {
     failures.push(`MediaPlayerView (?view=player): console/page errors: ${playerErrors.join("; ")}`);

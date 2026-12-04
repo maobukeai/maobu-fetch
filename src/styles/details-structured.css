@@ -122,8 +122,19 @@
 
 .details-pane {
   width: 260px;
-  border-left: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  border-left: 1px solid rgba(255, 255, 255, 0.58);
+  background: rgba(246, 248, 253, 0.80);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  --surface-solid: rgba(255, 255, 255, 0.58);
+}
+
+:root[data-theme="dark"] .details-pane {
+  border-left-color: rgba(255, 255, 255, 0.12);
+  background: rgba(26, 28, 36, 0.82);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  --surface-solid: rgba(255, 255, 255, 0.045);
 }
 
 .details-header {

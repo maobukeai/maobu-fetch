@@ -81,6 +81,23 @@ export function BatchTagPopover({
   const [newTagColor, setNewTagColor] = useState<string>(TAG_SWATCH_COLORS[0]);
   const [creating, setCreating] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,7 +137,8 @@ export function BatchTagPopover({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open && !rendered) return null;
+  const isClosing = !open && closing;
 
   const toggleTagState = (tagId: string) => {
     setDraftStates((prev) => {
@@ -185,9 +203,12 @@ export function BatchTagPopover({
   return (
     <div
       ref={popoverRef}
-      className="ws-batch-tag-popover"
+      className={
+        isClosing ? "ws-batch-tag-popover is-closing" : "ws-batch-tag-popover"
+      }
       role="dialog"
       aria-label={t("batchTags.title")}
+      aria-hidden={isClosing ? true : undefined}
     >
       <div className="ws-popover-header">
         <div className="ws-popover-title-row">

@@ -475,6 +475,22 @@ async function checkLanSyncAndMediaSessions(page, showcaseDir) {
   // Click 从电脑同步 -> opens LanDropSheet
   await page.click("[data-sessions-pc-sync]");
   await page.waitForSelector('.lanDropDialog[data-state="open"]', { timeout: 5000 });
+  await waitForUiSettled(page, 240);
+  // Assert mobile .sheet frosted glass has genuine blur and .veil does NOT form a Backdrop Root trap
+  const sheetBlurInfo = await page.evaluate(() => {
+    const sheet = document.querySelector(".lanDropDialog");
+    const veil = sheet?.closest(".veil");
+    const sheetCs = sheet ? getComputedStyle(sheet) : null;
+    const veilCs = veil ? getComputedStyle(veil) : null;
+    return {
+      sheetBlur: sheetCs?.backdropFilter || sheetCs?.webkitBackdropFilter || "",
+      veilBlur: veilCs?.backdropFilter || veilCs?.webkitBackdropFilter || "none",
+      veilIsolation: veilCs?.isolation || "auto",
+    };
+  });
+  assert.ok(sheetBlurInfo.sheetBlur.includes("blur("), `Mobile .sheet must have frosted backdrop-filter (got '${sheetBlurInfo.sheetBlur}')`);
+  assert.equal(sheetBlurInfo.veilBlur, "none", `Mobile .veil must NOT set backdrop-filter (would trap .sheet Backdrop Root, got '${sheetBlurInfo.veilBlur}')`);
+  assert.notEqual(sheetBlurInfo.veilIsolation, "isolate", "Mobile .veil must NOT set isolation: isolate");
 
   // Mock lan_drop_pull returning empty links + 3 synced site sessions
   await page.evaluate(() => {

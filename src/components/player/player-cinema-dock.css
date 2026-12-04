@@ -61,7 +61,7 @@
   border-color: var(--player-accent-border);
 }
 
-/* 底部悬浮精密影院控制岛 */
+/* 底部悬浮精密影院控制岛（磨砂玻璃置于 ::before 避免阻塞内部弹出的子菜单 Backdrop Root） */
 .maobu-player-controls-panel {
   left: 16px;
   right: 16px;
@@ -69,10 +69,26 @@
   padding: 9px 14px 10px;
   border-radius: 12px;
   gap: 8px;
-  background: var(--player-surface);
-  border: 1px solid var(--player-border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  isolation: auto;
+  overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.maobu-player-controls-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: rgba(16, 19, 26, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
 }
 
 .maobu-player-controls-panel.hidden {
@@ -114,15 +130,15 @@
 
 .maobu-player-progress-tooltip {
   bottom: 20px;
-  background: rgba(16, 19, 26, 0.94);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: rgba(16, 19, 26, 0.76);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 3px 8px;
   border-radius: 6px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 18px rgba(0, 0, 0, 0.45);
 }
 
 /* 主播放按钮 & 分组竖线 */
@@ -167,16 +183,16 @@
   padding: 4px 7px;
 }
 
-/* 浮层统一为高对比 WebView2 友好微卡（移除重模糊） */
+/* 浮层统一为高质感深色磨砂玻璃（与控制岛 ::before 平级，杜绝 Backdrop Root 阻断） */
 .maobu-player-popup-menu,
 .maobu-player-volume-popover,
 .maobu-player-sort-menu {
-  background: var(--player-surface-pop);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(18, 21, 29, 0.74);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 10px;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 16px 36px rgba(0, 0, 0, 0.60);
 }
 
 .maobu-player-popup-menu,
@@ -327,12 +343,12 @@
   color: var(--player-accent-fg);
 }
 
-/* 跳过提示胶囊 & HUD / Toast 位置避让控制岛 */
+/* 跳过提示胶囊 & HUD / Toast 统一深色磨砂玻璃 */
 .maobu-player-skip-toast {
-  background: var(--player-surface);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid var(--player-border);
+  background: rgba(16, 19, 26, 0.74);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .maobu-player-skip-toast.intro,
@@ -370,22 +386,34 @@
 
 .maobu-player-hud,
 .maobu-player-toast {
-  background: var(--player-surface);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(16, 19, 26, 0.74);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  border-color: rgba(255, 255, 255, 0.15);
 }
 
-/* 右侧播放列表抽屉（316px 高对比暗面，移除滚动重模糊卡顿） */
+/* 右侧播放列表抽屉（磨砂置于 ::before 保证内部 .maobu-player-sort-menu 真磨砂） */
 .maobu-player-playlist-drawer {
   width: 316px;
   max-width: 88vw;
-  background: var(--player-surface-drawer);
+  background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-left: 1px solid var(--player-border);
-  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.65);
+  isolation: auto;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.62);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.maobu-player-playlist-drawer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: rgba(16, 19, 26, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
 }
 
 .maobu-player-playlist-header-actions {

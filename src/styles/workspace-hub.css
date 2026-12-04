@@ -277,10 +277,11 @@
   z-index: 400;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.68);
-  background: rgba(250, 252, 255, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(248, 250, 255, 0.75);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   color: var(--text);
+  --control: rgba(255, 255, 255, 0.54);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 20px 48px rgba(15, 23, 42, 0.16),
@@ -301,10 +302,11 @@
 :root[data-theme="dark"] .ws-quick-speed-popover,
 :root[data-theme="dark"] .ws-batch-tag-popover,
 :root[data-theme="dark"] .ws-bulk-priority-popover {
-  background: rgba(26, 28, 36, 0.80);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
+  background: rgba(26, 28, 36, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
   border-color: rgba(255, 255, 255, 0.14);
+  --control: rgba(255, 255, 255, 0.065);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 24px 56px rgba(0, 0, 0, 0.52);
@@ -313,7 +315,7 @@
 :root[data-window-style="frosted"] .ws-quick-speed-popover,
 :root[data-window-style="frosted"] .ws-batch-tag-popover,
 :root[data-window-style="frosted"] .ws-bulk-priority-popover {
-  background: rgba(250, 252, 255, 0.76);
+  background: rgba(248, 250, 255, 0.73);
   -webkit-backdrop-filter: blur(24px) saturate(175%);
   backdrop-filter: blur(24px) saturate(175%);
   border-color: rgba(255, 255, 255, 0.72);
@@ -322,7 +324,7 @@
 :root[data-theme="dark"][data-window-style="frosted"] .ws-quick-speed-popover,
 :root[data-theme="dark"][data-window-style="frosted"] .ws-batch-tag-popover,
 :root[data-theme="dark"][data-window-style="frosted"] .ws-bulk-priority-popover {
-  background: rgba(26, 28, 36, 0.78);
+  background: rgba(26, 28, 36, 0.76);
   -webkit-backdrop-filter: blur(24px) saturate(165%);
   backdrop-filter: blur(24px) saturate(165%);
   border-color: rgba(255, 255, 255, 0.16);
@@ -993,6 +995,17 @@
   }
 }
 
+@keyframes wsBulkPopoverOut {
+  from {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.96);
+  }
+}
+
 .ws-batch-tag-popover {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -1003,10 +1016,11 @@
   z-index: 200;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.68);
-  background: rgba(250, 252, 255, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(248, 250, 255, 0.75);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   color: var(--text);
+  --control: rgba(255, 255, 255, 0.54);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 20px 48px rgba(15, 23, 42, 0.16),
@@ -1017,6 +1031,11 @@
   gap: 8px;
   transform-origin: bottom center;
   animation: wsBulkPopoverUp 185ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.ws-batch-tag-popover.is-closing {
+  pointer-events: none;
+  animation: wsBulkPopoverOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .ws-batch-tag-sub {
@@ -1170,9 +1189,9 @@
   padding: 5px 6px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.68);
-  background: rgba(250, 252, 255, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(248, 250, 255, 0.75);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 20px 48px rgba(15, 23, 42, 0.16),

@@ -292,16 +292,16 @@
 .toast.wsToast.is-warn .wsToastIcon { color: #fbbf24; }
 .toast.wsToast.is-info .wsToastIcon { color: #7ab8ff; }
 :root[data-theme="dark"] .toast.wsToast {
-  border-color: rgba(15, 23, 42, 0.14);
+  border-color: rgba(255, 255, 255, 0.16);
 }
-:root[data-theme="dark"] .toast.wsToast.is-success .wsToastIcon { color: #177a48; }
-:root[data-theme="dark"] .toast.wsToast.is-warn .wsToastIcon { color: #b45309; }
-:root[data-theme="dark"] .toast.wsToast.is-info .wsToastIcon { color: #0866be; }
+:root[data-theme="dark"] .toast.wsToast.is-success .wsToastIcon { color: #58cf90; }
+:root[data-theme="dark"] .toast.wsToast.is-warn .wsToastIcon { color: #fbbf24; }
+:root[data-theme="dark"] .toast.wsToast.is-info .wsToastIcon { color: #7ab8ff; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .toast.wsToast { border-color: rgba(15, 23, 42, 0.14); }
-  :root:not([data-theme="light"]) .toast.wsToast.is-success .wsToastIcon { color: #177a48; }
-  :root:not([data-theme="light"]) .toast.wsToast.is-warn .wsToastIcon { color: #b45309; }
-  :root:not([data-theme="light"]) .toast.wsToast.is-info .wsToastIcon { color: #0866be; }
+  :root:not([data-theme="light"]) .toast.wsToast { border-color: rgba(255, 255, 255, 0.16); }
+  :root:not([data-theme="light"]) .toast.wsToast.is-success .wsToastIcon { color: #58cf90; }
+  :root:not([data-theme="light"]) .toast.wsToast.is-warn .wsToastIcon { color: #fbbf24; }
+  :root:not([data-theme="light"]) .toast.wsToast.is-info .wsToastIcon { color: #7ab8ff; }
 }
 @keyframes wsToastPop {
   from { opacity: 0; transform: translate3d(-50%, 10px, 0) scale(0.96); }

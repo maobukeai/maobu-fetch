@@ -15,6 +15,8 @@
 }
 
 .context-menu {
+  position: fixed;
+  z-index: 50;
   width: 248px;
   min-width: 0;
   max-width: calc(100vw - 16px);
@@ -22,13 +24,12 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  isolation: isolate;
   padding: 0;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.68);
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  background: rgba(248, 250, 255, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 20px 48px rgba(15, 23, 42, 0.16),
@@ -42,56 +43,35 @@
   outline: none;
 }
 
-.context-menu::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  background: rgba(250, 252, 255, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
-}
-
 :root[data-theme="dark"] .context-menu {
   border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(26, 28, 36, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 24px 56px rgba(0, 0, 0, 0.52);
 }
 
-:root[data-theme="dark"] .context-menu::before {
-  background: rgba(26, 28, 36, 0.80);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-}
-
 :root[data-window-style="frosted"] .context-menu {
   border-color: rgba(255, 255, 255, 0.72);
+  background: rgba(248, 250, 255, 0.74);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 20px 48px rgba(15, 23, 42, 0.16),
     0 4px 12px rgba(15, 23, 42, 0.06);
 }
 
-:root[data-window-style="frosted"] .context-menu::before {
-  background: rgba(250, 252, 255, 0.76);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
-  backdrop-filter: blur(24px) saturate(175%);
-}
-
 :root[data-theme="dark"][data-window-style="frosted"] .context-menu {
   border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(26, 28, 36, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     0 24px 56px rgba(0, 0, 0, 0.54);
-}
-
-:root[data-theme="dark"][data-window-style="frosted"] .context-menu::before {
-  background: rgba(26, 28, 36, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
-  backdrop-filter: blur(24px) saturate(165%);
 }
 
 .context-menu-header {

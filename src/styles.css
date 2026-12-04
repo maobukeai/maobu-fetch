@@ -1047,6 +1047,8 @@ svg { flex: 0 0 auto; }
   border: 1px solid rgba(255, 255, 255, 0.68);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 20px 48px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
   --card-bg: rgba(255, 255, 255, 0.46);
+  --control: rgba(255, 255, 255, 0.56);
+  --surface-alt: rgba(15, 23, 42, 0.035);
 }
 .power-action-dialog {
   position: relative;
@@ -1060,6 +1062,8 @@ svg { flex: 0 0 auto; }
   backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, 0.68);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 20px 48px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --control: rgba(255, 255, 255, 0.56);
+  --surface-alt: rgba(15, 23, 42, 0.035);
 }
 .dialog-material::before,
 .power-action-dialog::before {
@@ -1079,6 +1083,8 @@ svg { flex: 0 0 auto; }
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 24px 56px rgba(0, 0, 0, 0.52);
   --card-bg: rgba(255, 255, 255, 0.055);
+  --control: rgba(255, 255, 255, 0.065);
+  --surface-alt: rgba(255, 255, 255, 0.04);
 }
 :root[data-theme="dark"] .dialog-material::before,
 :root[data-theme="dark"] .power-action-dialog::before {
@@ -1487,7 +1493,7 @@ svg { flex: 0 0 auto; }
 .category-rule-test-result.ok code { background: var(--surface-solid); padding: 1px 4px; border-radius: 3px; font-family: var(--mono, monospace); }
 .category-rule-test-result.miss { color: var(--muted); background: var(--surface-solid); border: 1px solid var(--border); }
 
-.context-menu { position: fixed; z-index: 50; min-width: 210px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-solid); box-shadow: var(--shadow); }
+/* 右键菜单视觉与磨砂材质统一在 modals-context-precision.css 中定义 */
 .context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px; border-radius: 6px; color: var(--text); background: transparent; text-align: left; font-size: 10px; }
 .context-menu button:hover:not(:disabled) { background: var(--surface-selected); }
 .context-menu button:disabled { opacity: .45; cursor: default; color: var(--muted); }
@@ -4836,22 +4842,34 @@ svg { flex: 0 0 auto; }
 .bt-privacy-card p { font-size: 11px; margin: 2px 0 0; color: var(--text-secondary, #666); }
 
 /* === 批量操作浮动工具栏（Bulk Selection Action Bar — Single-Row Frosted Pill） === */
-.bulk-action-bar {
+/* 外层纯定位壳：严禁添加 backdrop-filter / filter / isolation / opacity / overflow:hidden，
+   以免成为 Chromium Backdrop Root 阻断上方 BatchTagPopover / BulkPriorityPopover 的真磨砂模糊 */
+.bulk-action-dock {
   position: absolute;
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - 24px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.bulk-action-bar {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
   height: 40px;
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: 6px;
   padding: 5px 10px;
-  background: rgba(250, 252, 255, 0.78);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(248, 250, 255, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
   border: 1px solid rgba(255, 255, 255, 0.68);
   border-radius: 999px;
   box-shadow:
@@ -4859,14 +4877,13 @@ svg { flex: 0 0 auto; }
     0 20px 48px rgba(15, 23, 42, 0.16),
     0 4px 12px rgba(15, 23, 42, 0.06);
   overflow: visible;
-  z-index: 100;
   animation: bulkSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root[data-theme="dark"] .bulk-action-bar {
-  background: rgba(26, 28, 36, 0.80);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
+  background: rgba(26, 28, 36, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -4874,14 +4891,14 @@ svg { flex: 0 0 auto; }
 }
 
 :root[data-window-style="frosted"] .bulk-action-bar {
-  background: rgba(250, 252, 255, 0.76);
+  background: rgba(248, 250, 255, 0.74);
   -webkit-backdrop-filter: blur(24px) saturate(175%);
   backdrop-filter: blur(24px) saturate(175%);
   border-color: rgba(255, 255, 255, 0.72);
 }
 
 :root[data-theme="dark"][data-window-style="frosted"] .bulk-action-bar {
-  background: rgba(26, 28, 36, 0.78);
+  background: rgba(26, 28, 36, 0.76);
   -webkit-backdrop-filter: blur(24px) saturate(165%);
   backdrop-filter: blur(24px) saturate(165%);
   border-color: rgba(255, 255, 255, 0.16);
@@ -4890,11 +4907,11 @@ svg { flex: 0 0 auto; }
 @keyframes bulkSlideUp {
   from {
     opacity: 0;
-    transform: translate(-50%, 12px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 

@@ -82,11 +82,7 @@ export function BulkActionBar({
   if (selectedCount <= 1) return null;
 
   return (
-    <div
-      className="bulk-action-bar"
-      role="toolbar"
-      aria-label={t("toolbar.bulkActionTitle") || "批量操作"}
-    >
+    <div className="bulk-action-dock">
       {onTagsChanged && notify && (
         <BatchTagPopover
           open={tagPopoverOpen}
@@ -141,6 +137,12 @@ export function BulkActionBar({
           </button>
         </div>
       )}
+
+      <div
+        className="bulk-action-bar"
+        role="toolbar"
+        aria-label={t("toolbar.bulkActionTitle") || "批量操作"}
+      >
 
       <div
         className="bulk-badge"
@@ -251,6 +253,7 @@ export function BulkActionBar({
       >
         <X size={12} />
       </button>
+      </div>
     </div>
   );
 }
