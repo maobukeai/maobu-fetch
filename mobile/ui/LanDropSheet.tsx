@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDownToLine, CheckCircle2, ClipboardPaste, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck,
+  ArrowDownToLine, CheckCircle2, ClipboardPaste, History, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck, X,
 } from "lucide-react";
 import {
   call, message,
   type LanDropPullResult, type LanDropPushResult, type LanDropScanResult, type LanDropTarget,
 } from "./bridge";
 import { SegmentedSlider } from "./components/SegmentedSlider";
+import {
+  clearRecentLanSessionRecord,
+  loadRecentLanSessionRecord,
+  recentLanSessionRemainingMinutes,
+  saveRecentLanSessionRecord,
+  type RecentLanSession,
+} from "./curl-builder";
+import { useMobileLocale } from "./locale";
 import { links } from "./model";
 import { Sheet } from "./Sheet";
 import { useWorkspaceText, workspaceText } from "./workspace-text";
@@ -63,6 +71,18 @@ function buildLanUri(addr: string, key: string): string {
   return `maobu-lan://v1?addr=${encodeURIComponent(addr.trim())}&k=${encodeURIComponent(key.trim())}`;
 }
 
+export function saveRecentLanSession(target: LanDropTarget, nowMs = Date.now()): RecentLanSession | null {
+  return saveRecentLanSessionRecord(target, validateLanDropInput, nowMs);
+}
+
+export function loadRecentLanSession(nowMs = Date.now()): RecentLanSession | null {
+  return loadRecentLanSessionRecord(validateLanDropInput, nowMs);
+}
+
+export function clearRecentLanSession(): void {
+  clearRecentLanSessionRecord();
+}
+
 export function LanDropSheet({
   initialUri = "",
   initialSendText = "",
@@ -75,6 +95,7 @@ export function LanDropSheet({
   close: () => void;
 }) {
   const t = useWorkspaceText();
+  const isEn = useMobileLocale() === "en";
   const [tab, setTab] = useState<LanTab>(() => (initialSendText.trim() ? "send" : "receive"));
   const [addr, setAddr] = useState("");
   const [key, setKey] = useState("");
@@ -84,9 +105,52 @@ export function LanDropSheet({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pulled, setPulled] = useState<LanDropPullResult | null>(null);
+  const [recentSession, setRecentSession] = useState<RecentLanSession | null>(() => (
+    initialUri ? null : loadRecentLanSession()
+  ));
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const extractedLinks = useMemo(() => links(sendText), [sendText]);
   const targetReady = validateLanDropInput(addr, key) === null;
+
+  function rememberSession(target: LanDropTarget) {
+    const saved = saveRecentLanSession(target);
+    if (saved) {
+      setRecentSession(saved);
+      setNowMs(saved.savedAt);
+    }
+  }
+
+  useEffect(() => {
+    if (initialUri || !recentSession) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const fresh = loadRecentLanSession(now);
+      if (!fresh) setRecentSession(null);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [initialUri, recentSession]);
+
+  function applyRecentSession() {
+    const now = Date.now();
+    setNowMs(now);
+    const fresh = loadRecentLanSession(now);
+    if (!fresh) {
+      setRecentSession(null);
+      setNotice(isEn ? "Recent connection expired (5 min limit)" : "最近连接已过期（超过 5 分钟），请重新扫码");
+      return;
+    }
+    setAddr(fresh.addr);
+    setKey(fresh.key);
+    setError("");
+    setNotice(workspaceText("lan.targetReady"));
+  }
+
+  function dismissRecentSession() {
+    clearRecentLanSession();
+    setRecentSession(null);
+  }
 
   async function applyUri(raw: string): Promise<LanDropTarget | null> {
     const trimmed = raw.trim();
@@ -99,6 +163,7 @@ export function LanDropSheet({
         if (issue) { setError(issue); return null; }
         setAddr(parsed.addr);
         setKey(parsed.key);
+        rememberSession(parsed);
         setNotice(workspaceText("lan.targetReady"));
         return parsed;
       }
@@ -109,6 +174,7 @@ export function LanDropSheet({
       if (fallback?.target) {
         setAddr(fallback.target.addr);
         setKey(fallback.target.key);
+        rememberSession(fallback.target);
         setNotice(workspaceText("lan.targetReady"));
         return fallback.target;
       }
@@ -192,6 +258,7 @@ export function LanDropSheet({
       const res = await call<LanDropPullResult>("lan_drop_pull", {
         uri: buildLanUri(targetAddr, targetKey), addr: targetAddr.trim(), key: targetKey.trim(),
       });
+      rememberSession({ addr: targetAddr.trim(), key: targetKey.trim() });
       const list = Array.isArray(res?.links) ? res.links : [];
       if (!list.length) {
         setNotice(workspaceText("lan.noQueuedLinks", { device: res?.device || workspaceText("lan.desktop") }));
@@ -213,6 +280,7 @@ export function LanDropSheet({
         uri: buildLanUri(targetAddr, targetKey), addr: targetAddr.trim(), key: targetKey.trim(),
         links: outgoing, device: "猫步手机端",
       });
+      rememberSession({ addr: targetAddr.trim(), key: targetKey.trim() });
       setNotice(workspaceText("lan.sent", { count: res?.accepted ?? outgoing.length, device: res?.device || workspaceText("lan.desktop") }));
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
@@ -235,6 +303,78 @@ export function LanDropSheet({
             <span>{t("lan.pasteQr")}</span>
           </button>
         </div>
+        {!initialUri && recentSession && !targetReady && (
+          <div
+            className="lanRecentChip"
+            role="group"
+            aria-label={isEn ? "Recent LAN connection" : "最近局域网连接"}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "4px",
+              padding: "3px 4px 3px 10px",
+              borderRadius: "999px",
+              border: "1px solid color-mix(in srgb, var(--blue) 32%, var(--line))",
+              background: "var(--blueSoft)",
+              color: "var(--ink)",
+              minWidth: 0,
+              maxWidth: "100%",
+              boxSizing: "border-box",
+            }}
+          >
+            <button
+              type="button"
+              disabled={busy || scanning}
+              onClick={applyRecentSession}
+              style={{
+                flex: "1 1 auto",
+                minWidth: 0,
+                minHeight: "30px",
+                padding: "2px 4px",
+                border: 0,
+                background: "transparent",
+                color: "var(--blue)",
+                fontSize: "12px",
+                fontWeight: 600,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                textAlign: "left",
+                overflow: "hidden",
+              }}
+            >
+              <History size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {isEn
+                  ? `Reuse recent (${recentSession.addr} · ${recentLanSessionRemainingMinutes(recentSession, nowMs)} min left)`
+                  : `复用最近连接（${recentSession.addr} · 剩余 ${recentLanSessionRemainingMinutes(recentSession, nowMs)} 分钟）`}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || scanning}
+              aria-label={isEn ? "Clear recent connection" : "清除最近连接"}
+              onClick={dismissRecentSession}
+              style={{
+                flexShrink: 0,
+                width: "26px",
+                height: "26px",
+                minWidth: "26px",
+                minHeight: "26px",
+                padding: 0,
+                border: 0,
+                borderRadius: "999px",
+                background: "transparent",
+                color: "var(--muted)",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {targetReady && (
           <div className="lanConnectedBanner" role="status">
             <CheckCircle2 size={14} aria-hidden="true" />

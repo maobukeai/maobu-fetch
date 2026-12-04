@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FlipHorizontal, Grid2X2,
+  ArrowLeft, ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FlipHorizontal, FlipVertical, Grid2X2,
   Image as ImageIcon, Info, Maximize, Pause, Play, RotateCw, Sun, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { call, message, type PreviewInfo } from "../bridge";
@@ -23,15 +23,33 @@ export interface MobileImageViewerProps {
   onInspectTask?: (task: TaskMediaFile) => void;
 }
 
+type ViewerBackdropMode = "dark" | "checker" | "light";
+
 const FILTER_LABELS = {
   none: "viewer.filterNo",
   contrast: "viewer.filterContrast",
   grayscale: "viewer.filterGrayscale",
   invert: "viewer.filterInvert",
 } as const;
+const BACKDROP_LABELS = {
+  dark: "viewer.backdropDark",
+  checker: "viewer.backdropChecker",
+  light: "viewer.backdropLight",
+} as const;
+const NEXT_BACKDROP_ARIA = {
+  dark: "viewer.checker",
+  checker: "viewer.backdropLight",
+  light: "viewer.backdropDark",
+} as const;
 const MAX_CACHE = 5;
 const SLIDESHOW_MS = 3000;
 const fileKey = (image: ViewerItem) => isLocalImage(image) ? `local-image:${image.localImageToken}` : taskMediaKey(image.id, image.fileRelative);
+
+function nextBackdropMode(current: ViewerBackdropMode): ViewerBackdropMode {
+  if (current === "dark") return "checker";
+  if (current === "checker") return "light";
+  return "dark";
+}
 
 export function MobileImageViewer({
   image, images, onSelectImage, onClose, onOpenExternal, onExport, onInspectTask,
@@ -47,8 +65,9 @@ export function MobileImageViewer({
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
+  const [flippedV, setFlippedV] = useState(false);
   const [filter, setFilter] = useState<ViewerFilterMode>("none");
-  const [checkerboard, setCheckerboard] = useState(false);
+  const [backdrop, setBackdrop] = useState<ViewerBackdropMode>("dark");
   const [slideshow, setSlideshow] = useState(false);
   const [fileInfo, setFileInfo] = useState<ImageFileInfo>();
   const [actionFeedback, setActionFeedback] = useState<{ text: string; error: boolean }>();
@@ -81,12 +100,28 @@ export function MobileImageViewer({
     if (fileKey(target) === currentKey) return;
     transform.reset();
     setFlipped(false);
+    setFlippedV(false);
     setDims({ w: 0, h: 0 });
     setLoadError("");
     setFileInfo(undefined);
     setActionFeedback(undefined);
     setCurrent(target);
     onSelectImage?.(target);
+  }
+
+  function resetView() {
+    transform.fit();
+    setFlipped(false);
+    setFlippedV(false);
+  }
+
+  function cycleBackdrop() {
+    const next = nextBackdropMode(backdrop);
+    setBackdrop(next);
+    setActionFeedback({
+      text: viewText("viewer.backdrop", { mode: viewText(BACKDROP_LABELS[next]) }),
+      error: false,
+    });
   }
 
   function step(delta: -1 | 1) {
@@ -155,13 +190,14 @@ export function MobileImageViewer({
       if (infoOpen || event.ctrlKey || event.altKey || event.metaKey) return;
       if (["arrowleft", "pageup", "arrowright", "pagedown"].includes(key)) {
         event.preventDefault(); step(key === "arrowleft" || key === "pageup" ? -1 : 1);
-      } else if (key === "0" || key === "f") transform.fit();
+      } else if (key === "0" || key === "f") resetView();
       else if (key === "1" && dims.w > 0) transform.actualSize();
       else if (key === "+" || key === "=") transform.updateZoom(transform.zoom * 1.35);
       else if (key === "-") transform.updateZoom(transform.zoom / 1.35);
       else if (key === "r") transform.rotate();
       else if (key === "h" && dims.w > 0) setFlipped(value => !value);
-      else if (key === "b") setCheckerboard(value => !value);
+      else if (key === "v" && dims.w > 0) setFlippedV(value => !value);
+      else if (key === "b") cycleBackdrop();
       else if (key === "i") { setToolsOpen(false); setInfoOpen(true); }
     };
     window.addEventListener("keydown", keyDown);
@@ -253,10 +289,14 @@ export function MobileImageViewer({
       {toolsOpen && <div className="mvExtraTools" role="group" aria-label={viewText("viewer.tools")} onClick={event => event.stopPropagation()}>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={flipped}
           onClick={() => setFlipped(value => !value)}><FlipHorizontal size={16} />{viewText("viewer.flip")}</button>
+        <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={flippedV}
+          onClick={() => setFlippedV(value => !value)}><FlipVertical size={16} />{viewText("viewer.flipVertical")}</button>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={filter !== "none"}
           onClick={cycleFilter}><Sun size={16} />{viewText("viewer.filter", { filter: viewText(FILTER_LABELS[filter]) })}</button>
-        <button type="button" className="mvBtn" aria-pressed={checkerboard} onClick={() => setCheckerboard(value => !value)}>
-          <Grid2X2 size={16} />{viewText("viewer.checker")}
+        <button type="button" className="mvBtn" aria-pressed={backdrop !== "dark"}
+          aria-label={viewText(NEXT_BACKDROP_ARIA[backdrop])}
+          onClick={cycleBackdrop}>
+          <Grid2X2 size={16} />{viewText("viewer.backdrop", { mode: viewText(BACKDROP_LABELS[backdrop]) })}
         </button>
         {!slideshow && gallery.length > 1 && <button type="button" className="mvBtn" onClick={toggleSlideshow}>
           <Play size={16} />{viewText("viewer.startSlide")}
@@ -265,7 +305,7 @@ export function MobileImageViewer({
 
       <div
         ref={transform.stageRef}
-        className={`mvStage${checkerboard ? " mvCheckerboard" : ""}`}
+        className={`mvStage${backdrop === "checker" ? " mvCheckerboard" : backdrop === "light" ? " mvBackdropLight" : ""}`}
         onTouchStart={transform.touchStart}
         onTouchMove={transform.touchMove}
         onTouchEnd={transform.touchEnd}
@@ -296,7 +336,7 @@ export function MobileImageViewer({
             alt={current.file_name}
             style={{
               ...(dims.w > 0 ? { width: dims.w * transform.fitScale, height: dims.h * transform.fitScale } : {}),
-              transform: `translate(-50%, -50%) translate(${transform.pos.x}px, ${transform.pos.y}px) scale(${transform.zoom}) rotate(${transform.rotation}deg) scaleX(${flipped ? -1 : 1})`,
+              transform: `translate(-50%, -50%) translate(${transform.pos.x}px, ${transform.pos.y}px) scale(${transform.zoom}) rotate(${transform.rotation}deg) scaleX(${flipped ? -1 : 1}) scaleY(${flippedV ? -1 : 1})`,
             }}
             onLoad={event => {
               const img = event.currentTarget;
@@ -315,6 +355,16 @@ export function MobileImageViewer({
       </div>
 
       <footer className="mvBottom">
+        {dims.w > 0 && !loadError && Math.abs(transform.zoom - 1) > 0.02 && (
+          <button
+            type="button"
+            className="mvZoomPill"
+            aria-label={viewText("viewer.resetZoom")}
+            onClick={transform.fit}
+          >
+            {viewText("viewer.zoomPillReset", { percent: Math.round(transform.renderedScale * 100) })}
+          </button>
+        )}
         <div className="mvToolbar">
           <div className="mvToolGroup">
             <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomOut")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom / 1.35)}>
@@ -324,7 +374,7 @@ export function MobileImageViewer({
             <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomIn")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom * 1.35)}>
               <ZoomIn size={17} />
             </button>
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.fit")} disabled={!dims.w} onClick={transform.fit}>
+            <button type="button" className="mvBtn" aria-label={viewText("viewer.fit")} disabled={!dims.w} onClick={resetView}>
               <Maximize size={16} />{viewText("viewer.fitShort")}
             </button>
             <button type="button" className="mvBtn" aria-label={viewText("viewer.actual")} aria-pressed={transform.actual && transform.zoom === 1}
@@ -378,6 +428,9 @@ export function MobileImageViewer({
           download={download}
           dims={dims}
           renderedScale={transform.renderedScale}
+          rotation={transform.rotation}
+          flippedH={flipped}
+          flippedV={flippedV}
           activeInfo={activeInfo}
           fileInfo={fileInfo}
           sizeLabel={sizeLabel}

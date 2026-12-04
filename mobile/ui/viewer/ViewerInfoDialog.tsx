@@ -16,6 +16,9 @@ interface ViewerInfoDialogProps {
   download?: TaskMediaFile;
   dims: { w: number; h: number };
   renderedScale: number;
+  rotation?: number;
+  flippedH?: boolean;
+  flippedV?: boolean;
   activeInfo?: PreviewInfo;
   fileInfo?: ImageFileInfo;
   sizeLabel: string;
@@ -34,6 +37,9 @@ export function ViewerInfoDialog({
   download,
   dims,
   renderedScale,
+  rotation = 0,
+  flippedH = false,
+  flippedV = false,
   activeInfo,
   fileInfo,
   sizeLabel,
@@ -53,6 +59,11 @@ export function ViewerInfoDialog({
     || activeInfo?.mime?.replace(/^image\//i, "").toUpperCase()
     || viewText("viewer.unknown");
   const resolvedSize = fileInfo?.size_bytes != null ? bytes(fileInfo.size_bytes) : sizeLabel;
+  const transformParts: string[] = [];
+  if (rotation !== 0) transformParts.push(viewText("viewer.rotatedDeg", { deg: rotation }));
+  if (flippedH) transformParts.push(viewText("viewer.flip"));
+  if (flippedV) transformParts.push(viewText("viewer.flipVertical"));
+  const transformSummary = transformParts.join(" · ");
 
   return (
     <div className="mvInfoMask" role="dialog" aria-label={viewText("viewer.details")} onClick={onClose}>
@@ -86,6 +97,7 @@ export function ViewerInfoDialog({
               <dd>{dims.w > 0 ? viewText("viewer.dimensions", { width: dims.w, height: dims.h, ratio: formatAspectRatio(dims.w, dims.h) }) : viewText("viewer.unknown")}</dd>
             </div>
             {dims.w > 0 && <div><dt>{viewText("viewer.zoomRatio")}</dt><dd>{Math.round(renderedScale * 100)}%</dd></div>}
+            {transformSummary && <div><dt>{viewText("viewer.viewTransform")}</dt><dd>{transformSummary}</dd></div>}
             <div><dt>{viewText("viewer.imageFormat")}</dt><dd>{fileInfo?.ext?.toUpperCase() || activeInfo?.mime || viewText("viewer.unknown")}</dd></div>
             <div><dt>{viewText("viewer.fileSize")}</dt><dd>{resolvedSize}</dd></div>
             {!!fileInfo?.modified_ms && <div><dt>{viewText("viewer.modified")}</dt><dd>{new Date(fileInfo.modified_ms).toLocaleString(locale)}</dd></div>}

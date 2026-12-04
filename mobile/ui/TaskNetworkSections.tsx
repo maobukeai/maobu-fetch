@@ -1,9 +1,12 @@
-import { useState } from "react";
-import { RefreshCw, SearchCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, RefreshCw, SearchCheck, Terminal } from "lucide-react";
 import type { BackoffStrategy, RetryPolicy } from "../../src/types";
-import { call, message, type MobileAppSettings, type PrecheckResult } from "./bridge";
+import { call, copyToClipboard, message, type MobileAppSettings, type PrecheckResult } from "./bridge";
+import { buildMobileSafeCurl } from "./curl-builder";
+import { useMobileLocale } from "./locale";
 import { bytes, retryPolicyFromSettings } from "./model";
 import { useTaskDetailText, type TaskDetailMessage } from "./task-detail-text";
+import { loadTaskLinks } from "./task-links";
 import "./task-detail.css";
 
 type RetryNumberField = Exclude<keyof RetryPolicy, "backoff">;
@@ -99,24 +102,90 @@ export function TaskRetrySection({ policy, busy, onSave }: {
 type TaskPrecheckResult = Pick<PrecheckResult, "file_size" | "content_type" | "accepts_ranges" | "supports_resume" | "available_disk_bytes" | "disk_state">;
 const DISK_STATE = { sufficient: "network.diskSufficient", insufficient: "network.diskInsufficient", unknown: "network.unconfirmed" } as const;
 
-export function TaskPrecheckSection({ id, disabled }: { id: string; disabled: boolean }) {
+export function TaskPrecheckSection({
+  id,
+  disabled,
+  url,
+  headers,
+}: {
+  id: string;
+  disabled: boolean;
+  url?: string;
+  headers?: Record<string, string> | null;
+}) {
   const detailText = useTaskDetailText();
+  const isEn = useMobileLocale() === "en";
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<TaskPrecheckResult>();
+  const [copyingCurl, setCopyingCurl] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
+  const [curlNotice, setCurlNotice] = useState("");
   const [error, setError] = useState("");
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
 
   async function check() {
-    setChecking(true); setResult(undefined); setError("");
+    setChecking(true); setResult(undefined); setError(""); setCurlNotice("");
     try { setResult(await call<TaskPrecheckResult>("precheck_url", { task_id: id })); }
     catch (e) { setError(message(e)); }
     finally { setChecking(false); }
   }
 
+  async function copySafeCurl() {
+    if (copyingCurl) return;
+    setCopyingCurl(true);
+    setError("");
+    setCurlNotice("");
+    try {
+      let targetUrl = typeof url === "string" ? url.trim() : "";
+      if (!targetUrl) {
+        const exported = await loadTaskLinks([id]);
+        targetUrl = exported.text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? "";
+      }
+      const command = buildMobileSafeCurl(targetUrl, headers);
+      if (!command) {
+        setError(isEn ? "Only HTTP(S) download links can be copied as cURL" : "仅支持为 HTTP(S) 下载链接生成 cURL 命令");
+        return;
+      }
+      await copyToClipboard("cURL", command);
+      setCopiedCurl(true);
+      setCurlNotice(isEn ? "Copied cURL command (credentials stripped)" : "已复制 cURL 命令（已移除敏感凭据）");
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedCurl(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setCopyingCurl(false);
+    }
+  }
+
   return <details className="taskNetworkSection">
     <summary><SearchCheck size={15} aria-hidden="true" />{detailText("network.precheck")}</summary>
-    <div className="tools"><button type="button" disabled={disabled || checking} onClick={() => void check()}>
-      {checking ? detailText("network.checking") : detailText("network.check")}
-    </button></div>
+    <div className="tools">
+      <button type="button" disabled={disabled || checking} onClick={() => void check()}>
+        {checking ? detailText("network.checking") : detailText("network.check")}
+      </button>
+      <button
+        type="button"
+        className={copiedCurl ? "isCopied" : undefined}
+        disabled={copyingCurl}
+        onClick={() => void copySafeCurl()}
+      >
+        {copiedCurl ? <Check size={14} aria-hidden="true" /> : <Terminal size={14} aria-hidden="true" />}
+        {copyingCurl
+          ? (isEn ? "Copying cURL…" : "正在生成 cURL…")
+          : copiedCurl
+            ? (isEn ? "cURL copied" : "已复制 cURL")
+            : (isEn ? "Copy as cURL (no credentials)" : "复制为 cURL（不含凭据）")}
+      </button>
+    </div>
+    {curlNotice && <p className="notice" role="status">{curlNotice}</p>}
     {result && <dl className="facts metaFacts" aria-label={detailText("network.results")}>
       <div><dt>{detailText("network.fileSize")}</dt><dd>{result.file_size == null ? detailText("detail.pending") : bytes(result.file_size)}</dd></div>
       {result.content_type && <div><dt>Content-Type</dt><dd>{result.content_type}</dd></div>}
