@@ -196,22 +196,6 @@ body.native-player-active .app > :not(.mpOverlay) {
   background: linear-gradient(to right, var(--p-accent) var(--mp-pct, 0%), rgba(255, 255, 255, 0.22) var(--mp-pct, 0%));
   transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpLoopRange {
-  position: absolute; top: 50%; transform: translateY(-50%);
-  height: 4px; border-radius: 999px; pointer-events: none; z-index: 2;
-  background: linear-gradient(90deg, #f59e0b, #fbbf24);
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
-  transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mpRangeWrap.isDragging .mpLoopRange { height: 6px; }
-.mpLoopMarker {
-  position: absolute; top: 50%; transform: translate(-50%, -50%);
-  width: 3px; height: 11px; border-radius: 999px; pointer-events: none; z-index: 3;
-  background: #fde68a; border: 1px solid rgba(7, 9, 13, 0.72);
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.65);
-}
-.mpLoopMarker.isA { background: #fbbf24; }
-.mpLoopMarker.isB { background: #f59e0b; }
 .mpRange:focus-visible {
   outline: 2px solid #81bcff;
   outline-offset: 4px;
@@ -270,31 +254,6 @@ body.native-player-active .app > :not(.mpOverlay) {
 .mpToolPills .mpPill svg { width: 12px; height: 12px; flex-shrink: 0; }
 .mpToolPills .mpPill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mpToolPills .mpRateBtn { flex: 0 0 auto; min-width: 34px; padding: 0 5px; font-size: 10.5px; }
-.mpAbPill.isAbPending {
-  background: rgba(245, 158, 11, 0.18); color: #fde68a; border-color: rgba(251, 191, 36, 0.5);
-}
-.mpAbPill.isAbActive {
-  background: rgba(245, 158, 11, 0.28); color: #fef08a; border-color: rgba(251, 191, 36, 0.68);
-}
-.mpAbBadge {
-  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 4;
-  display: inline-flex; align-items: center; gap: 5px;
-  max-width: 100%; padding: 3px 4px 3px 9px; border-radius: 999px;
-  background: var(--p-surface-pop); border: 1px solid rgba(251, 191, 36, 0.48);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
-  color: #fde68a; font-size: 11px; font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-variant-numeric: tabular-nums;
-  animation: mpTipPop 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mpAbBadge.isActive { border-color: rgba(251, 191, 36, 0.72); color: #fef08a; }
-.mpAbBadgeText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mpAbBadgeClear {
-  width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0;
-  border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.1); color: #f3f4f6;
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-}
-.mpAbBadgeClear:active { background: rgba(255, 255, 255, 0.22); transform: scale(0.92); }
 .mpDivider { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.14); margin: 0 2px; flex-shrink: 0; }
 
 /* Landscape Cinema Floating Dock */
@@ -617,7 +576,6 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpSkipToast,
   .mpGestureHud,
   .mpSeekTip,
-  .mpAbBadge,
   .mpVolPopover,
   .mpDrawerMask,
   .mpDrawer,
@@ -631,7 +589,6 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpRightRail,
   .mpDock,
   .mpRange,
-  .mpLoopRange,
   .mpRange::-webkit-slider-thumb,
   .mpRange::-moz-range-thumb,
   .mpBtn,

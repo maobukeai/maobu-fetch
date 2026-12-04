@@ -77,8 +77,6 @@ const ASPECT_RATIO_OPTIONS: ReadonlyArray<{
   { value: "cover", label: "铺满", shortLabel: "铺满" },
 ];
 
-const AB_LOOP_MIN_SPAN_SECS = 0.3;
-
 export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps) {
   const [filePath, setFilePath] = useState<string>(initialFile || "");
   const previewSourceRef = useRef("");
@@ -114,12 +112,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   const [showVolumeMenu, setShowVolumeMenu] = useState<boolean>(false);
   const [showAspectMenu, setShowAspectMenu] = useState<boolean>(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>("auto");
-
-  // A-B 区间循环状态
-  const [loopA, setLoopA] = useState<number | null>(null);
-  const [loopB, setLoopB] = useState<number | null>(null);
-  const loopRangeRef = useRef<{ a: number | null; b: number | null }>({ a: null, b: null });
-  loopRangeRef.current = { a: loopA, b: loopB };
 
   const [subStyle, setSubStyle] = useState<SubtitleStyleConfig>(() => {
     try {
@@ -341,8 +333,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     setIsPlaying(false);
     setCurrentTime(0);
     setBufferedEnd(0);
-    setLoopA(null);
-    setLoopB(null);
     hasSkippedIntroRef.current = false;
     hasSkippedOutroRef.current = false;
     setChapterMarks(null);
@@ -428,19 +418,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
   }, [filePath, isDownloadPreview, triggerToast]);
 
-  // 定时记录播放进度、A-B 区间循环与自动跳过片头片尾
+  // 定时记录播放进度与自动跳过片头片尾
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     const ct = video.currentTime;
     const dur = video.duration || duration;
-
-    const { a, b } = loopRangeRef.current;
-    if (a !== null && b !== null && ct >= b) {
-      video.currentTime = a;
-      setCurrentTime(a);
-      return;
-    }
 
     setCurrentTime(ct);
 
@@ -493,20 +476,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
   }, [duration, filePath, isDownloadPreview, playlist.length]);
 
-  // 高精度 A-B 区间循环守护（避免 timeupdate ~250ms 间隔造成尾帧过冲）
-  useEffect(() => {
-    if (!isPlaying || loopA === null || loopB === null) return;
-    const timer = window.setInterval(() => {
-      const video = videoRef.current;
-      if (!video || video.paused) return;
-      if (video.currentTime >= loopB) {
-        video.currentTime = loopA;
-        setCurrentTime(loopA);
-      }
-    }, 80);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, loopA, loopB]);
-
   // 控制栏自动隐藏
   const resetHideControlsTimer = useCallback(() => {
     setShowControls(true);
@@ -522,57 +491,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       }
     }, 2500);
   }, [isPlaying, showPlaylist]);
-
-  const setLoopPointA = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || !Number.isFinite(video.currentTime)) return;
-    const nextA = Math.max(0, video.currentTime);
-    setLoopA(nextA);
-    setLoopB((prevB) => (prevB !== null && prevB > nextA + AB_LOOP_MIN_SPAN_SECS ? prevB : null));
-    const formatted = formatPlayerTime(nextA, duration >= 3600);
-    triggerOverlay("loop", `A 点 ${formatted}`);
-    triggerToast(`已设置 A-B 循环起点 A (${formatted})`);
-    resetHideControlsTimer();
-  }, [duration, resetHideControlsTimer, triggerOverlay, triggerToast]);
-
-  const setLoopPointB = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || !Number.isFinite(video.currentTime)) return;
-    const currentA = loopRangeRef.current.a;
-    if (currentA === null) {
-      triggerToast("请先设置循环起点 A（点击 A-B 或按 [）");
-      return;
-    }
-    const nextB = video.currentTime;
-    if (nextB <= currentA + AB_LOOP_MIN_SPAN_SECS) {
-      triggerToast("终点 B 必须晚于起点 A（至少间隔 0.3 秒）");
-      return;
-    }
-    setLoopB(nextB);
-    const forceHours = duration >= 3600;
-    const label = `${formatPlayerTime(currentA, forceHours)} – ${formatPlayerTime(nextB, forceHours)}`;
-    triggerOverlay("loop", `A-B 循环`);
-    triggerToast(`已开启 A-B 循环：${label}`);
-    resetHideControlsTimer();
-  }, [duration, resetHideControlsTimer, triggerOverlay, triggerToast]);
-
-  const clearLoopAB = useCallback(() => {
-    setLoopA(null);
-    setLoopB(null);
-    triggerOverlay("loop", "已清除 A-B");
-    triggerToast("已清除 A-B 区间循环");
-    resetHideControlsTimer();
-  }, [resetHideControlsTimer, triggerOverlay, triggerToast]);
-
-  const cycleLoopAB = useCallback(() => {
-    if (loopRangeRef.current.a === null) {
-      setLoopPointA();
-    } else if (loopRangeRef.current.b === null) {
-      setLoopPointB();
-    } else {
-      clearLoopAB();
-    }
-  }, [clearLoopAB, setLoopPointA, setLoopPointB]);
 
   const changeAspectRatio = useCallback(
     (nextMode: AspectRatioMode) => {
@@ -1112,20 +1030,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             handleUndoIntro();
           }
           break;
-        case "[":
-          e.preventDefault();
-          setLoopPointA();
-          break;
-        case "]":
-          e.preventDefault();
-          setLoopPointB();
-          break;
-        case "\\":
-          if (loopRangeRef.current.a !== null || loopRangeRef.current.b !== null) {
-            e.preventDefault();
-            clearLoopAB();
-          }
-          break;
         case "<":
           e.preventDefault();
           changePlaybackRate(Math.max(0.5, parseFloat((playbackRate - 0.25).toFixed(2))));
@@ -1169,7 +1073,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     adjustVolume,
     captureScreenshot,
     changePlaybackRate,
-    clearLoopAB,
     duration,
     handleUndoIntro,
     isMuted,
@@ -1177,8 +1080,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     playPrevVideo,
     playbackRate,
     seekRelative,
-    setLoopPointA,
-    setLoopPointB,
     showAspectMenu,
     showPlaylist,
     showSkipMenu,
@@ -1359,15 +1260,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             className={`maobu-player-video aspect-${aspectRatio === "16:9" ? "16-9" : aspectRatio === "4:3" ? "4-3" : aspectRatio}`}
             onLoadedMetadata={handleLoadedMetadata}
             onTimeUpdate={handleTimeUpdate}
-            onEnded={() => {
-              const { a, b } = loopRangeRef.current;
-              if (a !== null && b !== null && videoRef.current) {
-                videoRef.current.currentTime = a;
-                void videoRef.current.play().catch(() => {});
-                return;
-              }
-              playNextVideo(true);
-            }}
+            onEnded={() => playNextVideo(true)}
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
             onError={(e) => {
@@ -1436,29 +1329,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         className={`maobu-player-controls-panel ${!showControls && !showPlaylist ? "hidden" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* A-B 区间循环悬浮胶囊 */}
-        {loopA !== null && (
-          <div className="maobu-player-ab-pill" role="status" aria-live="polite">
-            <Repeat size={11} className="maobu-player-ab-pill-icon" />
-            <span className="maobu-player-ab-pill-text">
-              A {formatPlayerTime(loopA, duration >= 3600)}
-              {" – "}
-              {loopB !== null
-                ? `B ${formatPlayerTime(loopB, duration >= 3600)}`
-                : "待设 B (])"}
-            </span>
-            <button
-              type="button"
-              className="maobu-player-ab-pill-clear"
-              onClick={clearLoopAB}
-              title="清除 A-B 循环 (\)"
-              aria-label="清除 A-B 循环"
-            >
-              <X size={11} />
-            </button>
-          </div>
-        )}
-
         {/* 进度条与 Hover 预览 / 拖拽 Scrubbing */}
         <div
           className={`maobu-player-progress-wrap ${isScrubbing ? "is-scrubbing" : ""}`}
@@ -1522,28 +1392,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
               className="maobu-player-progress-played"
               style={{ width: `${(currentTime / (duration || 1)) * 100}%` }}
             />
-            {duration > 0 && loopA !== null && loopB !== null && (
-              <div
-                className="maobu-player-progress-ab-span"
-                style={{
-                  left: `${Math.min(100, (loopA / duration) * 100)}%`,
-                  width: `${Math.max(0.4, Math.min(100, ((loopB - loopA) / duration) * 100))}%`,
-                }}
-                title={`A-B 区间循环: ${formatPlayerTime(loopA, duration >= 3600)} – ${formatPlayerTime(loopB, duration >= 3600)}`}
-              />
-            )}
-            {duration > 0 && loopA !== null && (
-              <div
-                className="maobu-player-progress-ab-tick tick-a"
-                style={{ left: `${Math.min(100, (loopA / duration) * 100)}%` }}
-              />
-            )}
-            {duration > 0 && loopB !== null && (
-              <div
-                className="maobu-player-progress-ab-tick tick-b"
-                style={{ left: `${Math.min(100, (loopB / duration) * 100)}%` }}
-              />
-            )}
           </div>
 
           <div
@@ -1755,22 +1603,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 </div>
               )}
             </div>
-
-            {/* A-B 区间循环 */}
-            <button
-              type="button"
-              onClick={cycleLoopAB}
-              title={
-                loopA === null
-                  ? "A-B 区间循环：点击设 A 点（快捷键 [ / ] / \\）"
-                  : loopB === null
-                    ? "已设 A 点：点击设 B 点开始循环（快捷键 ]，\\ 清除）"
-                    : "A-B 循环中：点击清除（快捷键 \\）"
-              }
-              className={`maobu-player-icon-btn maobu-player-ab-btn ${loopA !== null ? "active" : ""} ${loopA !== null && loopB !== null ? "is-looping" : ""}`}
-            >
-              {loopA === null ? "A-B" : loopB === null ? "A→…" : "A-B 循环中"}
-            </button>
 
             {/* 画面比例选择器 */}
             <div style={{ position: "relative" }}>

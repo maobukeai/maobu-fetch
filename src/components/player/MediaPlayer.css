@@ -1906,87 +1906,9 @@
 }
 
 /* ==========================================================================
-   A-B 区间循环与画面比例控制
+   画面比例控制
    ========================================================================== */
 
-.maobu-player-progress-ab-span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: rgba(251, 191, 36, 0.55);
-  border-radius: 9999px;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.maobu-player-progress-ab-tick {
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  width: 2px;
-  transform: translateX(-50%);
-  background: #fbbf24;
-  border-radius: 2px;
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.85);
-  pointer-events: none;
-  z-index: 3;
-}
-
-.maobu-player-progress-ab-tick.tick-b {
-  background: #f59e0b;
-}
-
-.maobu-player-ab-pill {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px 4px 9px;
-  border-radius: 999px;
-  background: rgba(16, 19, 26, 0.94);
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  color: #fde68a;
-  font-size: 11px;
-  font-weight: 500;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
-  pointer-events: auto;
-  z-index: 62;
-}
-
-.maobu-player-ab-pill-icon {
-  color: #fbbf24;
-  flex-shrink: 0;
-}
-
-.maobu-player-ab-pill-text {
-  white-space: nowrap;
-}
-
-.maobu-player-ab-pill-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fde68a;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.maobu-player-ab-pill-clear:hover {
-  background: rgba(239, 68, 68, 0.72);
-  color: #ffffff;
-}
-
-.maobu-player-ab-btn,
 .maobu-player-aspect-btn {
   padding: 4px 7px;
   gap: 4px;
@@ -1996,31 +1918,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.maobu-player-icon-btn.maobu-player-ab-btn.is-looping {
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.22);
-  border-color: rgba(251, 191, 36, 0.46);
-}
-
 .maobu-player-aspect-menu {
   min-width: 96px;
 }
 
-.maobu-player-root.mini-mode .maobu-player-ab-btn,
 .maobu-player-root.mini-mode .maobu-player-aspect-btn {
   display: none;
-}
-
-@media (max-width: 640px) {
-  .maobu-player-ab-pill {
-    left: 10px;
-    font-size: 10.5px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .maobu-player-ab-pill-clear {
-    transition: none;
-  }
 }
 
