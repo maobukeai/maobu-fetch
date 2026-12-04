@@ -2,10 +2,12 @@ package app.maobu.fetch;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 import android.webkit.CookieManager;
 import app.maobu.fetch.media.MediaResolver;
 import app.maobu.fetch.media.MediaChoice;
 import app.maobu.fetch.media.EnhancedResolver;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
@@ -243,11 +245,29 @@ final class MobileCommands {
                 case "platform_compatibility_list": case "platform_compatibility_verify": case "proxy_test":
                 case "settings_export": case "settings_import_preview": case "diagnose_task":
                 case "task_list_export": case "task_list_import_preview": case "task_list_import":
-                case "lan_drop_parse_uri": case "lan_drop_pull": case "lan_drop_push":
+                case "lan_drop_parse_uri":
                 case "task_update_advanced": case "task_proxy_test": case "cleanup_rules_list": case "cleanup_rule_save":
                 case "cleanup_rule_delete": case "saved_views_list": case "saved_view_save": case "saved_view_delete":
                 case "category_rules_list": case "category_rule_save": case "category_rule_delete":
                     result = NativeEngine.run(name, args); break;
+                case "lan_drop_pull": case "lan_drop_push": {
+                    Object raw = NativeEngine.run(name, args);
+                    if (raw instanceof JSONObject) {
+                        JSONObject obj = (JSONObject) raw;
+                        JSONArray rawCreds = obj.optJSONArray("_internal_site_credentials");
+                        obj.remove("_internal_site_credentials");
+                        if (rawCreds != null && rawCreds.length() > 0) {
+                            try {
+                                JSONObject summary = AppUpdater.importSyncedSiteCredentials(rawCreds);
+                                obj.put("synced_sessions", summary);
+                            } catch (Exception e) {
+                                Log.w("MaobuLanDrop", "Site credential import skipped: " + e.getClass().getSimpleName());
+                            }
+                        }
+                    }
+                    result = raw;
+                    break;
+                }
                 case "domain_templates_list": case "domain_template_save": case "domain_template_delete": case "domain_template_defaults":
                     result = DomainTemplateOptions.command(activity, name, args); break;
                 case "domain_template_test":

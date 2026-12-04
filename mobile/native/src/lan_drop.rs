@@ -1,3 +1,7 @@
+use aes_gcm::{
+    aead::{Aead, KeyInit, Payload},
+    Aes256Gcm, Nonce,
+};
 use base64::Engine;
 use futures_util::StreamExt;
 use rand::RngCore;
@@ -16,8 +20,12 @@ const MIN_PORT: u16 = 1024;
 const MAX_LINKS: usize = 30;
 const MAX_LINK_BYTES: usize = 4096;
 const MAX_PUSH_BODY_BYTES: usize = 64 * 1024;
-const MAX_RESPONSE_BYTES: usize = 128 * 1024;
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_DEVICE_CHARS: usize = 64;
+const SITE_CREDS_VERSION: &str = "v1";
+const SITE_CREDS_SUBKEY_SUFFIX: &[u8] = b":maobu-lan-site-creds-v1";
+const SITE_CREDS_AAD: &[u8] = b"maobu-lan-site-creds-v1";
+const MAX_SYNCED_SITE_CREDENTIALS: usize = 64;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -449,6 +457,116 @@ pub async fn push(params: &Value) -> Result<Value, String> {
     send_push(&target, &links, &device).await
 }
 
+fn derive_site_creds_subkey(key: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(key);
+    h.update(SITE_CREDS_SUBKEY_SUFFIX);
+    h.finalize().into()
+}
+
+fn has_forbidden_cred_control_char(value: &str) -> bool {
+    value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+}
+
+pub fn decrypt_site_credentials(key: &[u8; 32], token: &str) -> Result<Vec<Value>, String> {
+    let trimmed = token.trim();
+    let mut parts = trimmed.split('.');
+    let version = parts
+        .next()
+        .ok_or_else(|| "站点凭据密文格式无效".to_owned())?;
+    let nonce_b64 = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "站点凭据缺少加密随机数".to_owned())?;
+    let ciphertext_b64 = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "站点凭据缺少密文载荷".to_owned())?;
+    if parts.next().is_some() || version != SITE_CREDS_VERSION {
+        return Err("不支持的站点凭据加密版本".to_owned());
+    }
+
+    let nonce_raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(nonce_b64)
+        .map_err(|_| "站点凭据随机数解码失败".to_owned())?;
+    let nonce_bytes: [u8; 12] = nonce_raw
+        .try_into()
+        .map_err(|_| "站点凭据随机数长度无效".to_owned())?;
+    let ciphertext = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(ciphertext_b64)
+        .map_err(|_| "站点凭据密文解码失败".to_owned())?;
+
+    let subkey = derive_site_creds_subkey(key);
+    let cipher = Aes256Gcm::new_from_slice(&subkey)
+        .map_err(|_| "初始化站点凭据解密器失败".to_owned())?;
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: &ciphertext,
+                aad: SITE_CREDS_AAD,
+            },
+        )
+        .map_err(|_| "站点凭据解密或完整性校验失败".to_owned())?;
+
+    let parsed: Value =
+        serde_json::from_slice(&plaintext).map_err(|_| "站点凭据 JSON 格式无效".to_owned())?;
+    let items = parsed
+        .as_array()
+        .ok_or_else(|| "站点凭据载荷必须为数组".to_owned())?;
+
+    let mut clean = Vec::new();
+    for item in items {
+        let Some(raw_domain) = item.get("domain").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(raw_cookie) = item.get("cookie").and_then(Value::as_str) else {
+            continue;
+        };
+        if has_forbidden_cred_control_char(raw_domain) || has_forbidden_cred_control_char(raw_cookie) {
+            continue;
+        }
+        let domain = raw_domain.trim();
+        let cookie = raw_cookie.trim();
+        if domain.is_empty() || cookie.is_empty() {
+            continue;
+        }
+        let mut entry = serde_json::Map::new();
+        entry.insert("domain".to_owned(), Value::String(domain.to_owned()));
+        entry.insert("cookie".to_owned(), Value::String(cookie.to_owned()));
+        if let Some(raw_updated_at) = item.get("updated_at").and_then(Value::as_str) {
+            if !has_forbidden_cred_control_char(raw_updated_at) {
+                let updated_at = raw_updated_at.trim();
+                if !updated_at.is_empty() {
+                    entry.insert("updated_at".to_owned(), Value::String(updated_at.to_owned()));
+                }
+            }
+        }
+        clean.push(Value::Object(entry));
+        if clean.len() >= MAX_SYNCED_SITE_CREDENTIALS {
+            break;
+        }
+    }
+    Ok(clean)
+}
+
+fn attach_decrypted_credentials(target: &DropTarget, parsed: &Value, response: &mut Value) {
+    let Some(enc) = parsed["encrypted_credentials"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    if let Ok(creds) = decrypt_site_credentials(&target.key_bytes, enc) {
+        if !creds.is_empty() {
+            if let Some(obj) = response.as_object_mut() {
+                obj.insert("_internal_site_credentials".to_owned(), Value::Array(creds));
+            }
+        }
+    }
+}
+
 pub(crate) async fn send_pull(target: &DropTarget) -> Result<Value, String> {
     let parsed = signed_json_request(target, reqwest::Method::GET, None).await?;
     let device = clamp_device(parsed["device"].as_str(), "电脑端");
@@ -464,7 +582,9 @@ pub(crate) async fn send_pull(target: &DropTarget) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({ "device": device, "links": links, "expires_at": expires_at }))
+    let mut response = json!({ "device": device, "links": links, "expires_at": expires_at });
+    attach_decrypted_credentials(target, &parsed, &mut response);
+    Ok(response)
 }
 
 pub(crate) async fn send_push(
@@ -480,7 +600,9 @@ pub(crate) async fn send_push(
     let parsed = signed_json_request(target, reqwest::Method::POST, Some(payload)).await?;
     let accepted = parsed["accepted"].as_u64().unwrap_or(links.len() as u64);
     let peer_device = clamp_device(parsed["device"].as_str(), "电脑端");
-    Ok(json!({ "accepted": accepted, "device": peer_device }))
+    let mut response = json!({ "accepted": accepted, "device": peer_device });
+    attach_decrypted_credentials(target, &parsed, &mut response);
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -495,4 +617,177 @@ pub(crate) fn test_loopback_target(port: u16, key_raw: &str) -> Result<DropTarge
         key,
         key_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encrypt_for_test(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], payload: &Value) -> String {
+        let subkey = derive_site_creds_subkey(key);
+        let cipher = Aes256Gcm::new_from_slice(&subkey).unwrap();
+        let plaintext = serde_json::to_vec(payload).unwrap();
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(nonce),
+                Payload {
+                    msg: &plaintext,
+                    aad,
+                },
+            )
+            .unwrap();
+        format!(
+            "v1.{}.{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce),
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ciphertext)
+        )
+    }
+
+    #[test]
+    fn decrypt_site_credentials_valid_round_trip() {
+        let key = [0x37u8; 32];
+        let nonce = [0x11u8; 12];
+        let payload = json!([
+            {
+                "domain": "bilibili.com",
+                "cookie": "SESSDATA=abc123; bili_jct=xyz",
+                "updated_at": "2026-12-04T08:00:00Z"
+            },
+            {
+                "domain": "douyin.com",
+                "cookie": "sessionid=demo"
+            }
+        ]);
+        let token = encrypt_for_test(&key, &nonce, SITE_CREDS_AAD, &payload);
+        let decrypted = decrypt_site_credentials(&key, &token).expect("valid token must decrypt");
+        assert_eq!(decrypted.len(), 2);
+        assert_eq!(decrypted[0]["domain"], "bilibili.com");
+        assert_eq!(decrypted[0]["cookie"], "SESSDATA=abc123; bili_jct=xyz");
+        assert_eq!(decrypted[0]["updated_at"], "2026-12-04T08:00:00Z");
+        assert_eq!(decrypted[1]["domain"], "douyin.com");
+        assert_eq!(decrypted[1]["cookie"], "sessionid=demo");
+        assert!(decrypted[1].get("updated_at").is_none());
+    }
+
+    #[test]
+    fn decrypt_site_credentials_rejects_wrong_key_and_tampering() {
+        let key = [0x5Au8; 32];
+        let wrong_key = [0x5Bu8; 32];
+        let nonce = [0x22u8; 12];
+        let payload = json!([{ "domain": "x.com", "cookie": "auth_token=tok" }]);
+        let token = encrypt_for_test(&key, &nonce, SITE_CREDS_AAD, &payload);
+
+        assert!(decrypt_site_credentials(&wrong_key, &token).is_err());
+
+        // Tamper ciphertext byte
+        let parts: Vec<&str> = token.split('.').collect();
+        let mut ct = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(parts[2])
+            .unwrap();
+        ct[0] ^= 0xFF;
+        let tampered_ct = format!(
+            "v1.{}.{}",
+            parts[1],
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&ct)
+        );
+        assert!(decrypt_site_credentials(&key, &tampered_ct).is_err());
+
+        // Tamper nonce byte
+        let mut bad_nonce = nonce;
+        bad_nonce[0] ^= 0x01;
+        let tampered_nonce = format!(
+            "v1.{}.{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bad_nonce),
+            parts[2]
+        );
+        assert!(decrypt_site_credentials(&key, &tampered_nonce).is_err());
+
+        // Wrong AAD
+        let wrong_aad = encrypt_for_test(&key, &nonce, b"wrong-aad", &payload);
+        assert!(decrypt_site_credentials(&key, &wrong_aad).is_err());
+    }
+
+    #[test]
+    fn decrypt_site_credentials_rejects_malformed_version_and_structure() {
+        let key = [0x19u8; 32];
+        let nonce = [0x33u8; 12];
+        let payload = json!([{ "domain": "bilibili.com", "cookie": "SESSDATA=1" }]);
+        let valid = encrypt_for_test(&key, &nonce, SITE_CREDS_AAD, &payload);
+        let parts: Vec<&str> = valid.split('.').collect();
+
+        let wrong_ver = format!("v2.{}.{}", parts[1], parts[2]);
+        assert!(decrypt_site_credentials(&key, &wrong_ver).is_err());
+        assert!(decrypt_site_credentials(&key, "").is_err());
+        assert!(decrypt_site_credentials(&key, "v1.onlytwo").is_err());
+        assert!(decrypt_site_credentials(&key, &format!("{valid}.extra")).is_err());
+
+        let short_nonce = format!(
+            "v1.{}.{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0u8; 8]),
+            parts[2]
+        );
+        assert!(decrypt_site_credentials(&key, &short_nonce).is_err());
+    }
+
+    #[test]
+    fn decrypt_site_credentials_filters_control_chars_empty_and_caps_at_64() {
+        let key = [0x77u8; 32];
+        let nonce = [0x44u8; 12];
+        let mut entries = vec![
+            json!({ "domain": "", "cookie": "a=1" }),
+            json!({ "domain": "bilibili.com", "cookie": "   " }),
+            json!({ "domain": "bad\r\n.com", "cookie": "a=1" }),
+            json!({ "domain": "bilibili.com\n", "cookie": "a=1" }),
+            json!({ "domain": "douyin.com", "cookie": "a=1\r\nSet-Cookie: evil=1" }),
+            json!({ "domain": "weibo.com", "cookie": "a=1\0b=2" }),
+            json!({ "domain": "x.com", "cookie": "auth_token=ok", "updated_at": "bad\nline" }),
+        ];
+        for i in 0..70 {
+            entries.push(json!({
+                "domain": format!("s{i}.bilibili.com"),
+                "cookie": format!("k{i}=v{i}")
+            }));
+        }
+        let token = encrypt_for_test(&key, &nonce, SITE_CREDS_AAD, &Value::Array(entries));
+        let decrypted = decrypt_site_credentials(&key, &token).expect("valid payload");
+        assert_eq!(decrypted.len(), MAX_SYNCED_SITE_CREDENTIALS);
+        assert_eq!(decrypted[0]["domain"], "x.com");
+        assert_eq!(decrypted[0]["cookie"], "auth_token=ok");
+        assert!(decrypted[0].get("updated_at").is_none());
+        assert_eq!(decrypted[1]["domain"], "s0.bilibili.com");
+    }
+
+    #[test]
+    fn attach_decrypted_credentials_omits_on_failure_and_attaches_on_success() {
+        let key = [0x88u8; 32];
+        let key_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
+        let target = test_loopback_target(41234, &key_b64).unwrap();
+        let nonce = [0x55u8; 12];
+        let token = encrypt_for_test(
+            &key,
+            &nonce,
+            SITE_CREDS_AAD,
+            &json!([{ "domain": "bilibili.com", "cookie": "SESSDATA=ok" }]),
+        );
+
+        let mut ok_resp = json!({ "device": "PC", "links": [] });
+        attach_decrypted_credentials(
+            &target,
+            &json!({ "encrypted_credentials": token }),
+            &mut ok_resp,
+        );
+        assert_eq!(
+            ok_resp["_internal_site_credentials"][0]["domain"],
+            "bilibili.com"
+        );
+
+        let mut bad_resp = json!({ "accepted": 1, "device": "PC" });
+        attach_decrypted_credentials(
+            &target,
+            &json!({ "encrypted_credentials": "v1.bad.token" }),
+            &mut bad_resp,
+        );
+        assert!(bad_resp.get("_internal_site_credentials").is_none());
+        assert_eq!(MAX_RESPONSE_BYTES, 512 * 1024);
+    }
 }

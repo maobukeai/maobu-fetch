@@ -26,7 +26,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /** Mobile app info, same-origin APK update handoff, whitelisted links, and site session status. */
 final class AppUpdater {
@@ -254,6 +256,125 @@ final class AppUpdater {
             try { activity.done(replyId, siteSessionsList()); }
             catch (Exception e) { activity.fail(replyId, "刷新站点登录态失败"); }
         });
+    }
+
+    private static final String[][] DOMAIN_ALIASES = new String[][]{
+            {"twitter.com", "x"},
+            {"rednote.com", "xiaohongshu"},
+            {"redbook.com", "xiaohongshu"},
+            {"123684.com", "pan123"},
+            {"123pan.cn", "pan123"},
+            {"iesdouyin.com", "douyin"},
+            {"weibo.cn", "weibo"},
+            {"baidu.com", "baidupan"},
+            {"quark.cn", "quark"},
+            {"bilibili.com", "bilibili"},
+            {"youtube.com", "youtube"},
+            {"youtu.be", "youtube"},
+            {"kuaishou.com", "kuaishou"},
+            {"ixigua.com", "xigua"},
+            {"mypikpak.com", "pikpak"},
+            {"pikpakdrive.com", "pikpak"},
+    };
+
+    /**
+     * Imports decrypted site login cookies synced from PC LAN Drop into Android CookieManager.
+     * Returns only sanitized site metadata (count, site_ids, site_names) — NEVER raw cookie values.
+     */
+    static JSONObject importSyncedSiteCredentials(JSONArray rawCreds) throws Exception {
+        JSONArray siteIds = new JSONArray();
+        JSONArray siteNames = new JSONArray();
+        if (rawCreds == null || rawCreds.length() == 0) {
+            return NativeEngine.args("count", 0, "site_ids", siteIds, "site_names", siteNames);
+        }
+        CookieManager cookies = CookieManager.getInstance();
+        Set<String> syncedIds = new LinkedHashSet<>();
+        boolean wroteAny = false;
+        int limit = Math.min(rawCreds.length(), 64);
+        for (int i = 0; i < limit; i++) {
+            JSONObject item = rawCreds.optJSONObject(i);
+            if (item == null) continue;
+            String domain = normalizeCredentialDomain(item.optString("domain", ""));
+            String rawCookie = item.optString("cookie", "");
+            if (domain == null || rawCookie.isEmpty() || hasControlChars(rawCookie)) continue;
+            SiteDef site = matchSiteForDomain(domain);
+            if (site == null) continue;
+            if (applySiteCookies(cookies, site, rawCookie)) {
+                wroteAny = true;
+                if (syncedIds.add(site.id)) {
+                    siteIds.put(site.id);
+                    siteNames.put(site.name);
+                }
+            }
+        }
+        if (wroteAny) {
+            cookies.flush();
+        }
+        return NativeEngine.args("count", siteIds.length(), "site_ids", siteIds, "site_names", siteNames);
+    }
+
+    private static boolean hasControlChars(String value) {
+        return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0;
+    }
+
+    private static String normalizeCredentialDomain(String raw) {
+        if (raw == null || hasControlChars(raw)) return null;
+        String d = raw.trim().toLowerCase(Locale.ROOT);
+        while (d.startsWith(".")) d = d.substring(1);
+        if (d.startsWith("www.")) d = d.substring(4);
+        while (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        return d.isEmpty() ? null : d;
+    }
+
+    private static boolean matchesDomain(String domain, String suffix) {
+        return domain.equals(suffix) || domain.endsWith("." + suffix);
+    }
+
+    private static SiteDef matchSiteForDomain(String domain) {
+        for (SiteDef site : SITES) {
+            if (matchesDomain(domain, site.host)) return site;
+        }
+        for (String[] alias : DOMAIN_ALIASES) {
+            if (matchesDomain(domain, alias[0])) return findSite(alias[1]);
+        }
+        return null;
+    }
+
+    private static String cookieDomainForHost(String host) {
+        if (host == null) return "";
+        String d = host.trim().toLowerCase(Locale.ROOT);
+        if (d.startsWith("www.")) d = d.substring(4);
+        else if (d.startsWith("m.")) d = d.substring(2);
+        return d;
+    }
+
+    private static boolean applySiteCookies(CookieManager cookies, SiteDef site, String rawCookie) {
+        String baseDomain = cookieDomainForHost(site.host);
+        boolean wrote = false;
+        for (String part : rawCookie.split(";")) {
+            if (hasControlChars(part)) continue;
+            String pair = part.trim();
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            String name = pair.substring(0, eq).trim();
+            if (name.isEmpty()) continue;
+            boolean hostOnlyPrefixed = name.startsWith("__Host-");
+            if (!hostOnlyPrefixed && !baseDomain.isEmpty()) {
+                cookies.setCookie("https://" + baseDomain, pair + "; Domain=." + baseDomain + "; Path=/; Secure");
+                for (String cookieUrl : site.cookieUrls) {
+                    String urlHost = Uri.parse(cookieUrl).getHost();
+                    if (urlHost == null || !matchesDomain(urlHost.toLowerCase(Locale.ROOT), baseDomain)) {
+                        cookies.setCookie(cookieUrl, pair + "; Path=/; Secure");
+                    }
+                }
+            } else {
+                for (String cookieUrl : site.cookieUrls) {
+                    cookies.setCookie(cookieUrl, pair + "; Path=/; Secure");
+                }
+            }
+            wrote = true;
+        }
+        return wrote;
     }
 
     private static SiteDef findSite(String key) {
