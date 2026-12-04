@@ -133,41 +133,59 @@
 }
 
 /* 2. 顶部命令栏：方案 3 主次分层线框工作台 */
-.titlebar {
-  padding: 0 14px;
-  padding-right: 154px;
-  height: 44px;
-  min-height: 44px;
-  gap: 10px;
+.window-titlebar {
+  width: 138px;
 }
 
-.search-box {
-  width: min(220px, 24vw);
+.titlebar {
+  padding: 0 156px 0 14px;
+  height: 44px;
+  min-height: 44px;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.titlebar h1 {
+  min-width: 0;
+  max-width: 152px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.titlebar .search-box {
+  flex: 0 1 220px;
+  width: auto;
+  min-width: 120px;
+  max-width: 240px;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: transparent;
-  transition: width 210ms cubic-bezier(0.16, 1, 0.3, 1),
+  transition: flex-basis 210ms cubic-bezier(0.16, 1, 0.3, 1),
+    max-width 210ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 140ms ease,
     box-shadow 140ms ease,
     background-color 140ms ease;
 }
 
-.search-box:focus-within {
-  width: min(270px, 29vw);
+.titlebar .search-box:focus-within {
+  flex-basis: 252px;
+  max-width: 256px;
   background: var(--control);
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-light);
 }
 
-:root[data-window-style="frosted"] .search-box {
+:root[data-window-style="frosted"] .titlebar .search-box {
   background: transparent;
 }
 
-:root[data-window-style="frosted"] .search-box:focus-within {
+:root[data-window-style="frosted"] .titlebar .search-box:focus-within {
   background: var(--control);
 }
 
-.search-box .search-kbd {
+.titlebar .search-box .search-kbd {
   font-size: 9px;
   line-height: 1;
   padding: 2px 4px;
@@ -180,42 +198,130 @@
   transition: opacity 120ms ease;
 }
 
-.search-box:focus-within .search-kbd {
+.titlebar .search-box:focus-within .search-kbd {
   opacity: 0;
   pointer-events: none;
 }
 
-.toolbar-actions {
+.titlebar .ws-cmd-trigger {
+  height: 26px;
+  padding: 0 6px;
   gap: 4px;
+  flex-shrink: 0;
 }
 
-.toolbar-sep {
+.titlebar .ws-cmd-trigger .ws-kbd {
+  padding: 1px 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.titlebar .toolbar-actions {
+  gap: 3px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.titlebar .toolbar-sep {
   display: inline-block;
   width: 1px;
   height: 14px;
-  margin: 0 3px;
+  margin: 0 2px;
   background: var(--border);
   flex-shrink: 0;
 }
 
-.action-group {
+.titlebar .action-group {
   position: relative;
   background: transparent;
   border: none;
   border-radius: 0;
-  padding: 0 7px 0 0;
-  gap: 2px;
+  padding: 0 5px 0 0;
+  gap: 1px;
 }
 
-.action-group::after {
+.titlebar .action-group::after {
   content: "";
   position: absolute;
-  right: 1px;
+  right: 0;
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
   height: 14px;
   background: var(--border);
+}
+
+.titlebar .details-toggle {
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1080px) {
+  .titlebar .search-box .search-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .titlebar {
+    padding: 0 152px 0 10px;
+    gap: 6px;
+  }
+
+  .titlebar h1 {
+    font-size: 13.5px;
+    max-width: 108px;
+  }
+
+  .titlebar .search-box {
+    flex: 0 1 155px;
+    min-width: 88px;
+    max-width: 165px;
+  }
+
+  .titlebar .search-box:focus-within {
+    flex-basis: 175px;
+    max-width: 185px;
+  }
+
+  .titlebar .ws-cmd-trigger {
+    width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .titlebar .ws-cmd-trigger .ws-kbd {
+    display: none;
+  }
+
+  .titlebar .action-group button,
+  .titlebar .action-btn-standalone,
+  .titlebar .details-toggle {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+@media (max-width: 920px) {
+  .titlebar .action-group-file-ops {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .titlebar .toolbar-actions > .action-btn-standalone.action-btn-primary {
+    display: none;
+  }
+
+  .titlebar .search-box {
+    flex: 0 1 128px;
+    min-width: 72px;
+  }
+
+  .titlebar .search-box:focus-within {
+    flex-basis: 148px;
+    max-width: 156px;
+  }
 }
 
 .action-group button,

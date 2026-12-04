@@ -1,0 +1,729 @@
+/* ==========================================================================
+   Workspace Insights & Schedule Inline View (统计与计划中心)
+   Compact, spacious Windows 11 Bento layout — hairline borders, tabular
+   numerals, magnetic pill tabs, full light / dark / frosted support.
+   ========================================================================== */
+
+.ws-insights-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* 1. Compact top header strip */
+.wsi-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 44px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-solid);
+}
+
+.wsi-header-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.wsi-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.wsi-subtitle {
+  margin: 0;
+  font-size: 11px;
+  color: var(--subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Horizontal segmented pill tabs (magnetic-switch powered) */
+.wsi-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.wsi-tab {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 130ms ease, transform 80ms ease;
+}
+
+.wsi-tab:hover {
+  color: var(--text);
+}
+
+.wsi-tab.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.wsi-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wsi-tabs:not([data-ms-ready="pill"]) .wsi-tab:hover {
+  background: var(--surface-hover);
+}
+
+.wsi-tabs:not([data-ms-ready="pill"]) .wsi-tab.active {
+  background: var(--control);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border);
+}
+
+.wsi-tabs[data-ms-ready="pill"] .wsi-tab:hover,
+.wsi-tabs[data-ms-ready="pill"] .wsi-tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.wsi-tabs[data-ms-ready="pill"] .ms-hover-pill {
+  border-radius: 5px;
+  background: var(--surface-hover);
+}
+
+.wsi-tabs[data-ms-ready="pill"] .ms-active-pill {
+  border-radius: 5px;
+  background: var(--control);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--border);
+}
+
+.wsi-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Scrollable Bento canvas */
+.wsi-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 24px;
+  scrollbar-width: thin;
+}
+
+.wsi-canvas {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 3. Spacious 4-column KPI Bento strip */
+.wsi-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.wsi-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.wsi-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wsi-kpi-label svg {
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+.wsi-kpi-main {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.wsi-kpi-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 4. Two-column desktop dashboard body */
+.wsi-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.wsi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  min-width: 0;
+}
+
+.wsi-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.wsi-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wsi-card-hint {
+  font-size: 11px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 5. Interactive 7-day bar chart */
+.wsi-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding: 4px 2px 0;
+}
+
+.wsi-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wsi-bar-col:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.wsi-bar-col.selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-light);
+  color: var(--text);
+}
+
+.wsi-bar-col:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wsi-bar-count {
+  min-height: 15px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.wsi-bar-col.selected .wsi-bar-count {
+  color: var(--accent);
+}
+
+.wsi-bar-track {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  max-width: 28px;
+  height: 116px;
+  border-radius: 5px;
+  background: var(--bg-alt);
+  overflow: hidden;
+}
+
+.wsi-bar-fill {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--border-strong);
+  transition: height 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.wsi-bar-fill.has-data {
+  background: color-mix(in srgb, var(--accent) 78%, transparent);
+}
+
+.wsi-bar-col:hover .wsi-bar-fill.has-data,
+.wsi-bar-col.selected .wsi-bar-fill.has-data {
+  background: var(--accent);
+}
+
+.wsi-bar-label {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Selected day detail breakdown */
+.wsi-day-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.wsi-day-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.wsi-day-empty {
+  padding: 12px 10px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--subtle);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.wsi-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 224px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.wsi-day-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.wsi-day-row:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.wsi-day-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wsi-day-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.wsi-day-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.wsi-day-row-chevron {
+  opacity: 0.45;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.wsi-day-row:hover .wsi-day-row-chevron {
+  opacity: 0.9;
+  transform: translateX(2px);
+}
+
+/* 6. Category storage distribution bars */
+.wsi-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wsi-cat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wsi-cat-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.wsi-cat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex-shrink: 0;
+}
+
+.wsi-cat-name {
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.wsi-cat-stats {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wsi-cat-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--progress-track);
+  overflow: hidden;
+}
+
+.wsi-cat-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wsi-cat-video { background: #c239b3; }
+.wsi-cat-images { background: #007c91; }
+.wsi-cat-audio { background: #0f7b0f; }
+.wsi-cat-archives { background: #c55300; }
+.wsi-cat-bt { background: #744da9; }
+.wsi-cat-other { background: var(--accent); }
+
+/* 7. Scheduled queue tab */
+.wsi-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wsi-schedule-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.wsi-schedule-row:hover {
+  border-color: var(--border-strong);
+}
+
+.wsi-schedule-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wsi-schedule-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.wsi-schedule-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wsi-schedule-main:hover .wsi-schedule-name {
+  color: var(--accent);
+}
+
+.wsi-schedule-meta {
+  font-size: 11px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.wsi-countdown-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wsi-schedule-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wsi-schedule-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--control);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wsi-schedule-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.wsi-schedule-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.wsi-schedule-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.wsi-schedule-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 8. Polished empty states */
+.wsi-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px 20px;
+  gap: 8px;
+}
+
+.wsi-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.wsi-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wsi-empty-desc {
+  margin: 0;
+  max-width: 360px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--subtle);
+}
+
+/* 9. Dark & frosted window mode refinements */
+:root[data-theme="dark"] .wsi-tabs[data-ms-ready="pill"] .ms-active-pill {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-strong);
+}
+
+:root[data-theme="dark"] .wsi-schedule-btn.primary {
+  color: #0b1220;
+}
+
+:root[data-window-style="frosted"] .ws-insights-pane,
+:root[data-window-style="frosted"] .wsi-header {
+  background: transparent;
+}
+
+:root[data-window-style="frosted"] .wsi-kpi-card,
+:root[data-window-style="frosted"] .wsi-card {
+  background: var(--control);
+  box-shadow: inset 0 1px 0 var(--frost-highlight);
+}
+
+:root[data-window-style="frosted"] .wsi-tabs[data-ms-ready="pill"] .ms-active-pill {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+:root[data-theme="dark"][data-window-style="frosted"] .wsi-tabs[data-ms-ready="pill"] .ms-active-pill {
+  background: rgba(68, 72, 84, 0.78);
+}
+
+/* 10. Responsive fallbacks */
+@media (max-width: 820px) {
+  .wsi-header {
+    padding: 8px 14px;
+  }
+
+  .wsi-scroll {
+    padding: 12px 14px 20px;
+  }
+
+  .wsi-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .wsi-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wsi-schedule-row {
+    flex-wrap: wrap;
+  }
+
+  .wsi-schedule-actions {
+    margin-left: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsi-tab,
+  .wsi-bar-col,
+  .wsi-bar-fill,
+  .wsi-day-row,
+  .wsi-day-row-chevron,
+  .wsi-cat-fill,
+  .wsi-schedule-row,
+  .wsi-schedule-btn {
+    transition-duration: 0.01ms !important;
+  }
+}

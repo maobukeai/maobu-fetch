@@ -1121,12 +1121,16 @@
   },
   "insights": {
     "title": "统计与计划中心",
+    "subtitle": "下载活跃度、存储分类与计划队列",
     "tabOverview": "下载统计",
     "tabSchedule": "计划队列",
     "kpiTotalCompleted": "累计完成",
+    "kpiCompletedHint": "全部历史与当前完成",
     "kpiTotalVolume": "累计体积",
+    "kpiVolumeHint": "已完成任务总大小",
     "kpiLast7Days": "近 7 日完成",
     "kpiScheduled": "计划中任务",
+    "kpiScheduledHint": "等待到达预定时间",
     "unitTasks": "{count} 项",
     "chart7dTitle": "近 7 日完成趋势",
     "chart7dHint": "点击任意柱条查看当日明细",
@@ -1142,8 +1146,10 @@
     "catOther": "其他",
     "scheduleTitle": "计划中任务队列",
     "scheduleEmpty": "当前没有计划中的下载任务",
+    "scheduleEmptyHint": "在「新建任务」中开启定时下载，任务将自动排入此队列",
     "scheduleStartNow": "立即开始",
     "schedulePause": "暂停",
+    "scheduleCancel": "取消定时",
     "scheduleAt": "计划时间：{time}"
   },
   "batchTags": {

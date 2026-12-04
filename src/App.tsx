@@ -144,7 +144,7 @@ import {
   type GalleryKindFilter,
 } from "./components/workspace/media-gallery-model";
 import { QuickSpeedPopover } from "./components/workspace/QuickSpeedPopover";
-import { WorkspaceInsightsModal } from "./components/workspace/WorkspaceInsightsModal";
+import { WorkspaceInsightsView } from "./components/workspace/WorkspaceInsightsModal";
 import {
   formatSpeedLimitKbps,
   SETTINGS_TARGET_SECTION_KEY,
@@ -324,7 +324,7 @@ export default function App() {
   }, [settings.language]);
 
   const [historyDate, setHistoryDate] = useState(defaultHistoryDateRange);
-  const [view, setView] = useState<"main" | "history" | "gallery">("main");
+  const [view, setView] = useState<"main" | "history" | "gallery" | "insights">("main");
   const [galleryKind, setGalleryKind] = useState<GalleryKindFilter>("all");
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     TaskStatus | "all"
@@ -372,7 +372,6 @@ export default function App() {
   );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickSpeedOpen, setQuickSpeedOpen] = useState(false);
-  const [insightsOpen, setInsightsOpen] = useState(false);
 
   const openLanDropWithLinks = (links: string[]) => {
     const valid = collectSendableTaskLinks(links.map((url) => ({ url })));
@@ -1005,8 +1004,7 @@ export default function App() {
         showCloseConfirm ||
         deleteConfirm ||
         context ||
-        commandPaletteOpen ||
-        insightsOpen
+        commandPaletteOpen
       )
         return;
       const transfer = event.dataTransfer;
@@ -1084,7 +1082,6 @@ export default function App() {
     deleteConfirm,
     context,
     commandPaletteOpen,
-    insightsOpen,
   ]);
 
   const lastSelectedTaskId = useRef<string | undefined>(undefined);
@@ -1151,6 +1148,9 @@ export default function App() {
   );
 
   const visible = useMemo(() => {
+    if (view === "insights") {
+      return [];
+    }
     if (view === "gallery") {
       return filterAndSortGalleryItems(tasks, {
         kind: galleryKind,
@@ -1734,8 +1734,7 @@ export default function App() {
         showCloseConfirm ||
         deleteConfirm ||
         context ||
-        commandPaletteOpen ||
-        insightsOpen
+        commandPaletteOpen
       )
         return;
 
@@ -1891,7 +1890,6 @@ export default function App() {
     deleteConfirm,
     context,
     commandPaletteOpen,
-    insightsOpen,
     view,
     requestDeleteConfirmation,
     settings.shortcut_keys,
@@ -2046,7 +2044,9 @@ export default function App() {
     );
 
   const sectionTitle =
-    view === "gallery"
+    view === "insights"
+      ? t("insights.title")
+      : view === "gallery"
       ? t("nav.mediaGallery")
       : view === "history"
       ? t("nav.history")
@@ -2212,8 +2212,17 @@ export default function App() {
               <small>{completedMediaCount || ""}</small>
             </button>
             <button
-              className={insightsOpen ? "nav-item active" : "nav-item"}
-              onClick={() => setInsightsOpen(true)}
+              className={
+                view === "insights"
+                  ? "nav-item ws-nav-insights-btn active"
+                  : "nav-item ws-nav-insights-btn"
+              }
+              data-nav-view="insights"
+              onClick={() => {
+                setView("insights");
+                setSelected(new Set());
+                setPrimaryTaskId(undefined);
+              }}
               title={t("nav.insights")}
             >
               <BarChart3 size={14} />
@@ -2317,9 +2326,9 @@ export default function App() {
               title={t("toolbar.commandPaletteAria")}
               aria-label={t("toolbar.commandPaletteAria")}
             >
-              <Command size={13} />
+              <Command size={12} />
               <kbd className="ws-kbd" aria-hidden="true">
-                Ctrl+K
+                ⌘K
               </kbd>
             </button>
             <div className="toolbar-actions">
@@ -2387,61 +2396,64 @@ export default function App() {
                 </button>
               )}
 
-              <span className="toolbar-sep" aria-hidden="true" />
+              {view !== "insights" && (
+                <>
+                  <span className="toolbar-sep" aria-hidden="true" />
 
-              <div className="action-group">
-                <button
-                  disabled={visibleSelection.ids.size === 0}
-                  onClick={() => void bulk("resume")}
-                  title={t("toolbar.startTask")}
-                >
-                  <Play size={14} />
-                </button>
-                <button
-                  disabled={visibleSelection.ids.size === 0}
-                  onClick={() => void bulk("pause")}
-                  title={t("toolbar.pauseTask")}
-                >
-                  <Pause size={14} />
-                </button>
-                <button
-                  className="danger-action"
-                  disabled={visibleSelection.ids.size === 0}
-                  onClick={() =>
-                    requestDeleteConfirmation(visibleSelection.ids, false)
-                  }
-                  title={t("toolbar.deleteRecord")}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+                  <div className="action-group">
+                    <button
+                      disabled={visibleSelection.ids.size === 0}
+                      onClick={() => void bulk("resume")}
+                      title={t("toolbar.startTask")}
+                    >
+                      <Play size={14} />
+                    </button>
+                    <button
+                      disabled={visibleSelection.ids.size === 0}
+                      onClick={() => void bulk("pause")}
+                      title={t("toolbar.pauseTask")}
+                    >
+                      <Pause size={14} />
+                    </button>
+                    <button
+                      className="danger-action"
+                      disabled={visibleSelection.ids.size === 0}
+                      onClick={() =>
+                        requestDeleteConfirmation(visibleSelection.ids, false)
+                      }
+                      title={t("toolbar.deleteRecord")}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </>
+              )}
 
-              <div className="action-group">
-                <button
-                  disabled={!selectedOne || selectedOne.status !== "completed"}
-                  onClick={() =>
-                    selectedOne &&
-                    void api
-                      .openFile(selectedOne.id)
-                      .catch((error) => notify(String(error), "error"))
-                  }
-                  title={t("toolbar.openFile")}
-                >
-                  <ExternalLink size={14} />
-                </button>
-                <button
-                  disabled={!selectedOne}
-                  onClick={() =>
-                    selectedOne &&
-                    void api
-                      .openFolder(selectedOne.id)
-                      .catch((error) => notify(String(error), "error"))
-                  }
-                  title={t("toolbar.openFolder")}
-                >
-                  <FolderOpen size={14} />
-                </button>
-              </div>
+              {selectedOne && view !== "insights" && (
+                <div className="action-group action-group-file-ops">
+                  <button
+                    disabled={selectedOne.status !== "completed"}
+                    onClick={() =>
+                      void api
+                        .openFile(selectedOne.id)
+                        .catch((error) => notify(String(error), "error"))
+                    }
+                    title={t("toolbar.openFile")}
+                  >
+                    <ExternalLink size={14} />
+                  </button>
+                  <button
+                    onClick={() =>
+                      void api
+                        .openFolder(selectedOne.id)
+                        .catch((error) => notify(String(error), "error"))
+                    }
+                    title={t("toolbar.openFolder")}
+                  >
+                    <FolderOpen size={14} />
+                  </button>
+                </div>
+              )}
 
               {view === "history" && (
                 <button
@@ -2694,7 +2706,13 @@ export default function App() {
               />
             )}
           <section className="content-grid">
-            {view === "gallery" ? (
+            {view === "insights" ? (
+              <WorkspaceInsightsView
+                tasks={tasks}
+                onFocusTask={focusWorkspaceTask}
+                notify={notify}
+              />
+            ) : view === "gallery" ? (
               <MediaGalleryView
                 tasks={tasks}
                 query={search}
@@ -2952,8 +2970,7 @@ export default function App() {
           !showCloseConfirm &&
           !deleteConfirm &&
           !context &&
-          !commandPaletteOpen &&
-          !insightsOpen && (
+          !commandPaletteOpen && (
             <div className="drop-overlay" aria-hidden="true">
               <div className="drop-overlay-card">
                 <Download size={20} strokeWidth={2} />
@@ -3060,7 +3077,11 @@ export default function App() {
             setLanDropInitialLinks(undefined);
             setLanDropOpen(true);
           }}
-          onOpenInsights={() => setInsightsOpen(true)}
+          onOpenInsights={() => {
+            setView("insights");
+            setSelected(new Set());
+            setPrimaryTaskId(undefined);
+          }}
           onStartAll={() => void handleStartAllTasks()}
           onPauseAll={() => void handlePauseAllTasks()}
           onSetSpeedLimit={(kbps) => {
@@ -3085,14 +3106,6 @@ export default function App() {
           onOpenSettings={(section) => openSettingsAtSection(section)}
           onFocusTask={focusWorkspaceTask}
         />
-        {insightsOpen && (
-          <WorkspaceInsightsModal
-            tasks={tasks}
-            onClose={() => setInsightsOpen(false)}
-            onFocusTask={focusWorkspaceTask}
-            notify={notify}
-          />
-        )}
         {globalToastLayer}
         {youtubeModalTaskId !== null && (
           <YouTubeCredentialsModal

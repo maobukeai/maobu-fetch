@@ -1121,12 +1121,16 @@
   },
   "insights": {
     "title": "Insights & Schedule",
+    "subtitle": "Completion activity, storage breakdown, and scheduled queue",
     "tabOverview": "Download Insights",
     "tabSchedule": "Scheduled Queue",
     "kpiTotalCompleted": "Total Completed",
+    "kpiCompletedHint": "All completed downloads",
     "kpiTotalVolume": "Total Volume",
+    "kpiVolumeHint": "Total size of completed tasks",
     "kpiLast7Days": "Last 7 Days",
     "kpiScheduled": "Scheduled",
+    "kpiScheduledHint": "Waiting for scheduled time",
     "unitTasks": "{count} tasks",
     "chart7dTitle": "7-Day Completion Trend",
     "chart7dHint": "Click any bar to inspect day details",
@@ -1142,8 +1146,10 @@
     "catOther": "Other",
     "scheduleTitle": "Scheduled Tasks Queue",
     "scheduleEmpty": "No scheduled download tasks",
+    "scheduleEmptyHint": "Enable scheduled download in New Task to queue timed transfers here",
     "scheduleStartNow": "Start Now",
     "schedulePause": "Pause",
+    "scheduleCancel": "Cancel Schedule",
     "scheduleAt": "Scheduled: {time}"
   },
   "batchTags": {

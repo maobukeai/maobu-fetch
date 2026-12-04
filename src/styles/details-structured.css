@@ -26,6 +26,22 @@
   transition: clip-path 210ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.content-grid > .mg-pane,
+.content-grid > .ws-insights-pane {
+  flex: 1 1 0%;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding-right: 0;
+  transition: padding-right 170ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.content-grid:has(.details-drawer-slot.is-open) > .mg-pane,
+.content-grid:has(.details-drawer-slot.is-open) > .ws-insights-pane {
+  padding-right: 260px;
+  transition: padding-right 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .details-drawer-slot {
   position: absolute;
   top: 0;
@@ -940,6 +956,10 @@
   }
   .content-grid > .task-list-panel,
   .content-grid:has(.details-drawer-slot.is-open) > .task-list-panel,
+  .content-grid > .mg-pane,
+  .content-grid:has(.details-drawer-slot.is-open) > .mg-pane,
+  .content-grid > .ws-insights-pane,
+  .content-grid:has(.details-drawer-slot.is-open) > .ws-insights-pane,
   .details-drawer-slot > .details-pane,
   .details-drawer-slot.is-open > .details-pane,
   .details-drawer-slot .details-section-group,

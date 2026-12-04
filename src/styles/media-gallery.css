@@ -7,6 +7,8 @@
 .mg-pane {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0%;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -22,52 +24,77 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  min-height: 38px;
-  padding: 6px 12px;
+  min-height: 40px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-solid);
 }
 
 .mg-pills {
-  display: flex;
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-wrap: nowrap;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mg-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .mg-pill {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 25px;
+  height: 24px;
   padding: 0 9px;
   border-radius: 5px;
-  border: 1px solid var(--border);
-  background: var(--control);
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  flex-shrink: 0;
+  transition: color 130ms ease, transform 80ms ease;
 }
 
 .mg-pill:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
   color: var(--text);
 }
 
 .mg-pill.active {
-  background: var(--accent-light);
-  border-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
 }
 
+.mg-pills:not([data-ms-ready="pill"]) .mg-pill:hover {
+  background: var(--surface-hover);
+}
+
+.mg-pills:not([data-ms-ready="pill"]) .mg-pill.active {
+  background: var(--control);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border);
+}
+
+.mg-pills[data-ms-ready="pill"] .mg-pill:hover,
+.mg-pills[data-ms-ready="pill"] .mg-pill.active {
+  background: transparent;
+  box-shadow: none;
+}
+
 .mg-pill:focus-visible,
 .mg-sort-btn:focus-visible,
-.mg-action-btn:focus-visible,
 .mg-empty-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -77,14 +104,18 @@
   font-size: 10px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  opacity: 0.8;
+  opacity: 0.78;
+}
+
+.mg-pill.active .mg-pill-count {
+  opacity: 0.95;
 }
 
 .mg-toolbar-right {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   margin-left: auto;
 }
 
@@ -96,38 +127,88 @@
 }
 
 .mg-sort-group {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   padding: 2px;
-  border-radius: 5px;
+  border-radius: 7px;
   border: 1px solid var(--border);
-  background: var(--control);
+  background: var(--surface-alt);
   gap: 2px;
 }
 
 .mg-sort-btn {
-  height: 21px;
-  padding: 0 8px;
+  position: relative;
+  z-index: 2;
+  height: 24px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  flex-shrink: 0;
+  transition: color 130ms ease, transform 80ms ease;
 }
 
 .mg-sort-btn:hover {
-  background: var(--surface-hover);
   color: var(--text);
 }
 
 .mg-sort-btn.active {
-  background: var(--accent-light);
   color: var(--accent);
   font-weight: 600;
+}
+
+.mg-sort-group:not([data-ms-ready="pill"]) .mg-sort-btn:hover {
+  background: var(--surface-hover);
+}
+
+.mg-sort-group:not([data-ms-ready="pill"]) .mg-sort-btn.active {
+  background: var(--control);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border);
+}
+
+.mg-sort-group[data-ms-ready="pill"] .mg-sort-btn:hover,
+.mg-sort-group[data-ms-ready="pill"] .mg-sort-btn.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.mg-pills[data-ms-ready="pill"] .ms-hover-pill,
+.mg-sort-group[data-ms-ready="pill"] .ms-hover-pill {
+  border-radius: 5px;
+  background: var(--surface-hover);
+}
+
+.mg-pills[data-ms-ready="pill"] .ms-active-pill,
+.mg-sort-group[data-ms-ready="pill"] .ms-active-pill {
+  border-radius: 5px;
+  background: var(--control);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--border);
+}
+
+:root[data-theme="dark"] .mg-pills[data-ms-ready="pill"] .ms-active-pill,
+:root[data-theme="dark"] .mg-sort-group[data-ms-ready="pill"] .ms-active-pill {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-strong);
+}
+
+:root[data-window-style="frosted"] .mg-toolbar {
+  background: transparent;
+}
+
+:root[data-window-style="frosted"] .mg-pills[data-ms-ready="pill"] .ms-active-pill,
+:root[data-window-style="frosted"] .mg-sort-group[data-ms-ready="pill"] .ms-active-pill {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+:root[data-theme="dark"][data-window-style="frosted"] .mg-pills[data-ms-ready="pill"] .ms-active-pill,
+:root[data-theme="dark"][data-window-style="frosted"] .mg-sort-group[data-ms-ready="pill"] .ms-active-pill {
+  background: rgba(68, 72, 84, 0.78);
 }
 
 /* 2. Scrollable responsive grid */
@@ -326,31 +407,36 @@
   background: rgba(180, 83, 9, 0.88);
 }
 
-/* Hover / focus-visible quick action bar */
+/* Hover / focus-visible quick action bar — sleek dark frosted-glass capsule */
 .mg-card-actions {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  display: flex;
+  left: 50%;
+  bottom: 8px;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
-  border-radius: 5px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  width: max-content;
+  max-width: calc(100% - 14px);
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.72);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   opacity: 0;
-  transform: translateY(3px);
+  transform: translate(-50%, 6px);
   pointer-events: none;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mg-card:hover .mg-card-actions,
 .mg-card:focus-within .mg-card-actions,
 .mg-card.selected .mg-card-actions {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate(-50%, 0);
   pointer-events: auto;
 }
 
@@ -358,34 +444,48 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 23px;
-  min-width: 24px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text);
+  color: rgba(255, 255, 255, 0.92);
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
 }
 
 .mg-action-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.mg-action-btn:active {
+  transform: scale(0.94);
+}
+
+.mg-action-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .mg-action-btn.mg-action-primary {
-  flex: 1;
+  width: auto;
+  gap: 4px;
+  padding: 0 10px;
   background: var(--accent);
   color: #ffffff;
+  font-weight: 550;
 }
 
 .mg-action-btn.mg-action-primary:hover {
   background: var(--accent-hover);
-  border-color: transparent;
+  color: #ffffff;
 }
 
 /* Card footer */
@@ -516,10 +616,13 @@
 }
 
 /* Frosted window mode adjustments */
-:root[data-window-style="frosted"] .mg-card-actions {
-  background: rgba(248, 250, 252, 0.96);
+:root[data-window-style="frosted"] .mg-pane {
+  background: transparent;
 }
 
-:root[data-theme="dark"][data-window-style="frosted"] .mg-card-actions {
-  background: rgba(24, 25, 31, 0.96);
+@media (prefers-reduced-motion: reduce) {
+  .mg-card-actions,
+  .mg-action-btn {
+    transition-duration: 0.01ms !important;
+  }
 }

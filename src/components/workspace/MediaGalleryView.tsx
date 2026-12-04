@@ -340,15 +340,17 @@ export function MediaGalleryView({
       <div className="mg-toolbar">
         <div
           className="mg-pills"
-          role="group"
+          role="tablist"
+          data-magnetic-group="pill"
           aria-label={t("mediaGallery.kindFilterAria")}
         >
           {kindOptions.map((opt) => (
             <button
               key={opt.key}
               type="button"
+              role="tab"
               className={kind === opt.key ? "mg-pill active" : "mg-pill"}
-              aria-pressed={kind === opt.key}
+              aria-selected={kind === opt.key}
               onClick={() => onKindChange(opt.key)}
             >
               <span>{opt.label}</span>
@@ -370,15 +372,17 @@ export function MediaGalleryView({
 
           <div
             className="mg-sort-group"
-            role="group"
+            role="tablist"
+            data-magnetic-group="pill"
             aria-label={t("mediaGallery.sortAria")}
           >
             {sortOptions.map((opt) => (
               <button
                 key={opt.key}
                 type="button"
+                role="tab"
                 className={sort === opt.key ? "mg-sort-btn active" : "mg-sort-btn"}
-                aria-pressed={sort === opt.key}
+                aria-selected={sort === opt.key}
                 onClick={() => setSort(opt.key)}
               >
                 {opt.label}

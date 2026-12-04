@@ -66,18 +66,22 @@ export function Titlebar() {
       </div>
       <div className="window-controls">
         <button
+          type="button"
           className="window-control-btn min"
           onClick={handleMinimize}
           title="最小化"
+          aria-label="最小化"
         >
           <svg width="10" height="1" viewBox="0 0 10 1">
             <rect width="10" height="1" fill="currentColor" />
           </svg>
         </button>
         <button
+          type="button"
           className="window-control-btn max"
           onClick={handleMaximize}
           title={isMaximized ? "向下还原" : "最大化"}
+          aria-label={isMaximized ? "向下还原" : "最大化"}
         >
           {isMaximized ? (
             <svg width="10" height="10" viewBox="0 0 10 10">
@@ -107,9 +111,11 @@ export function Titlebar() {
           )}
         </button>
         <button
+          type="button"
           className="window-control-btn close"
           onClick={handleClose}
           title="关闭"
+          aria-label="关闭"
         >
           <svg width="10" height="10" viewBox="0 0 10 10">
             <path
