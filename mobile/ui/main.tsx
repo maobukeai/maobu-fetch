@@ -850,7 +850,6 @@ function App() {
               </div>
             </div>}
       </section>
-      {ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /><span>{t("newDownloadShort")}</span></button>}
     </div>}
 
     {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel" aria-labelledby={tabId("media")}>
@@ -882,6 +881,8 @@ function App() {
         updateResult={updateResult} onOpenSubPage={setSettingsSub} onOpenUpdateModal={openUpdateModal}
         onOpenLanDrop={() => setLanDrop({})} onNotify={notify} />}
     </section>}
+
+    {mainTab === "tasks" && ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /><span>{t("newDownloadShort")}</span></button>}
 
     {selecting && mainTab === "tasks" ? <TaskSelectionBar count={selectedIds.length} visibleCount={visible.length}
       allSelected={allVisibleSelected} working={working} canPause={toPause.length > 0}

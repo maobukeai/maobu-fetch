@@ -528,23 +528,7 @@
   outline-offset: -2px;
 }
 
-/* 4. 底部批量操作条 */
-.bulk-action-bar {
-  border-radius: 6px;
-  padding: 5px 10px;
-  max-width: calc(100% - 20px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-
-.bulk-buttons {
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.bulk-btn {
-  border-radius: 4px;
-}
-
+/* 4. 底部批量操作条交互补充（单行磨砂胶囊由 styles.css 统一定义） */
 .bulk-btn.active {
   border-color: var(--accent);
   background: var(--accent-light);

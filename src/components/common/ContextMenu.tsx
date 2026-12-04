@@ -699,25 +699,27 @@ export function ContextMenu({
       const el = menuRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
+      const w = el.offsetWidth || rect.width;
+      const h = el.offsetHeight || rect.height;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const clamped = clampMenuPosition(
         x,
         y,
-        rect.width,
-        rect.height,
+        w,
+        h,
         vw,
         vh,
         padding,
         topPadding
       );
       const safeLeft = Math.round(
-        Math.max(padding, Math.min(clamped.left, Math.max(padding, vw - rect.width - padding)))
+        Math.max(padding, Math.min(clamped.left, Math.max(padding, vw - w - padding)))
       );
       const safeTop = Math.round(
         Math.max(
           topPadding,
-          Math.min(clamped.top, Math.max(topPadding, vh - rect.height - padding))
+          Math.min(clamped.top, Math.max(topPadding, vh - h - padding))
         )
       );
       setMeasuredPos((prev) => {

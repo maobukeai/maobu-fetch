@@ -35,6 +35,11 @@
     0 4px 12px rgba(15, 23, 42, 0.06);
   transform-origin: var(--ctx-origin, top left);
   animation: ctxMenuPop 135ms cubic-bezier(0.2, 0.85, 0.28, 1);
+  outline: none;
+}
+
+.context-menu:focus {
+  outline: none;
 }
 
 .context-menu::before {
