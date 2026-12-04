@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
-  AlertCircle, Check, CheckCircle2, ChevronDown, ChevronRight, ExternalLink,
+  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink,
   HardDriveDownload, Info, LoaderCircle, Network, RefreshCw, ShieldAlert, Zap,
 } from "lucide-react";
 import type { PrecheckConflict, PrecheckConflictType, PrecheckResult, RedirectHop } from "../types";
@@ -28,13 +28,20 @@ function truncate(value: string, max: number): string {
 /** 折叠/展开型条目：标签 + 单行值，点击可展开查看完整内容。 */
 function CollapsibleRow({ label, value }: { label: string; value: string }) {
   const [open, setOpen] = useState(false);
+  const contentId = useId();
   return (
     <div className="precheck-row collapsible">
-      <button type="button" className="precheck-collapsible-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+      <button
+        type="button"
+        className="precheck-collapsible-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={contentId}
+      >
+        {open ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
         <span className="precheck-label">{label}</span>
       </button>
-      <div className={`precheck-collapsible-value ${open ? "open" : ""}`} title={value}>
+      <div id={contentId} className={`precheck-collapsible-value ${open ? "open" : ""}`} title={value}>
         {open ? value : truncate(value, 64)}
       </div>
     </div>
@@ -52,17 +59,24 @@ function PlainRow({ label, value, title }: { label: string; value: string; title
 
 function RedirectChainRow({ hops }: { hops: RedirectHop[] }) {
   const [open, setOpen] = useState(false);
+  const listId = useId();
   if (!hops.length) {
     return <PlainRow label="重定向链" value="无重定向" />;
   }
   return (
     <div className="precheck-row collapsible">
-      <button type="button" className="precheck-collapsible-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+      <button
+        type="button"
+        className="precheck-collapsible-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={listId}
+      >
+        {open ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
         <span className="precheck-label">重定向链（{hops.length} 跳）</span>
       </button>
       {open && (
-        <ol className="precheck-redirect-list">
+        <ol id={listId} className="precheck-redirect-list">
           {hops.map((hop, idx) => (
             <li key={idx} className="precheck-redirect-item">
               <span className="precheck-redirect-status">{hop.status}</span>
@@ -78,9 +92,9 @@ function RedirectChainRow({ hops }: { hops: RedirectHop[] }) {
 function ConflictsList({ conflicts, onLocate }: { conflicts: PrecheckConflict[]; onLocate?: (conflict: PrecheckConflict) => void }) {
   if (!conflicts.length) return null;
   return (
-    <div className="precheck-conflicts">
+    <div className="precheck-conflicts" role="region" aria-label={`检测到 ${conflicts.length} 个冲突`}>
       <div className="precheck-conflicts-header">
-        <ShieldAlert size={12} />
+        <ShieldAlert size={12} aria-hidden="true" />
         <span>检测到 {conflicts.length} 个冲突</span>
       </div>
       <ul className="precheck-conflicts-list">
@@ -89,8 +103,14 @@ function ConflictsList({ conflicts, onLocate }: { conflicts: PrecheckConflict[];
             <span className="precheck-conflict-type">{conflictTypeLabel[conflict.conflict_type]}</span>
             <span className="precheck-conflict-label" title={conflict.existing_task_label}>{conflict.existing_task_label}</span>
             {onLocate && (
-              <button type="button" className="precheck-conflict-locate" onClick={() => onLocate(conflict)} title="定位已有任务">
-                <ExternalLink size={11} />
+              <button
+                type="button"
+                className="precheck-conflict-locate"
+                onClick={() => onLocate(conflict)}
+                title="定位已有任务"
+                aria-label={`定位已有任务：${conflict.existing_task_label}`}
+              >
+                <ExternalLink size={11} aria-hidden="true" />
                 定位
               </button>
             )}
@@ -134,22 +154,39 @@ export function PrecheckPanel({
   queueUnknownCount,
 }: PrecheckPanelProps) {
   const [showTechDetails, setShowTechDetails] = useState(false);
+  const techDetailsId = useId();
 
   if (loading) {
     return (
-      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-loading`}>
-        <LoaderCircle className="spin" size={14} />
+      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-loading`} role="status" aria-live="polite">
+        <LoaderCircle className="spin" size={14} aria-hidden="true" />
         <span>正在预检...</span>
       </div>
     );
   }
   if (error) {
     return (
-      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-error-state`}>
-        <AlertCircle size={14} />
+      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-error-state`} role="alert">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "8px" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--danger)" }}>
+            <AlertCircle size={14} aria-hidden="true" />
+            <strong style={{ fontSize: "11px", fontWeight: 600 }}>预检失败</strong>
+          </span>
+          {onRefresh && (
+            <button
+              type="button"
+              className="precheck-conflict-locate"
+              onClick={onRefresh}
+              title="重新预检"
+              aria-label="重新预检"
+            >
+              <RefreshCw size={10} aria-hidden="true" />
+              重试
+            </button>
+          )}
+        </div>
         <div className="precheck-error-text">
-          <strong>预检失败</strong>
-          <span title={error}>{truncate(error, 120)}</span>
+          <span title={error} style={{ color: "var(--text)" }}>{truncate(error, 120)}</span>
         </div>
         <p className="precheck-error-hint">你可以修正链接后重试，或直接强制创建任务。</p>
       </div>
@@ -157,8 +194,8 @@ export function PrecheckPanel({
   }
   if (!result) {
     return (
-      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-empty`}>
-        <Info size={14} />
+      <div className={`precheck-panel ${compact ? "compact" : ""} precheck-empty`} role="status">
+        <Info size={14} aria-hidden="true" />
         <span>输入下载链接后将自动预检。</span>
       </div>
     );
@@ -182,12 +219,18 @@ export function PrecheckPanel({
     <div className={`precheck-panel ${compact ? "compact" : ""}`}>
       <div className="precheck-panel-header">
         <div className="precheck-panel-title">
-          <Network size={12} />
+          <Network size={12} aria-hidden="true" />
           <span>预检结果</span>
         </div>
         {onRefresh && (
-          <button type="button" className="precheck-refresh" onClick={onRefresh} title="重新预检">
-            <RefreshCw size={11} />
+          <button
+            type="button"
+            className="precheck-refresh"
+            onClick={onRefresh}
+            title="重新预检"
+            aria-label="重新预检"
+          >
+            <RefreshCw size={11} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -199,17 +242,23 @@ export function PrecheckPanel({
         
         <div className="precheck-row precheck-connection">
           <span className="precheck-label">
-            {result.suggested_connections > 1 ? <Zap size={11} /> : <Network size={11} />}
+            {result.suggested_connections > 1 ? <Zap size={11} aria-hidden="true" /> : <Network size={11} aria-hidden="true" />}
             建议连接
           </span>
           <span className="precheck-value">{connectionHint}</span>
         </div>
         <div className={`precheck-row precheck-disk ${diskStatusClass}`}>
           <span className="precheck-label">
-            <HardDriveDownload size={11} />
+            <HardDriveDownload size={11} aria-hidden="true" />
             磁盘空间
           </span>
-          <span className="precheck-value">{diskStatusText}</span>
+          <span
+            className="precheck-value"
+            style={diskState === "unknown" ? { color: "var(--muted)" } : undefined}
+            title={diskStatusText}
+          >
+            {diskStatusText}
+          </span>
         </div>
         {queueDiskTotal !== undefined && queueDiskTotal > 0 && (
           <PlainRow
@@ -219,12 +268,12 @@ export function PrecheckPanel({
         )}
         {result.supports_resume ? (
           <div className="precheck-row precheck-resume ok">
-            <CheckCircle2 size={11} />
+            <CheckCircle2 size={11} aria-hidden="true" />
             <span>支持断点续传</span>
           </div>
         ) : (
           <div className="precheck-row precheck-resume warn">
-            <Info size={11} />
+            <Info size={11} aria-hidden="true" />
             <span>{result.accepts_ranges ? "支持 Range，文件大小未知" : "不支持断点续传"}</span>
           </div>
         )}
@@ -235,13 +284,14 @@ export function PrecheckPanel({
           className="precheck-tech-toggle"
           onClick={() => setShowTechDetails(!showTechDetails)}
           aria-expanded={showTechDetails}
+          aria-controls={techDetailsId}
         >
-          {showTechDetails ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          {showTechDetails ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
           <span>{showTechDetails ? "隐藏技术细节" : "查看技术细节"}</span>
         </button>
 
         {showTechDetails && (
-          <div className="precheck-tech-content" style={{ display: "flex", flexDirection: "column", gap: "2px", marginTop: "4px", borderTop: "1px dashed var(--border)", paddingTop: "6px" }}>
+          <div id={techDetailsId} className="precheck-tech-content" style={{ display: "flex", flexDirection: "column", gap: "2px", marginTop: "4px", borderTop: "1px dashed var(--border)", paddingTop: "6px" }}>
             <CollapsibleRow label="原始地址" value={result.original_url || "（空）"} />
             {result.final_url && result.final_url !== result.original_url && (
               <CollapsibleRow label="最终地址" value={result.final_url} />
@@ -257,14 +307,16 @@ export function PrecheckPanel({
       <ConflictsList conflicts={result.conflicts} onLocate={onLocateConflict} />
 
       {result.warnings.length > 0 && (
-        <div className="precheck-warnings">
+        <div className="precheck-warnings" role="region" aria-label={`${result.warnings.length} 条警告`}>
           <div className="precheck-warnings-header">
-            <AlertCircle size={12} />
+            <AlertCircle size={12} aria-hidden="true" />
             <span>{result.warnings.length} 条警告</span>
           </div>
           <ul className="precheck-warnings-list">
             {result.warnings.map((warning, idx) => (
-              <li key={idx} className="precheck-warning-item">{warning}</li>
+              <li key={idx} className="precheck-warning-item" style={{ color: "var(--text)" }}>
+                {warning}
+              </li>
             ))}
           </ul>
         </div>

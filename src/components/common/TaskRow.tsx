@@ -1,5 +1,5 @@
 import { type CSSProperties, type MouseEvent } from "react";
-import { Film, Image as ImageIcon, MoreHorizontal, Pause, Play, RefreshCw, Zap } from "lucide-react";
+import { Film, FolderOpen, Image as ImageIcon, MoreHorizontal, Pause, Play, RefreshCw, Zap } from "lucide-react";
 import { api } from "../../api";
 import { t, useLocale } from "../../i18n";
 import type { DownloadTask, Tag } from "../../types";
@@ -221,6 +221,7 @@ export function TaskRow({
         )}
         {canControl && (
           <button
+            type="button"
             className="task-status-btn"
             onClick={handleAction}
             title={
@@ -228,11 +229,16 @@ export function TaskRow({
                 ? t("details.taskStatusPause")
                 : t("details.taskStatusResume")
             }
+            aria-label={
+              isDownloading
+                ? `${t("details.taskStatusPause")} ${task.file_name}`
+                : `${t("details.taskStatusResume")} ${task.file_name}`
+            }
           >
             {isDownloading ? (
-              <Pause size={10} strokeWidth={2.5} />
+              <Pause size={10} strokeWidth={2.5} aria-hidden="true" />
             ) : (
-              <Play size={10} strokeWidth={2.5} />
+              <Play size={10} strokeWidth={2.5} aria-hidden="true" />
             )}
           </button>
         )}
@@ -341,61 +347,102 @@ export function TaskRow({
           showCompletedAt ? task.completed_at ?? task.created_at : task.created_at
         )}
       </span>
-      <div style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
-        {(task.task_kind === "bt" ||
-          ["video", "audio"].includes(inferCategory(task.file_name, task.category))) &&
-          (task.status === "completed" ||
-            (task.status === "downloading" && task.downloaded_bytes > 0)) && (
+      <div
+        className="action-cell"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          gap: "2px",
+          justifySelf: "end",
+          flexShrink: 0,
+        }}
+      >
+        {task.status === "completed" ? (
+          isVideoFile(task.file_name) ||
+          ["video", "audio"].includes(inferCategory(task.file_name, task.category)) ? (
             <button
               type="button"
               className="row-menu"
               onClick={(event) => {
                 event.stopPropagation();
-                if (task.status === "completed") {
-                  const sep =
-                    task.destination.endsWith("\\") || task.destination.endsWith("/")
-                      ? ""
-                      : "\\";
-                  const fullPath = `${task.destination}${sep}${task.file_name}`;
-                  void api
-                    .openMediaPlayer(fullPath, task.file_name)
-                    .catch((e) => notify(String(e), "error"));
-                } else {
-                  void api.openFile(task.id).catch((e) => notify(String(e), "error"));
-                }
+                onOpen();
               }}
-              title={
-                task.status === "completed"
-                  ? "使用猫步播放器播放"
-                  : "🎬 边下边看 / 实时播放"
-              }
-              style={{ color: "var(--accent, #0078d4)" }}
+              title="打开播放"
+              aria-label={`打开播放 ${task.file_name}`}
+              style={{
+                width: "24px",
+                height: "24px",
+                marginRight: 0,
+                color: "var(--accent)",
+              }}
             >
-              <Film size={14} />
+              <Film size={13} aria-hidden="true" />
             </button>
-          )}
-        {isImageFile(task.file_name) && task.status === "completed" && (
+          ) : isImageFile(task.file_name) ? (
+            <button
+              type="button"
+              className="row-menu"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen();
+              }}
+              title="查看图片"
+              aria-label={`查看图片 ${task.file_name}`}
+              style={{
+                width: "24px",
+                height: "24px",
+                marginRight: 0,
+                color: "var(--accent)",
+              }}
+            >
+              <ImageIcon size={13} aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="row-menu"
+              onClick={(event) => {
+                event.stopPropagation();
+                void api
+                  .openFolder(task.id)
+                  .catch((e) => notify(String(e), "error"));
+              }}
+              title="打开所在文件夹"
+              aria-label={`打开 ${task.file_name} 所在文件夹`}
+              style={{
+                width: "24px",
+                height: "24px",
+                marginRight: 0,
+                color: "var(--accent)",
+              }}
+            >
+              <FolderOpen size={13} aria-hidden="true" />
+            </button>
+          )
+        ) : (task.task_kind === "bt" ||
+            ["video", "audio"].includes(inferCategory(task.file_name, task.category))) &&
+          task.status === "downloading" &&
+          task.downloaded_bytes > 0 ? (
           <button
             type="button"
             className="row-menu"
             onClick={(event) => {
               event.stopPropagation();
-              const sep =
-                task.destination.endsWith("\\") || task.destination.endsWith("/")
-                  ? ""
-                  : "\\";
-              const fullPath = `${task.destination}${sep}${task.file_name}`;
-              void api
-                .openImageViewer(fullPath, task.file_name)
-                .catch((e) => notify(String(e), "error"));
+              void api.openFile(task.id).catch((e) => notify(String(e), "error"));
             }}
-            title="使用猫步看图器查看"
-            style={{ color: "var(--accent, #0078d4)" }}
+            title="边下边看 / 实时播放"
+            aria-label={`边下边看 ${task.file_name}`}
+            style={{
+              width: "24px",
+              height: "24px",
+              marginRight: 0,
+              color: "var(--accent)",
+            }}
           >
-            <ImageIcon size={14} />
+            <Film size={13} aria-hidden="true" />
           </button>
-        )}
-        {(task.status === "cancelled" || task.status === "completed") && (
+        ) : task.status === "cancelled" ? (
           <button
             type="button"
             className="row-menu"
@@ -409,11 +456,17 @@ export function TaskRow({
                 .catch((e) => notify(String(e), "error"));
             }}
             title={t("contextMenu.redownload") || "重新下载"}
-            style={{ color: "var(--accent, #0078d4)" }}
+            aria-label={`${t("contextMenu.redownload") || "重新下载"} ${task.file_name}`}
+            style={{
+              width: "24px",
+              height: "24px",
+              marginRight: 0,
+              color: "var(--accent)",
+            }}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={12} aria-hidden="true" />
           </button>
-        )}
+        ) : null}
         <button
           type="button"
           className="row-menu"
@@ -421,9 +474,11 @@ export function TaskRow({
             event.stopPropagation();
             onContext(event);
           }}
+          title={t("table.taskActions", { name: task.file_name })}
           aria-label={t("table.taskActions", { name: task.file_name })}
+          style={{ width: "24px", height: "24px", marginRight: 0 }}
         >
-          <MoreHorizontal size={15} />
+          <MoreHorizontal size={14} aria-hidden="true" />
         </button>
       </div>
     </div>

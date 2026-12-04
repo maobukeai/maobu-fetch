@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { open as openUrl } from "@tauri-apps/plugin-shell";
-import { ExternalLink, LoaderCircle } from "lucide-react";
+import { ExternalLink, LoaderCircle, X } from "lucide-react";
 import { api, isDesktop } from "../../api";
 import { t, useLocale } from "../../i18n";
 import type { AppSettings, UpdateInfo } from "../../types";
@@ -32,6 +32,7 @@ export function AboutModal({
   onClose,
 }: AboutModalProps) {
   useLocale();
+  const autoCheckLabelId = useId();
   const [version, setVersion] = useState(FALLBACK_VERSION);
   const [checking, setChecking] = useState(false);
   const [checkedLatest, setCheckedLatest] = useState(false);
@@ -109,7 +110,23 @@ export function AboutModal({
     : t("about.currentVersion", { version });
 
   return (
-    <Modal title={t("app.about")} onClose={onClose} style={{ width: "336px" }}>
+    <Modal
+      title={t("app.about")}
+      onClose={onClose}
+      style={{ width: "336px" }}
+      headerAction={
+        <button
+          type="button"
+          className="lm-ghost-btn"
+          style={{ width: "24px", height: "24px", padding: 0, justifyContent: "center" }}
+          onClick={onClose}
+          title={t("common.close")}
+          aria-label={t("common.close")}
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
+      }
+    >
       <div className="about-dialog-content">
         <div className="about-logo">
           <CatDownloadMark />
@@ -133,6 +150,8 @@ export function AboutModal({
                 {t("about.softwareUpdate")}
               </strong>
               <span
+                role={errorMessage ? "alert" : "status"}
+                aria-live="polite"
                 className={`about-update-status${
                   errorMessage
                     ? " is-error"
@@ -162,7 +181,7 @@ export function AboutModal({
                 disabled={checking}
                 onClick={() => void handleCheckUpdate()}
               >
-                {checking && <LoaderCircle size={12} className="spin" />}
+                {checking && <LoaderCircle size={12} className="spin" aria-hidden="true" />}
                 <span>
                   {checking ? t("about.checkingUpdate") : t("about.checkUpdate")}
                 </span>
@@ -170,12 +189,13 @@ export function AboutModal({
             )}
           </div>
           <div className="about-update-toggle-row">
-            <span id="about-auto-check-label">{t("about.autoCheckUpdate")}</span>
+            <span id={autoCheckLabelId}>{t("about.autoCheckUpdate")}</span>
             <button
               type="button"
               role="switch"
               aria-checked={autoCheck}
-              aria-labelledby="about-auto-check-label"
+              aria-labelledby={autoCheckLabelId}
+              title={autoCheck ? "已开启自动检查更新" : "已关闭自动检查更新"}
               disabled={savingAutoCheck}
               className={`about-switch${autoCheck ? " is-on" : ""}`}
               onClick={() => void handleToggleAutoCheck()}
@@ -192,17 +212,19 @@ export function AboutModal({
           <button
             type="button"
             className="about-link-btn"
+            title={REPO_URL}
             onClick={() => openExternal(REPO_URL)}
           >
-            <ExternalLink size={11} />
+            <ExternalLink size={11} aria-hidden="true" />
             <span>{t("app.projectHome")}</span>
           </button>
           <button
             type="button"
             className="about-link-btn"
+            title={RELEASES_URL}
             onClick={() => openExternal(RELEASES_URL)}
           >
-            <ExternalLink size={11} />
+            <ExternalLink size={11} aria-hidden="true" />
             <span>{t("about.releaseNotes")}</span>
           </button>
         </div>

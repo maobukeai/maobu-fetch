@@ -1,4 +1,4 @@
-import { Archive, Download, File, FileAudio, FileImage, FileText, Film } from "lucide-react";
+import { Archive, Download, File, FileAudio, FileImage, FileText, Film, SearchX } from "lucide-react";
 import { t, useLocale } from "../../i18n";
 import type { FilterKey, Tag } from "../../types";
 
@@ -76,10 +76,20 @@ export function FileIcon({ category, fileName }: { category?: string; fileName?:
       ? File
       : FileText;
   return (
-    <span className={`file-type ${cat}`}>
-      <Icon size={16} />
+    <span className={`file-type ${cat}`} aria-hidden="true">
+      <Icon size={16} aria-hidden="true" />
     </span>
   );
+}
+
+function tagContrastColor(hex: string): string {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#ffffff";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? "#111827" : "#ffffff";
 }
 
 export function TaskTagChips({ tags, max }: { tags: Tag[]; max: number }) {
@@ -95,7 +105,7 @@ export function TaskTagChips({ tags, max }: { tags: Tag[]; max: number }) {
         <span
           key={tag.id}
           className="task-tag-chip"
-          style={{ background: tag.color }}
+          style={{ background: tag.color, color: tagContrastColor(tag.color) }}
           title={tag.name}
         >
           {tag.name}
@@ -120,27 +130,32 @@ export function EmptyState({
   useLocale();
   if (onResetFilters) {
     return (
-      <div className="empty-state">
+      <div className="empty-state" role="status">
+        <SearchX size={34} aria-hidden="true" />
         <h2>{t("empty.noMatches")}</h2>
-        <button onClick={onResetFilters}>{t("historyFilter.reset")}</button>
+        <button type="button" onClick={onResetFilters}>
+          {t("historyFilter.reset")}
+        </button>
       </div>
     );
   }
   if (view === "history") {
     return (
-      <div className="empty-state">
-        <Archive size={36} />
+      <div className="empty-state" role="status">
+        <Archive size={36} aria-hidden="true" />
         <h2>{t("empty.noHistoryTasks")}</h2>
         <p>{t("empty.noHistoryTasksDesc")}</p>
       </div>
     );
   }
   return (
-    <div className="empty-state">
-      <Download size={36} />
+    <div className="empty-state" role="status">
+      <Download size={36} aria-hidden="true" />
       <h2>{filter === "all" ? t("empty.noTasks") : t("empty.noTasksInCategory")}</h2>
       <p>{t("empty.noTasksDesc")}</p>
-      <button onClick={onAdd}>{t("nav.newTask")}</button>
+      <button type="button" onClick={onAdd}>
+        {t("nav.newTask")}
+      </button>
     </div>
   );
 }

@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
-  AlertCircle, ChevronDown, ChevronRight, ClipboardCopy, FolderOpen,
+  AlertCircle, Check, ChevronDown, ChevronRight, ClipboardCopy, Copy, FolderOpen,
   Info, LoaderCircle, RefreshCw, RotateCcw, Settings, ShieldCheck, Stethoscope,
 } from "lucide-react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import type { ErrorDiagnosis, SuggestedAction, TaskStatus } from "../types";
 import { api } from "../api";
+import { formatRedactedDiagnosisReport, redactDiagnosisText } from "./diagnosis-report";
 
 /** 触发诊断面板自动加载的状态集合。 */
 const TRIGGERING_STATUSES: TaskStatus[] = ["failed", "interrupted", "remote-changed", "paused-by-low-disk"];
@@ -19,6 +20,25 @@ const actionIcon: Record<SuggestedAction["action_id"], typeof RefreshCw> = {
   retry: RefreshCw,
   redownload: RotateCcw,
 };
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(textarea);
+  if (!ok) {
+    throw new Error("剪贴板写入失败");
+  }
+}
 
 export interface DiagnosisPanelProps {
   taskId: string;
@@ -44,6 +64,9 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
   const [error, setError] = useState<string>();
   const [rawOpen, setRawOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const rawContentId = useId();
 
   const shouldDiagnose = TRIGGERING_STATUSES.includes(status);
 
@@ -51,6 +74,11 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
     setDiagnosis(undefined);
     setError(undefined);
     setRawOpen(false);
+    setCopied(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     if (!shouldDiagnose) return;
     let cancelled = false;
     setLoading(true);
@@ -61,10 +89,18 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
     return () => { cancelled = true; };
   }, [taskId, shouldDiagnose]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!shouldDiagnose) {
     return (
-      <div className="diagnosis-panel diagnosis-empty">
-        <Stethoscope size={16} />
+      <div className="diagnosis-panel diagnosis-empty" role="status">
+        <Stethoscope size={16} aria-hidden="true" />
         <p>任务未进入错误状态，无需诊断。</p>
       </div>
     );
@@ -72,8 +108,8 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
 
   if (loading) {
     return (
-      <div className="diagnosis-panel diagnosis-loading">
-        <LoaderCircle className="spin" size={14} />
+      <div className="diagnosis-panel diagnosis-loading" role="status" aria-live="polite">
+        <LoaderCircle className="spin" size={14} aria-hidden="true" />
         <span>正在诊断错误...</span>
       </div>
     );
@@ -81,8 +117,8 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
 
   if (error) {
     return (
-      <div className="diagnosis-panel diagnosis-error">
-        <AlertCircle size={14} />
+      <div className="diagnosis-panel diagnosis-error" role="alert">
+        <AlertCircle size={14} aria-hidden="true" />
         <span>诊断请求失败：{error}</span>
         <button type="button" className="diagnosis-retry" onClick={() => {
           setError(undefined);
@@ -98,12 +134,30 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
 
   if (!diagnosis) {
     return (
-      <div className="diagnosis-panel diagnosis-empty">
-        <Info size={14} />
+      <div className="diagnosis-panel diagnosis-empty" role="status">
+        <Info size={14} aria-hidden="true" />
         <span>未记录错误信息。可尝试重试或检查链接、登录态、网络。</span>
       </div>
     );
   }
+
+  const handleCopyReport = async () => {
+    try {
+      const report = formatRedactedDiagnosisReport({ taskId, status, diagnosis });
+      await copyTextToClipboard(report);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+      notify("已复制脱敏诊断报告");
+    } catch (err) {
+      notify(`复制诊断报告失败：${String(err)}`, "error");
+    }
+  };
 
   const runAction = async (action: SuggestedAction) => {
     if (busyAction) return;
@@ -165,11 +219,36 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
     }
   };
 
+  const safeRawText = redactDiagnosisText(diagnosis.raw_error_redacted || "");
+
   return (
     <div className="diagnosis-panel">
-      <div className="diagnosis-header">
-        <AlertCircle size={14} />
-        <strong>{diagnosis.title}</strong>
+      <div
+        className="diagnosis-header"
+        style={{ display: "flex", width: "100%", justifyContent: "space-between", gap: "8px" }}
+      >
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+          <AlertCircle size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <strong>{diagnosis.title}</strong>
+        </span>
+        <button
+          type="button"
+          className="lm-ghost-btn"
+          style={{
+            height: "22px",
+            padding: "0 7px",
+            fontSize: "10.5px",
+            flexShrink: 0,
+            color: copied ? "var(--success)" : undefined,
+            borderColor: copied ? "var(--success)" : undefined,
+          }}
+          onClick={() => void handleCopyReport()}
+          title="复制已脱敏的诊断报告（不含 Cookie、Authorization 与代理密码）"
+          aria-label="复制诊断报告"
+        >
+          {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+          <span>{copied ? "已复制" : "复制诊断报告"}</span>
+        </button>
       </div>
       <p className="diagnosis-description">{diagnosis.description}</p>
 
@@ -185,7 +264,11 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
               disabled={Boolean(busyAction)}
               onClick={() => void runAction(action)}
             >
-              {isBusy ? <LoaderCircle className="spin" size={12} /> : <Icon size={12} />}
+              {isBusy ? (
+                <LoaderCircle className="spin" size={12} aria-hidden="true" />
+              ) : (
+                <Icon size={12} aria-hidden="true" />
+              )}
               <span>{action.label}</span>
             </button>
           );
@@ -202,7 +285,7 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
               }
             }}
           >
-            <ShieldCheck size={12} />
+            <ShieldCheck size={12} aria-hidden="true" />
             <span>解决 YouTube 凭证与验证</span>
           </button>
         )}
@@ -213,12 +296,15 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
         className={`diagnosis-raw-toggle ${rawOpen ? "open" : ""}`}
         onClick={() => setRawOpen((v) => !v)}
         aria-expanded={rawOpen}
+        aria-controls={rawContentId}
       >
-        {rawOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        {rawOpen ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
         <span>原始错误（已脱敏）</span>
       </button>
       {rawOpen && (
-        <pre className="diagnosis-raw-text">{diagnosis.raw_error_redacted || "（无原始错误文本）"}</pre>
+        <pre id={rawContentId} className="diagnosis-raw-text">
+          {safeRawText || "（无原始错误文本）"}
+        </pre>
       )}
     </div>
   );

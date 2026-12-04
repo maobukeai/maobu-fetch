@@ -5,7 +5,7 @@
  * 复用 common/Modal 的焦点圈定、Escape 关闭与确认按钮样式（confirm-dialog-*）。
  */
 import { AlertTriangle } from "lucide-react";
-import { t } from "../../i18n";
+import { t, useLocale } from "../../i18n";
 import type { DownloadTask } from "../../types";
 import {
   DELETE_CONFIRM_FILE_NAME_LIMIT,
@@ -75,6 +75,7 @@ export function DeleteConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  useLocale();
   const summary = summarizeDeleteTargets(tasks, request.taskIds);
   const danger = request.deleteFile || request.historyView;
   const fileNames = resolveFileNames(request, summary);
@@ -97,16 +98,18 @@ export function DeleteConfirmDialog({
         )}
 
         {fileNames.length > 0 && (
-          <ul className="lm-file-list">
-            {fileNames.map((name) => (
-              <li key={name}>{name}</li>
+          <ul className="lm-file-list" aria-label="待删除文件列表">
+            {fileNames.map((name, idx) => (
+              <li key={`${name}-${idx}`} title={name}>
+                {name}
+              </li>
             ))}
           </ul>
         )}
 
         {danger && (
-          <div className="lm-warning-strip" role="note">
-            <AlertTriangle size={14} />
+          <div className="lm-warning-strip" role="alert">
+            <AlertTriangle size={14} aria-hidden="true" />
             <span>{t("deleteConfirm.irreversible")}</span>
           </div>
         )}
@@ -114,6 +117,7 @@ export function DeleteConfirmDialog({
 
       <div className="confirm-dialog-actions">
         <button
+          type="button"
           className="confirm-btn-secondary"
           onClick={onCancel}
           autoFocus={danger}
@@ -121,6 +125,7 @@ export function DeleteConfirmDialog({
           {t("common.cancel")}
         </button>
         <button
+          type="button"
           className={danger ? "confirm-btn-danger" : "confirm-btn-primary"}
           onClick={onConfirm}
           autoFocus={!danger}
