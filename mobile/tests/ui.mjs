@@ -20,6 +20,7 @@ import { checkHistoryRedownload } from "./history-redownload.mjs";
 import { checkMobileUpgrades } from "./mobile-upgrades.mjs";
 import { checkMobileUiOverhaul } from "./mobile-ui-overhaul.mjs";
 import { checkMobileRound3Showcase } from "./mobile-round3-showcase.mjs";
+import { checkMobileRound4Showcase } from "./mobile-round4-showcase.mjs";
 
 const assets = process.env.MAOBU_TEST_ANDROID_WEB_ASSETS
   || fileURLToPath(new URL("../app/build/generated/webAssets/", import.meta.url));
@@ -173,6 +174,7 @@ try {
     window.selectionActionCalls = [];
     window.refreshUrlCalls = [];
     window.httpPreviewCalls = [];
+    window.scheduledStartCalls = [];
 
     window.Maobu = {
       request: (id, name, args) => {
@@ -413,6 +415,18 @@ try {
           if (window.linkParityFixture) known.set(window.linkParityFixture.id, window.linkParityFixture.original);
           const links = [...new Set(a.ids ? a.ids.map(id => known.get(id)).filter(Boolean) : known.values())];
           ok({ count: links.length, text: links.join("\n") }); return;
+        }
+        if (name === "task_start_scheduled_now") {
+          window.scheduledStartCalls.push(a);
+          if (Array.isArray(window.scheduledBatchFixtures)) {
+            const idx = window.scheduledBatchFixtures.findIndex(item => item.id === a.id);
+            if (idx >= 0) {
+              const next = { ...window.scheduledBatchFixtures[idx], status: "queued", scheduled_at: null };
+              window.scheduledBatchFixtures[idx] = next;
+              window.maobuEvents([{ name: "task-updated", payload: { task: next } }]);
+              ok(null); return;
+            }
+          }
         }
         if (a.id === "sched-1" && window.scheduledFixture && (name === "task_action" || name === "task_start_scheduled_now")) {
           if (name === "task_start_scheduled_now" && window.failStartScheduled) {
@@ -1927,10 +1941,13 @@ try {
   await nativePosition(160000);
   await page.waitForSelector(`${skipNotice} [role="timer"]`, { visible: true });
   assert.equal(await page.$eval(`${skipNotice} [role="timer"]`, timer => timer.textContent), "5 秒");
-  const skipButtonRects = await page.$eval(skipNotice, panel => [...panel.querySelectorAll("button")].map(button => {
-    const rect = button.getBoundingClientRect();
-    return { text: button.innerText, left: rect.left, right: rect.right, height: rect.height, innerWidth: window.innerWidth };
-  }));
+  const skipButtonRects = await page.$eval(skipNotice, async panel => {
+    await Promise.all(panel.getAnimations().map(anim => anim.finished.catch(() => {})));
+    return [...panel.querySelectorAll("button")].map(button => {
+      const rect = button.getBoundingClientRect();
+      return { text: button.innerText, left: rect.left, right: rect.right, height: rect.height, innerWidth: window.innerWidth };
+    });
+  });
   assert(
     skipButtonRects.every(r => r.left >= 0 && r.right <= r.innerWidth && r.height >= 44),
     "Skip actions should be fully reachable at 320 CSS pixels: " + JSON.stringify(skipButtonRects),
@@ -3310,7 +3327,7 @@ try {
   await click("下载统计趋势");
   await has("近 7 天下载趋势");
   await has("文件类型分布");
-  assert(await page.$$eval(".schedChartSvg rect", els => els.length === 7), "Expected 7 SVG bars in 7-day trend chart");
+  assert(await page.$$eval(".schedChartSvg rect.schedBarRect", els => els.length === 7), "Expected 7 SVG bars in 7-day trend chart");
   assert(await page.$$eval(".schedBarTrack", els => els.length >= 1), "Expected type proportion bars");
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
   await settle();
@@ -3784,6 +3801,10 @@ try {
   await checkMobileUpgrades({ page, click, has });
   await checkMobileUiOverhaul({ page, click, has, out });
   await checkMobileRound3Showcase(page, "http://127.0.0.1:" + server.address().port, {
+    out,
+    showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
+  });
+  await checkMobileRound4Showcase(page, "http://127.0.0.1:" + server.address().port, {
     out,
     showcaseDir: process.env.MAOBU_SHOWCASE_DIR,
   });
