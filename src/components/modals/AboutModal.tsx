@@ -9,7 +9,7 @@ import { Modal } from "../common/Modal";
 
 const REPO_URL = "https://github.com/maobukeai/maobu-fetch";
 const RELEASES_URL = "https://github.com/maobukeai/maobu-fetch/releases";
-const FALLBACK_VERSION = "0.10.31";
+const FALLBACK_VERSION = "0.10.32";
 
 export interface AboutModalProps {
   settings: AppSettings;
