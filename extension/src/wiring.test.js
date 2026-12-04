@@ -70,7 +70,7 @@ test("wiring: selection.js 引用的元素 id 都存在于 selection.html", () =
 const BACKGROUND_HANDLED = [
   "media", "pair", "health", "send", "download-page-media", "probe", "send-magnet",
   "bypass", "sniffed-media", "sniff-toggle", "recent-tasks", "task-action", "sync-cookies",
-  "grab-page-resources",
+  "grab-page-resources", "focus-desktop",
 ];
 // content script 必须处理的消息类型（background 经 tabs.sendMessage 推送）。
 const CONTENT_HANDLED = ["show-overlay", "show-badge", "sniffed-media", "grab-page-resources"];
@@ -99,6 +99,7 @@ test("wiring: popup/content 内联发送的消息类型都有 background 接收�
   };
   const fromPopup = sentTypes(read("popup.js"), "call");
   const fromContent = sentTypes(read("content.js"), "sendMessageSafe");
+  assert.ok(fromPopup.has("focus-desktop"), "popup.js 应通过 call({ type: \"focus-desktop\" }) 唤起桌面端主窗口");
   for (const [source, types] of [["popup.js", fromPopup], ["content.js", fromContent]]) {
     for (const type of types) {
       assert.ok(known.has(type), `${source} 发送的 "${type}" 在 background.js 没有处理分支`);

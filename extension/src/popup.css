@@ -61,11 +61,12 @@ header {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
   height: 48px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--ext-border);
   background: var(--ext-card);
+  min-width: 0;
 }
 
 header img {
@@ -156,7 +157,7 @@ header i#status.unpaired::after {
 
 .top-bypass-btn {
   font-size: 11px;
-  padding: 4px 8px;
+  padding: 4px 7px;
   border-radius: 6px;
   background: var(--ext-accent-soft);
   color: var(--ext-accent);
@@ -183,6 +184,7 @@ header i#status.unpaired::after {
   color: var(--ext-warning-fg);
 }
 
+.focus-desktop-btn,
 .github-btn {
   display: inline-flex;
   align-items: center;
@@ -193,7 +195,23 @@ header i#status.unpaired::after {
   border-radius: 6px;
   color: var(--ext-muted);
   flex-shrink: 0;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.focus-desktop-btn {
+  border: 1px solid var(--ext-border);
+  background: var(--ext-control);
+}
+
+.focus-desktop-btn:hover:not(:disabled) {
+  color: var(--ext-accent);
+  border-color: var(--ext-accent-border);
+  background: var(--ext-accent-soft);
+}
+
+.focus-desktop-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .github-btn:hover {
@@ -899,9 +917,25 @@ section {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ext-muted);
+}
+
+.diag-header > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diag-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .diag-header button {
@@ -910,12 +944,25 @@ section {
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--ext-accent-soft);
+  border: 1px solid transparent;
   font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 
-.diag-header button:hover {
+.diag-header button.diag-resend {
+  border-color: var(--ext-accent-border);
+}
+
+.diag-header button:hover:not(:disabled) {
   background: var(--ext-accent-solid);
+  border-color: var(--ext-accent-solid);
   color: #ffffff;
+}
+
+.diag-header button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .diag-summary {

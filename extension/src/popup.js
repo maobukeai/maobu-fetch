@@ -4,6 +4,43 @@ import { describeIgnoredReason, shortReasonLabel } from "./reasons.js";
 import { matchMediaDomain } from "./domains.js";
 import { isCurlCommand, parseExtensionCurl } from "./curl-extract.js";
 
+// ---- 放行历史批量补发纯函数（供 popup 与单元测试共用） ----
+export function isResendableIgnoredEntry(entry) {
+  return /^https?:\/\//i.test(String(entry?.url || "").trim());
+}
+
+export function collectResendableIgnoredEntries(entries, limit = 10) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const maxItems = Math.max(0, Number(limit) || 0);
+  const visible = maxItems > 0 ? entries.slice(-maxItems).reverse() : [];
+  return visible.filter(isResendableIgnoredEntry);
+}
+
+export function buildIgnoredSendPayload(entry, tabId) {
+  const url = String(entry?.url || "").trim();
+  const referrer = String(entry?.referrer || "").trim();
+  return {
+    type: "send",
+    url,
+    fileName: entry?.filename || undefined,
+    tabId: Number.isInteger(tabId) ? tabId : undefined,
+    extra: referrer ? { headers: { Referer: referrer } } : undefined,
+  };
+}
+
+export async function resendIgnoredEntries(entries, sendCall, tabId) {
+  const valid = Array.isArray(entries) ? entries.filter(isResendableIgnoredEntry) : [];
+  let sent = 0;
+  let failed = 0;
+  for (const entry of valid) {
+    const response = await sendCall(buildIgnoredSendPayload(entry, tabId));
+    if (response?.ok) sent += 1;
+    else failed += 1;
+  }
+  return { sent, failed, total: valid.length };
+}
+
+async function initPopup() {
 const $ = (id) => document.getElementById(id);
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [null]);
 const currentTabUrl = tab?.url || "";
@@ -110,6 +147,24 @@ const openGithubEl = $("openGithub");
 if (openGithubEl) {
   openGithubEl.onclick = () => {
     chrome.tabs.create({ url: "https://github.com/maobukeai/maobu-fetch" });
+  };
+}
+const focusDesktopEl = $("focusDesktop");
+if (focusDesktopEl) {
+  focusDesktopEl.onclick = async () => {
+    if (focusDesktopEl.disabled) return;
+    focusDesktopEl.disabled = true;
+    try {
+      message("正在唤起猫步下载器…");
+      const response = await call({ type: "focus-desktop" });
+      if (response?.ok) {
+        message("已唤起猫步下载器主界面");
+      } else {
+        message(`唤起失败：${response?.error || "桌面端离线或未配对"}`, true);
+      }
+    } finally {
+      focusDesktopEl.disabled = false;
+    }
   };
 }
 const refreshEl = $("refresh");
@@ -850,6 +905,31 @@ function formatClock(timestamp) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+let latestResendableIgnored = [];
+const resendAllIgnoredEl = $("resendAllIgnored");
+
+async function resendAllIgnoredBatch(buttonEl, entries) {
+  if (!entries.length || buttonEl?.disabled) return;
+  if (buttonEl) buttonEl.disabled = true;
+  try {
+    message(`正在补发 ${entries.length} 条下载…`);
+    const { sent, failed } = await resendIgnoredEntries(entries, call, tab?.id);
+    if (failed === 0) {
+      message(`已补发 ${sent} 条下载到猫步下载器`);
+    } else if (sent > 0) {
+      message(`已补发 ${sent} 条下载到猫步下载器（${failed} 条失败）`, false);
+    } else {
+      message(`补发失败（${failed} 条未送达，请检查桌面端连接）`, true);
+    }
+  } finally {
+    if (buttonEl) buttonEl.disabled = false;
+  }
+}
+
+if (resendAllIgnoredEl) {
+  resendAllIgnoredEl.onclick = () => void resendAllIgnoredBatch(resendAllIgnoredEl, latestResendableIgnored);
+}
+
 async function renderDiag() {
   const diagBox = $("diagBox");
   const listEl = $("ignoredList");
@@ -860,6 +940,8 @@ async function renderDiag() {
     : (data.lastIgnored ? [data.lastIgnored] : []);
   if (!entries.length) {
     diagBox.classList.add("hidden");
+    latestResendableIgnored = [];
+    if (resendAllIgnoredEl) resendAllIgnoredEl.classList.add("hidden");
     return;
   }
   diagBox.classList.remove("hidden");
@@ -876,8 +958,14 @@ async function renderDiag() {
     const rest = counts.size - parts.length;
     summaryEl.textContent = `原因分布：${parts.join(" · ")}${rest > 0 ? ` · 另 ${rest} 种` : ""}`;
   }
+  const visibleIgnored = entries.slice(-10).reverse();
+  latestResendableIgnored = collectResendableIgnoredEntries(entries, 10);
+  if (resendAllIgnoredEl) {
+    resendAllIgnoredEl.classList.toggle("hidden", latestResendableIgnored.length < 2);
+    resendAllIgnoredEl.title = `将列表中的 ${latestResendableIgnored.length} 条有效下载全部补发到猫步下载器`;
+  }
   listEl.innerHTML = "";
-  for (const entry of entries.slice(-10).reverse()) {
+  for (const entry of visibleIgnored) {
     const row = document.createElement("div");
     row.className = "ignored-item";
     const info = document.createElement("div");
@@ -890,7 +978,7 @@ async function renderDiag() {
     meta.textContent = `${describeIgnoredReason(entry.reason, data.minSizeMb)} · ${sizeText}${formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""}`;
     info.append(name, meta);
     row.append(info);
-    if (/^https?:/i.test(entry.url || "")) {
+    if (isResendableIgnoredEntry(entry)) {
       const resend = document.createElement("button");
       resend.textContent = "猫步下载";
       resend.title = "把这条下载改用猫步下载器重新下载";
@@ -1200,3 +1288,9 @@ void pollTasks();
 setInterval(() => {
   if (document.visibilityState === "visible") void renderSniffer().catch(() => {});
 }, 2000);
+}
+
+// 仅在真实扩展弹窗 DOM 环境初始化；Node 测试环境只导入纯函数。
+if (typeof document !== "undefined" && typeof chrome !== "undefined" && document.getElementById("url")) {
+  void initPopup();
+}

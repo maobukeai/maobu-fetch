@@ -37,19 +37,23 @@ p {
   flex-shrink: 0;
   color: var(--ext-muted);
   font-size: 12px;
+  line-height: 1.45;
+  border-radius: 5px;
 }
 
 #origin {
   max-height: 34px;
   overflow: auto;
   flex-shrink: 0;
+  color: var(--ext-text);
   font-weight: 600;
   font-family: var(--ext-mono);
   font-size: 11.5px;
-  padding: 4px 8px;
+  padding: 5px 9px;
   border-radius: 6px;
   background: var(--ext-card);
-  border: 1px solid var(--ext-border);
+  border: 1px solid var(--ext-border-strong);
+  box-shadow: var(--ext-card-highlight);
 }
 
 ul {
@@ -60,17 +64,23 @@ ul {
   overflow: auto;
   border-radius: 8px;
   background: var(--ext-card);
-  border: 1px solid var(--ext-border);
-  box-shadow: var(--ext-shadow);
+  color: var(--ext-text);
+  border: 1px solid var(--ext-border-strong);
+  box-shadow: var(--ext-card-highlight), var(--ext-shadow);
   font-size: 12px;
+  line-height: 1.55;
+}
+
+ul li + li {
+  margin-top: 3px;
 }
 
 #status {
-  color: var(--ext-subtle);
+  color: var(--ext-muted);
   max-height: 32px;
   overflow: auto;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .actions {
@@ -82,8 +92,8 @@ ul {
 }
 
 button {
-  min-height: 30px;
-  padding: 4px 14px;
+  min-height: 32px;
+  padding: 5px 14px;
   border: 1px solid var(--ext-border-strong);
   border-radius: 7px;
   background: var(--ext-control);
@@ -91,32 +101,55 @@ button {
   font: inherit;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
 button:hover:not(:disabled) {
   background: var(--ext-hover);
+  border-color: var(--ext-accent-border);
+}
+
+button:active:not(:disabled) {
+  background: var(--ext-selected);
 }
 
 #accept {
-  background: var(--ext-accent);
+  background: var(--ext-accent-solid);
   color: #ffffff;
-  border-color: var(--ext-accent);
+  border-color: var(--ext-accent-solid);
   font-weight: 600;
 }
 
 #accept:hover:not(:disabled) {
-  background: var(--ext-accent-hover);
-  border-color: var(--ext-accent-hover);
+  background: var(--ext-accent-solid-hover);
+  border-color: var(--ext-accent-solid-hover);
+}
+
+#accept:active:not(:disabled) {
+  background: var(--ext-accent-solid);
 }
 
 :focus-visible {
   outline: 2px solid var(--ext-accent);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ext-focus-ring);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--ext-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ext-focus-ring);
+}
+
+#accept:focus-visible {
+  outline: 2px solid var(--ext-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ext-focus-ring);
 }
 
 button:disabled {
   opacity: 0.5;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 @media (forced-colors: active) {
@@ -124,6 +157,10 @@ button:disabled {
   ul, #origin { background: Canvas; border-color: CanvasText; box-shadow: none; }
   button { border-color: ButtonText; background: ButtonFace; color: ButtonText; }
   #accept { background: Highlight; color: HighlightText; border-color: Highlight; }
+  :focus-visible, button:focus-visible, #accept:focus-visible {
+    outline: 2px solid Highlight;
+    box-shadow: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

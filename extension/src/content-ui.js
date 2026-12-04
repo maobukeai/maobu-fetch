@@ -8,9 +8,9 @@
 //   4. FAB 右键菜单（复制链接/画质/隐藏）
 //
 // 只定义 window.MaobuUi 工厂函数，不注册全局监听，可安全重复注入。
-// 使用 inline style 注入，避免触发页面 CSP。
+// 使用 Shadow DOM 隔离宿主页面样式，并用 inline style 注入避免触发页面 CSP。
 (() => {
-  const FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
+  const FONT_STACK = "'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
   const truncate = (value, max) => {
     const text = String(value || "");
     return text.length > max ? text.slice(0, max - 1) + "…" : text;
@@ -19,6 +19,115 @@
   const prefersDark = () => {
     try { return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches); } catch { return false; }
   };
+
+  const prefersReducedMotion = () => {
+    try { return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches); } catch { return false; }
+  };
+
+  function overlayTheme(dark) {
+    return dark
+      ? {
+        background: "rgba(27, 32, 40, 0.96)",
+        border: "1px solid rgba(226, 232, 240, 0.18)",
+        shadow: "0 12px 28px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.25)",
+        text: "#f1f5f9",
+        muted: "#cbd5e1",
+        bar: "rgba(226, 232, 240, 0.16)",
+        barFill: "#60a5fa",
+        buttonBorder: "1px solid rgba(226, 232, 240, 0.24)",
+        buttonBg: "rgba(255, 255, 255, 0.08)",
+        buttonHoverBg: "rgba(255, 255, 255, 0.15)",
+        primaryBorder: "1px solid #3b82f6",
+        primaryBg: "#2563eb",
+        primaryHoverBg: "#3b82f6",
+        primaryText: "#ffffff",
+        focusOutline: "2px solid #60a5fa",
+        focusShadow: "0 0 0 3px rgba(96, 165, 250, 0.34)",
+        menuHoverBg: "rgba(255, 255, 255, 0.11)",
+        success: "#4ade80",
+        error: "#f87171",
+        info: "#60a5fa",
+        errorBg: "rgba(69, 18, 22, 0.96)",
+        errorBorder: "1px solid rgba(248, 113, 113, 0.42)",
+      }
+      : {
+        background: "rgba(255, 255, 255, 0.96)",
+        border: "1px solid rgba(15, 23, 42, 0.16)",
+        shadow: "0 10px 26px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06)",
+        text: "#1e293b",
+        muted: "#475569",
+        bar: "rgba(15, 23, 42, 0.10)",
+        barFill: "#2563eb",
+        buttonBorder: "1px solid rgba(15, 23, 42, 0.22)",
+        buttonBg: "rgba(15, 23, 42, 0.04)",
+        buttonHoverBg: "rgba(15, 23, 42, 0.09)",
+        primaryBorder: "1px solid #2563eb",
+        primaryBg: "#2563eb",
+        primaryHoverBg: "#1d4ed8",
+        primaryText: "#ffffff",
+        focusOutline: "2px solid #2563eb",
+        focusShadow: "0 0 0 3px rgba(37, 99, 235, 0.28)",
+        menuHoverBg: "rgba(15, 23, 42, 0.06)",
+        success: "#15803d",
+        error: "#dc2626",
+        info: "#2563eb",
+        errorBg: "rgba(254, 242, 242, 0.98)",
+        errorBorder: "1px solid rgba(220, 38, 38, 0.36)",
+      };
+  }
+
+  function createShadowSurface(id, hostStyle, cardStyle) {
+    const host = document.createElement("div");
+    host.id = id;
+    host.setAttribute("data-maobu", "1");
+    Object.assign(host.style, {
+      position: "fixed",
+      zIndex: "2147483647",
+      display: "block",
+      margin: "0",
+      padding: "0",
+      border: "0",
+      background: "transparent",
+      ...hostStyle,
+    });
+    let root = host;
+    if (typeof host.attachShadow === "function") {
+      try {
+        root = host.attachShadow({ mode: "open" });
+      } catch {
+        root = host;
+      }
+    }
+    const card = document.createElement("div");
+    card.style.all = "initial";
+    Object.assign(card.style, {
+      boxSizing: "border-box",
+      fontFamily: FONT_STACK,
+      fontSize: "12px",
+      lineHeight: "1.45",
+      fontVariantNumeric: "tabular-nums",
+      ...cardStyle,
+    });
+    root.appendChild(card);
+    return { host, root, card };
+  }
+
+  function applyFocusRing(el, theme) {
+    el.addEventListener("focus", () => {
+      let showRing = true;
+      try { showRing = el.matches(":focus-visible"); } catch {}
+      if (showRing) {
+        el.style.outline = theme.focusOutline;
+        el.style.outlineOffset = "2px";
+        el.style.boxShadow = theme.focusShadow;
+      }
+    });
+    el.addEventListener("blur", () => {
+      el.style.outline = "none";
+      el.style.outlineOffset = "";
+      el.style.boxShadow = "";
+    });
+  }
 
   function formatSize(bytes) {
     const value = Number(bytes || 0);
@@ -64,32 +173,39 @@
   function showBadge(kind, text, options = {}) {
     if (badgeElement) badgeElement.remove();
     clearTimeout(badgeTimer);
-    const badge = document.createElement("div");
-    badge.id = "maobu-fetch-badge";
+    const theme = overlayTheme(prefersDark());
+    const reduced = prefersReducedMotion();
     const isError = kind === "error";
     const icon = kind === "added" ? "✓" : isError ? "✕" : "⬇";
-    Object.assign(badge.style, {
-      position: "fixed", top: "16px", right: "16px", zIndex: "2147483647",
-      maxWidth: "320px", padding: "10px 14px", borderRadius: "10px",
-      background: isError ? "rgba(64, 20, 22, 0.94)" : "rgba(29, 29, 31, 0.92)",
-      color: "#f5f5f7", border: "1px solid rgba(255, 255, 255, 0.16)",
-      boxShadow: "0 8px 24px rgba(0, 0, 0, 0.3)",
-      fontFamily: FONT_STACK, fontSize: "12px", lineHeight: "1.5",
-      display: "flex", flexDirection: "column", gap: "4px",
-      transition: "opacity 0.2s, transform 0.2s", opacity: "0", transform: "translateY(-6px)",
-    });
+    const { host: badge, card } = createShadowSurface(
+      "maobu-fetch-badge",
+      { top: "16px", right: "16px", zIndex: "2147483647" },
+      {
+        maxWidth: "320px", padding: "10px 14px", borderRadius: "9px",
+        background: isError ? theme.errorBg : theme.background,
+        color: theme.text, border: isError ? theme.errorBorder : theme.border,
+        boxShadow: theme.shadow,
+        display: "flex", flexDirection: "column", gap: "6px",
+        transition: reduced ? "none" : "opacity 0.18s ease, transform 0.18s ease",
+        opacity: reduced ? "1" : "0",
+        transform: reduced ? "none" : "translateY(-6px)",
+      },
+    );
+    card.setAttribute("role", isError ? "alert" : "status");
     const contentRow = document.createElement("div");
     contentRow.style.display = "flex";
     contentRow.style.gap = "8px";
     contentRow.style.alignItems = "flex-start";
     const iconEl = document.createElement("span");
     iconEl.textContent = icon;
-    iconEl.style.color = kind === "added" ? "#6fd18b" : isError ? "#ff8a8a" : "#8fc7ff";
+    iconEl.style.color = kind === "added" ? theme.success : isError ? theme.error : theme.info;
     iconEl.style.fontWeight = "600";
+    iconEl.style.flexShrink = "0";
     const textEl = document.createElement("span");
     textEl.textContent = text;
+    textEl.style.color = theme.text;
     contentRow.append(iconEl, textEl);
-    badge.appendChild(contentRow);
+    card.appendChild(contentRow);
 
     // 可选操作按钮（如接管成功后的"撤销"），最多 2 个。
     const actions = Array.isArray(options.actions) ? options.actions.slice(0, 2) : [];
@@ -100,12 +216,17 @@
       row.style.gap = "6px";
       for (const action of actions) {
         const btn = document.createElement("button");
+        btn.type = "button";
         btn.textContent = action.label || "确定";
         Object.assign(btn.style, {
-          padding: "2px 10px", borderRadius: "6px", fontSize: "11px", cursor: "pointer",
-          border: "1px solid rgba(255, 255, 255, 0.28)", background: "rgba(255, 255, 255, 0.1)",
-          color: "#f5f5f7", fontFamily: FONT_STACK,
+          padding: "3px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: "500",
+          cursor: "pointer", border: theme.buttonBorder, background: theme.buttonBg,
+          color: theme.text, fontFamily: FONT_STACK, outline: "none",
+          transition: reduced ? "none" : "background-color 0.14s ease",
         });
+        btn.onmouseenter = () => { btn.style.background = theme.buttonHoverBg; };
+        btn.onmouseleave = () => { btn.style.background = theme.buttonBg; };
+        applyFocusRing(btn, theme);
         btn.onclick = (event) => {
           event.stopPropagation();
           btn.disabled = true;
@@ -113,28 +234,35 @@
         };
         row.appendChild(btn);
       }
-      badge.appendChild(row);
+      card.appendChild(row);
     }
 
     (document.body || document.documentElement).appendChild(badge);
     badgeElement = badge;
     // 新徽章出现时，把已打开的轻提示挤到徽章下方。
     if (followupElement) followupElement.style.top = followupTopPx();
-    requestAnimationFrame(() => {
-      badge.style.opacity = "1";
-      badge.style.transform = "translateY(0)";
-    });
+    if (!reduced) {
+      requestAnimationFrame(() => {
+        card.style.opacity = "1";
+        card.style.transform = "translateY(0)";
+      });
+    }
     const duration = isError ? 5000 : actions.length ? 6500 : 3000;
+    const removeBadge = () => {
+      badge.remove();
+      if (badgeElement === badge) {
+        badgeElement = null;
+        // 徽章消失后轻提示回到顶部默认位置。
+        if (followupElement) followupElement.style.top = "16px";
+      }
+    };
     badgeTimer = setTimeout(() => {
-      badge.style.opacity = "0";
-      setTimeout(() => {
-        badge.remove();
-        if (badgeElement === badge) {
-          badgeElement = null;
-          // 徽章消失后轻提示回到顶部默认位置。
-          if (followupElement) followupElement.style.top = "16px";
-        }
-      }, 220);
+      if (reduced) {
+        removeBadge();
+        return;
+      }
+      card.style.opacity = "0";
+      setTimeout(removeBadge, 200);
     }, duration);
   }
 
@@ -147,32 +275,42 @@
   function showFollowup({ text, confirmLabel = "记住", dismissLabel = "不了", ms = 8000, onConfirm, onDismiss }) {
     if (followupElement) followupElement.remove();
     clearTimeout(followupTimer);
-    const chip = document.createElement("div");
-    chip.id = "maobu-fetch-followup";
-    Object.assign(chip.style, {
-      position: "fixed", top: followupTopPx(), right: "16px", zIndex: "2147483646",
-      maxWidth: "330px", padding: "10px 14px", borderRadius: "10px",
-      background: "rgba(29, 29, 31, 0.92)", color: "#f5f5f7",
-      border: "1px solid rgba(255, 255, 255, 0.16)",
-      boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
-      fontFamily: FONT_STACK, fontSize: "12px", lineHeight: "1.5",
-      display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap",
-      transition: "opacity 0.2s, transform 0.2s", opacity: "0", transform: "translateY(-6px)",
-    });
+    const theme = overlayTheme(prefersDark());
+    const reduced = prefersReducedMotion();
+    const { host: chip, card } = createShadowSurface(
+      "maobu-fetch-followup",
+      { top: followupTopPx(), right: "16px", zIndex: "2147483646" },
+      {
+        maxWidth: "330px", padding: "10px 14px", borderRadius: "9px",
+        background: theme.background, color: theme.text,
+        border: theme.border, boxShadow: theme.shadow,
+        display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap",
+        transition: reduced ? "none" : "opacity 0.18s ease, transform 0.18s ease",
+        opacity: reduced ? "1" : "0",
+        transform: reduced ? "none" : "translateY(-6px)",
+      },
+    );
+    card.setAttribute("role", "status");
     const label = document.createElement("span");
     label.textContent = text;
     label.style.flex = "1 1 auto";
-    chip.appendChild(label);
-    const makeChipButton = (text, primary) => {
+    label.style.color = theme.text;
+    card.appendChild(label);
+    const makeChipButton = (btnText, primary) => {
       const btn = document.createElement("button");
-      btn.textContent = text;
+      btn.type = "button";
+      btn.textContent = btnText;
       Object.assign(btn.style, {
-        padding: "2px 10px", borderRadius: "6px", fontSize: "11px", cursor: "pointer",
-        fontFamily: FONT_STACK,
-        border: primary ? "1px solid rgba(10, 132, 255, 0.6)" : "1px solid rgba(255, 255, 255, 0.28)",
-        background: primary ? "rgba(10, 132, 255, 0.25)" : "rgba(255, 255, 255, 0.08)",
-        color: "#f5f5f7",
+        padding: "3px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: primary ? "600" : "500",
+        cursor: "pointer", fontFamily: FONT_STACK, outline: "none",
+        border: primary ? theme.primaryBorder : theme.buttonBorder,
+        background: primary ? theme.primaryBg : theme.buttonBg,
+        color: primary ? theme.primaryText : theme.text,
+        transition: reduced ? "none" : "background-color 0.14s ease",
       });
+      btn.onmouseenter = () => { btn.style.background = primary ? theme.primaryHoverBg : theme.buttonHoverBg; };
+      btn.onmouseleave = () => { btn.style.background = primary ? theme.primaryBg : theme.buttonBg; };
+      applyFocusRing(btn, theme);
       return btn;
     };
     const confirmBtn = makeChipButton(confirmLabel, true);
@@ -184,20 +322,23 @@
     };
     confirmBtn.onclick = () => { close(); onConfirm?.(); };
     dismissBtn.onclick = () => { close(); onDismiss?.(); };
-    chip.append(confirmBtn, dismissBtn);
+    card.append(confirmBtn, dismissBtn);
     (document.body || document.documentElement).appendChild(chip);
     followupElement = chip;
-    requestAnimationFrame(() => {
-      chip.style.opacity = "1";
-      chip.style.transform = "translateY(0)";
-    });
+    if (!reduced) {
+      requestAnimationFrame(() => {
+        card.style.opacity = "1";
+        card.style.transform = "translateY(0)";
+      });
+    }
     followupTimer = setTimeout(close, ms);
   }
 
   // ==================== FAB 右键菜单 ====================
   let menuElement = null;
   const onMenuOutside = (event) => {
-    if (menuElement && !menuElement.contains(event.target)) closeFabMenu();
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    if (menuElement && !menuElement.contains(event.target) && !path.includes(menuElement)) closeFabMenu();
   };
   const onMenuKey = (event) => {
     if (event.key === "Escape") closeFabMenu();
@@ -209,45 +350,53 @@
       document.removeEventListener("keydown", onMenuKey, true);
     } catch {}
   }
-  /// 在锚点元素上方弹出深色菜单。items：[{label, value, checked?}]；
+  /// 在锚点元素上方弹出深浅色自适应菜单。items：[{label, value, checked?}]；
   /// 选中后回调 onPick(value) 并自动关闭。点击外部 / Esc 关闭。
   function showFabMenu(anchor, items, onPick) {
     closeFabMenu();
     const list = (Array.isArray(items) ? items : []).slice(0, 8);
     if (!list.length) return;
-    const menu = document.createElement("div");
-    menu.id = "maobu-fetch-fab-menu";
-    Object.assign(menu.style, {
-      position: "fixed", zIndex: "2147483647", minWidth: "180px",
-      padding: "5px", borderRadius: "10px",
-      background: "rgba(29, 29, 31, 0.96)", color: "#f5f5f7",
-      border: "1px solid rgba(255, 255, 255, 0.16)",
-      boxShadow: "0 10px 30px rgba(0, 0, 0, 0.35)",
-      fontFamily: FONT_STACK, fontSize: "12px", lineHeight: "1.4",
-      display: "flex", flexDirection: "column", gap: "1px",
-    });
+    const theme = overlayTheme(prefersDark());
+    const reduced = prefersReducedMotion();
     let anchorRect = { right: 18, top: 0 };
     try { anchorRect = anchor.getBoundingClientRect(); } catch {}
-    menu.style.right = `${Math.max(8, Math.round(window.innerWidth - anchorRect.right))}px`;
+    const rightPx = `${Math.max(8, Math.round(window.innerWidth - anchorRect.right))}px`;
     const above = window.innerHeight - anchorRect.top + 8;
-    menu.style.bottom = `${Math.max(8, Math.round(above))}px`;
+    const bottomPx = `${Math.max(8, Math.round(above))}px`;
+    const { host: menu, card } = createShadowSurface(
+      "maobu-fetch-fab-menu",
+      { right: rightPx, bottom: bottomPx, zIndex: "2147483647" },
+      {
+        minWidth: "184px", padding: "5px", borderRadius: "9px",
+        background: theme.background, color: theme.text,
+        border: theme.border, boxShadow: theme.shadow,
+        backdropFilter: "blur(12px) saturate(160%)",
+        webkitBackdropFilter: "blur(12px) saturate(160%)",
+        display: "flex", flexDirection: "column", gap: "2px",
+      },
+    );
+    card.setAttribute("role", "menu");
     for (const item of list) {
       const row = document.createElement("div");
       row.setAttribute("role", "menuitem");
       row.setAttribute("tabindex", "0");
       Object.assign(row.style, {
         display: "flex", alignItems: "center", justifyContent: "space-between",
-        gap: "12px", padding: "6px 10px", borderRadius: "7px", cursor: "pointer",
+        gap: "12px", padding: "6px 10px", borderRadius: "6px", cursor: "pointer",
+        color: theme.text, outline: "none",
+        transition: reduced ? "none" : "background-color 0.12s ease",
       });
-      row.onmouseenter = () => { row.style.background = "rgba(255, 255, 255, 0.1)"; };
+      row.onmouseenter = () => { row.style.background = theme.menuHoverBg; };
       row.onmouseleave = () => { row.style.background = "transparent"; };
+      applyFocusRing(row, theme);
       const label = document.createElement("span");
       label.textContent = item.label || "";
       row.appendChild(label);
       if (item.checked) {
         const mark = document.createElement("span");
         mark.textContent = "✓";
-        mark.style.color = "#6fd18b";
+        mark.style.color = theme.success;
+        mark.style.fontWeight = "600";
         row.appendChild(mark);
       }
       const pick = () => { closeFabMenu(); onPick?.(item.value); };
@@ -255,7 +404,7 @@
       row.onkeydown = (event) => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); }
       };
-      menu.appendChild(row);
+      card.appendChild(row);
     }
     (document.body || document.documentElement).appendChild(menu);
     menuElement = menu;
@@ -276,46 +425,35 @@
   const LEARN_THRESHOLD = 3;
   let overlayState = null;
 
-  function overlayTheme(dark) {
-    return dark
-      ? {
-        background: "rgba(28, 28, 30, 0.92)", border: "1px solid rgba(255, 255, 255, 0.14)",
-        text: "#f5f5f7", muted: "#a1a1a6", bar: "rgba(255, 255, 255, 0.12)",
-        buttonBorder: "1px solid rgba(255, 255, 255, 0.24)",
-        buttonBg: "rgba(255, 255, 255, 0.08)",
-        primaryText: "#6fb7ff",
-      }
-      : {
-        background: "rgba(246, 246, 248, 0.9)", border: "1px solid rgba(255, 255, 255, 0.6)",
-        text: "#1d1d1f", muted: "#6e6e73", bar: "rgba(0, 0, 0, 0.08)",
-        buttonBorder: "1px solid rgba(0, 0, 0, 0.12)",
-        buttonBg: "rgba(0, 0, 0, 0.05)",
-        primaryText: "#0066cc",
-      };
-  }
-
   function createOverlayElement(mode, meta) {
     const dark = prefersDark();
     const theme = overlayTheme(dark);
-    const overlay = document.createElement("div");
-    overlay.id = "maobu-fetch-takeover-overlay";
-    overlay.setAttribute("data-maobu", "1");
-    Object.assign(overlay.style, {
-      position: "fixed", top: "16px", right: "16px", zIndex: "2147483647",
-      maxWidth: "320px", minWidth: "250px", padding: "12px 14px", borderRadius: "10px",
-      background: theme.background,
-      backdropFilter: "blur(12px) saturate(180%)",
-      webkitBackdropFilter: "blur(12px) saturate(180%)",
-      border: theme.border,
-      boxShadow: "0 10px 30px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05)",
-      color: theme.text, fontFamily: FONT_STACK, fontSize: "12px", lineHeight: "1.4",
-      display: "flex", flexDirection: "column", gap: "8px",
-      transition: "opacity 0.2s, transform 0.2s", opacity: "0", transform: "translateY(-6px)",
-    });
-    requestAnimationFrame(() => {
-      overlay.style.opacity = "1";
-      overlay.style.transform = "translateY(0)";
-    });
+    const reduced = prefersReducedMotion();
+    const { host: overlay, root, card } = createShadowSurface(
+      "maobu-fetch-takeover-overlay",
+      { top: "16px", right: "16px", zIndex: "2147483647" },
+      {
+        maxWidth: "328px", minWidth: "256px", padding: "12px 14px", borderRadius: "9px",
+        background: theme.background,
+        backdropFilter: "blur(12px) saturate(160%)",
+        webkitBackdropFilter: "blur(12px) saturate(160%)",
+        border: theme.border,
+        boxShadow: theme.shadow,
+        color: theme.text,
+        display: "flex", flexDirection: "column", gap: "8px",
+        transition: reduced ? "none" : "opacity 0.18s ease, transform 0.18s ease",
+        opacity: reduced ? "1" : "0",
+        transform: reduced ? "none" : "translateY(-6px)",
+      },
+    );
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", mode === "ask" ? "下载接管确认" : "正在接管下载");
+    if (!reduced) {
+      requestAnimationFrame(() => {
+        card.style.opacity = "1";
+        card.style.transform = "translateY(0)";
+      });
+    }
 
     const title = document.createElement("div");
     title.textContent = mode === "ask" ? "用猫步下载器下载这个文件？" : "交给猫步下载器下载";
@@ -323,7 +461,7 @@
     const titleIcon = document.createElement("span");
     titleIcon.textContent = fileIconFromName(meta.fileName);
     title.prepend(titleIcon);
-    overlay.appendChild(title);
+    card.appendChild(title);
 
     const subtitle = document.createElement("div");
     subtitle.className = "maobu-subtitle";
@@ -331,25 +469,25 @@
       color: theme.muted, fontSize: "11px", overflow: "hidden",
       textOverflow: "ellipsis", whiteSpace: "nowrap",
     });
-    overlay.appendChild(subtitle);
+    card.appendChild(subtitle);
 
     // 倒计时进度条 + 实时秒数文本：让"还有多久自动开始/放行"可见。
     const countdown = document.createElement("div");
     countdown.className = "maobu-countdown";
     Object.assign(countdown.style, { color: theme.muted, fontSize: "11px", textAlign: "right" });
-    overlay.appendChild(countdown);
+    card.appendChild(countdown);
     const bar = document.createElement("div");
     bar.className = "maobu-bar";
     Object.assign(bar.style, {
-      height: "3px", borderRadius: "2px", background: theme.bar, overflow: "hidden",
+      height: "3px", borderRadius: "999px", background: theme.bar, overflow: "hidden",
     });
     const barFill = document.createElement("span");
     barFill.style.display = "block";
     barFill.style.height = "100%";
     barFill.style.width = "100%";
-    barFill.style.background = "#0a84ff";
+    barFill.style.background = theme.barFill;
     bar.appendChild(barFill);
-    overlay.appendChild(bar);
+    card.appendChild(bar);
 
     const buttonRow = document.createElement("div");
     buttonRow.style.display = "flex";
@@ -358,17 +496,20 @@
 
     const makeButton = (text, className, primary) => {
       const button = document.createElement("button");
+      button.type = "button";
       button.textContent = text;
       button.className = className;
       Object.assign(button.style, {
-        padding: "4px 12px", borderRadius: "6px", fontSize: "11px", fontWeight: "500",
-        cursor: "pointer", transition: "background-color 0.15s", fontFamily: FONT_STACK,
-        border: primary ? "1px solid rgba(10, 132, 255, 0.6)" : theme.buttonBorder,
-        background: primary ? "rgba(10, 132, 255, 0.12)" : theme.buttonBg,
+        padding: "5px 12px", borderRadius: "6px", fontSize: "11.5px", fontWeight: primary ? "600" : "500",
+        cursor: "pointer", fontFamily: FONT_STACK, outline: "none",
+        transition: reduced ? "none" : "background-color 0.14s ease, border-color 0.14s ease",
+        border: primary ? theme.primaryBorder : theme.buttonBorder,
+        background: primary ? theme.primaryBg : theme.buttonBg,
         color: primary ? theme.primaryText : theme.text,
       });
-      button.onmouseenter = () => { button.style.background = primary ? "rgba(10, 132, 255, 0.22)" : "rgba(127, 127, 127, 0.18)"; };
-      button.onmouseleave = () => { button.style.background = primary ? "rgba(10, 132, 255, 0.12)" : theme.buttonBg; };
+      button.onmouseenter = () => { button.style.background = primary ? theme.primaryHoverBg : theme.buttonHoverBg; };
+      button.onmouseleave = () => { button.style.background = primary ? theme.primaryBg : theme.buttonBg; };
+      applyFocusRing(button, theme);
       return button;
     };
 
@@ -381,22 +522,22 @@
       takeBtn.onclick = () => resolveOverlay(false, "user");
       buttonRow.appendChild(takeBtn);
     }
-    overlay.appendChild(buttonRow);
+    card.appendChild(buttonRow);
 
     // Esc = 本次由浏览器下载（键盘用户直觉操作）。
-    overlay.tabIndex = -1;
-    overlay.addEventListener("keydown", (event) => {
+    card.tabIndex = -1;
+    card.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         resolveOverlay(true, "user");
       }
     });
-    return overlay;
+    return { element: overlay, root };
   }
 
   function updateOverlaySubtitle() {
     if (!overlayState) return;
-    const subtitle = overlayState.element.querySelector(".maobu-subtitle");
+    const subtitle = overlayState.root.querySelector(".maobu-subtitle");
     if (!subtitle) return;
     const meta = overlayState;
     if (meta.count > 1) {
@@ -415,8 +556,9 @@
     const duration = state.mode === "ask" ? ASK_TIMEOUT_MS
       : Math.max(0, Number(state.delayMs ?? AUTO_TAKEOVER_MS) || AUTO_TAKEOVER_MS);
     const deadline = Date.now() + duration;
-    const label = state.element.querySelector(".maobu-countdown");
-    const barFill = state.element.querySelector(".maobu-bar > span");
+    const label = state.root.querySelector(".maobu-countdown");
+    const barFill = state.root.querySelector(".maobu-bar > span");
+    const reduced = prefersReducedMotion();
     const tick = () => {
       if (overlayState !== state) return;
       const remaining = Math.max(0, deadline - Date.now());
@@ -426,11 +568,15 @@
           ? `${seconds} 秒后由浏览器下载`
           : remaining === 0 ? "" : `${seconds} 秒后自动开始`;
       }
+      if (reduced && barFill && duration > 0) {
+        barFill.style.transition = "none";
+        barFill.style.width = `${Math.max(0, Math.min(100, Math.round((remaining / duration) * 100)))}%`;
+      }
       if (remaining <= 0) return;
     };
     tick();
     state.tickId = setInterval(tick, 250);
-    if (barFill && duration > 0) {
+    if (barFill && duration > 0 && !reduced) {
       barFill.style.transition = "none";
       barFill.style.width = "100%";
       void barFill.offsetWidth; // 强制 reflow，重启动画
@@ -481,6 +627,7 @@
       return;
     }
     const mode = message.mode === "ask" ? "ask" : "auto";
+    const { element, root } = createOverlayElement(mode, { fileName: message.fileName || "" });
     overlayState = {
       mode, count: 1,
       fileNames: [message.fileName || ""],
@@ -488,14 +635,15 @@
       sizeBytes: Number(message.sizeBytes || 0),
       delayMs: Number(message.delayMs ?? AUTO_TAKEOVER_MS),
       waiters: [sendResponse],
-      element: createOverlayElement(mode, { fileName: message.fileName || "" }),
+      element,
+      root,
       timeoutId: 0, tickId: 0,
     };
     (document.body || document.documentElement).appendChild(overlayState.element);
     updateOverlaySubtitle();
     startOverlayCountdown();
     // 默认焦点：auto → 绕过按钮（一键打断）；ask → 主按钮（回车即接管）。
-    const focusTarget = overlayState.element.querySelector(mode === "ask" ? ".maobu-take" : ".maobu-bypass");
+    const focusTarget = overlayState.root.querySelector(mode === "ask" ? ".maobu-take" : ".maobu-bypass");
     focusTarget?.focus({ preventScroll: true });
   }
 
@@ -548,6 +696,8 @@
     formatSize,
     fileIconFromName,
     prefersDark,
+    prefersReducedMotion,
+    overlayTheme,
     showBadge,
     showFollowup,
     showFabMenu,

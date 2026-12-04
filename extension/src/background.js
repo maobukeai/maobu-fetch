@@ -914,6 +914,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       return { ok: true };
     }
+    if (message.type === "focus-desktop") {
+      const focused = await focusDesktop();
+      return { ok: Boolean(focused), error: focused ? undefined : "桌面端离线或未配对" };
+    }
     return { ok: false, error: "未知请求" };
   })().then(respond).catch((error) => respond({ ok: false, error: error.message || String(error) }));
   return true;
