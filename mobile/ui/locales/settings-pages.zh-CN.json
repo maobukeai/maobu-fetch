@@ -254,5 +254,22 @@
   "clearAllShort": "清除全部",
   "customSpeedToggle": "自定义",
   "customTag": "自定义",
-  "cleanupSavedChars": "精简 {count} 字符"
+  "cleanupSavedChars": "精简 {count} 字符",
+  "startAllScheduled": "全部立即开始",
+  "startedAllScheduled": "已立即开始全部 {count} 项计划任务",
+  "startedScheduledPartial": "已开始 {started} 项计划任务，{failed} 项失败",
+  "trafficTotal": "累计流量",
+  "avgFileSize": "平均文件体积",
+  "statsOverview": "本地统计概览",
+  "copyStatsSummary": "复制统计摘要",
+  "statsSummaryCopied": "已复制下载统计摘要",
+  "statsSummaryTitle": "猫步下载器 · 本地下载统计",
+  "statsSummaryCompleted": "累计已完成：{count} 项",
+  "statsSummaryTotalVolume": "累计流量：{size}",
+  "statsSummaryAvgSize": "平均文件体积：{size}",
+  "statsSummaryWeek": "近 7 天：{count} 项 / {size}",
+  "statsSummaryTopTypes": "主要文件类型：{types}",
+  "statsSummaryTypeItem": "{label} {count} 项（{size}）",
+  "statsListSep": "、",
+  "statsChartDayAria": "{day}，{count} 项，{size}"
 }

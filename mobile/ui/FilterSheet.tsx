@@ -4,13 +4,28 @@ import type { SavedFilterView, Tag } from "./bridge";
 import { SegmentedSlider } from "./components/SegmentedSlider";
 import { bytes } from "./model";
 import { Sheet } from "./Sheet";
-import { countActiveFilters, DATE_RANGES, EMPTY_FILTER, hasDateFilter, hasInvertedDateRange, MIB, normalizeSavedFilter, sameFilter, SORTS,
-  TASK_STATUSES, toggleFilterValue, type MobileFilter, type TaskDateField } from "./task-filter-model";
+import { applySizePreset, countActiveFilters, DATE_RANGES, EMPTY_FILTER, hasDateFilter, hasInvertedDateRange,
+  isSizePresetSelected, isSmartPresetActive, MIB, MOBILE_SIZE_PRESETS, MOBILE_SMART_PRESETS, normalizeSavedFilter,
+  sameFilter, SORTS, TASK_STATUSES, toggleFilterValue, toggleSmartPreset,
+  type MobileFilter, type MobileSizePresetId, type MobileSmartPresetId, type TaskDateField } from "./task-filter-model";
 import { taskStatusLabel, useTaskText } from "./task-list-text";
 import { DATE_LABELS, DIRECTION_LABELS, SORT_LABELS, useWorkspaceText, workspaceSourceLabel } from "./workspace-text";
 
 const directions = ["default", "asc", "desc"] as const;
 const dateFieldLabels = { created_at: "dateAdded", completed_at: "dateCompleted" } as const;
+const smartPresetLabels: Record<MobileSmartPresetId, "smartPreset.today" | "smartPreset.large" | "smartPreset.attention" | "smartPreset.active"> = {
+  today: "smartPreset.today",
+  large: "smartPreset.large",
+  attention: "smartPreset.attention",
+  active: "smartPreset.active",
+};
+const sizePresetLabels: Record<MobileSizePresetId, "sizePreset.all" | "sizePreset.lt10m" | "sizePreset.10m100m" | "sizePreset.100m1g" | "sizePreset.ge1g"> = {
+  all: "sizePreset.all",
+  lt10m: "sizePreset.lt10m",
+  "10m-100m": "sizePreset.10m100m",
+  "100m-1g": "sizePreset.100m1g",
+  ge1g: "sizePreset.ge1g",
+};
 type FilterTab = "basic" | "advanced";
 
 function megabytesToBytes(value: number): number | null {
@@ -180,6 +195,19 @@ export function FilterSheet({
 
     {tab === "basic" && <>
       <section className="filterSection filterBlock">
+        <h3>{t("smartPresets")}</h3>
+        <div className="chipWrap" role="group" aria-label={t("smartPresets")}>
+          {MOBILE_SMART_PRESETS.map(preset => {
+            const active = isSmartPresetActive(filter, preset);
+            return <button key={preset.id} type="button" className={"chipBtn" + (active ? " active" : "")}
+              aria-pressed={active} onClick={() => onChange(toggleSmartPreset(filter, preset))}>
+              {t(smartPresetLabels[preset.id])}{active && <Check aria-hidden="true" />}
+            </button>;
+          })}
+        </div>
+      </section>
+
+      <section className="filterSection filterBlock">
         <h3>{t("savedViews")}</h3>
         {savedViews.length > 0 ? <div className="savedViewList">
           {savedViews.map(v => {
@@ -262,6 +290,15 @@ export function FilterSheet({
       </label>}
       <section className="filterSection">
         <h3>{t("fileSize")}</h3>
+        <div className="chipWrap" role="group" aria-label={t("sizePresets")}>
+          {MOBILE_SIZE_PRESETS.map(preset => {
+            const selected = isSizePresetSelected(filter, preset);
+            return <button key={preset.id} type="button" className={"chipBtn" + (selected ? " active" : "")}
+              aria-pressed={selected} onClick={() => onChange(applySizePreset(filter, preset))}>
+              {t(sizePresetLabels[preset.id])}
+            </button>;
+          })}
+        </div>
         <div className="sortGrid">
           <label className="field">{t("minSize")}
             <input inputMode="decimal" type="number" min={0} step="any" value={filter.sizeMin === null ? "" : filter.sizeMin / MIB}

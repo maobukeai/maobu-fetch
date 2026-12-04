@@ -1,7 +1,7 @@
 import { useSettingsPageText } from "./settings-sub-text";
 import { useMemo, useState } from "react";
-import { ArrowLeft, BarChart3, CalendarClock, Pause, Play } from "lucide-react";
-import { call, message, type DownloadTask } from "../bridge";
+import { ArrowLeft, BarChart3, CalendarClock, Copy, Pause, Play } from "lucide-react";
+import { call, copyToClipboard, message, type DownloadTask } from "../bridge";
 import { bytes, matchesFileType, taskName, type FileTypeTab } from "../model";
 import { SegmentedSlider } from "../components/SegmentedSlider";
 import { useMobileLocale } from "../locale";
@@ -83,6 +83,7 @@ export function ScheduleAndStatsPage({
   const [tab, setTab] = useState<TabKey>("schedule");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [busyId, setBusyId] = useState("");
+  const [copying, setCopying] = useState(false);
   const [error, setError] = useState("");
   const locale = useMobileLocale();
   const now = Date.now();
@@ -136,8 +137,12 @@ export function ScheduleAndStatsPage({
       .map(key => ({ key, ...buckets[key] }))
       .filter(row => row.count > 0);
     const totalCount = completed.length;
+    const avgBytes = totalCount > 0 ? Math.round(totalBytes / totalCount) : 0;
+    const topTypes = [...typeRows]
+      .sort((a, b) => b.bytes - a.bytes || b.count - a.count)
+      .slice(0, 3);
 
-    return { days, weekCount, weekBytes, totalCount, totalBytes, maxDayBytes, maxDayCount, useCountScale, typeRows };
+    return { days, weekCount, weekBytes, totalCount, totalBytes, avgBytes, maxDayBytes, maxDayCount, useCountScale, typeRows, topTypes };
   }, [tasks, now]);
 
   async function runAction(id: string, action: PlanAction) {
@@ -156,6 +161,68 @@ export function ScheduleAndStatsPage({
       setError(message(e));
     } finally {
       setBusyId("");
+    }
+  }
+
+  async function runStartAll() {
+    if (busyId || scheduledTasks.length < 2) return;
+    const targetIds = scheduledTasks.map(item => item.id);
+    setBusyId("__all__");
+    setError("");
+    let started = 0;
+    let failed = 0;
+    let lastErr = "";
+    try {
+      for (const id of targetIds) {
+        try {
+          await call("task_start_scheduled_now", { id });
+          started += 1;
+        } catch (e) {
+          failed += 1;
+          lastErr = message(e);
+        }
+      }
+      if (started > 0 && failed === 0) {
+        onNotify(text("startedAllScheduled", { count: started }));
+      } else if (started > 0 && failed > 0) {
+        onNotify(text("startedScheduledPartial", { started, failed }));
+        if (lastErr) setError(lastErr);
+      } else if (lastErr) {
+        setError(lastErr);
+      }
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function copyStatsSummary() {
+    if (copying) return;
+    setCopying(true);
+    setError("");
+    try {
+      const lines = [
+        text("statsSummaryTitle"),
+        text("statsSummaryCompleted", { count: stats.totalCount }),
+        text("statsSummaryTotalVolume", { size: bytes(stats.totalBytes) }),
+        text("statsSummaryAvgSize", { size: bytes(stats.avgBytes) }),
+        text("statsSummaryWeek", { count: stats.weekCount, size: bytes(stats.weekBytes) }),
+      ];
+      if (stats.topTypes.length > 0) {
+        const types = stats.topTypes
+          .map(row => text("statsSummaryTypeItem", {
+            label: text(TYPE_LABELS[row.key]),
+            count: row.count,
+            size: bytes(row.bytes),
+          }))
+          .join(text("statsListSep"));
+        lines.push(text("statsSummaryTopTypes", { types }));
+      }
+      await copyToClipboard(text("statsSummaryTitle"), lines.join("\n"));
+      onNotify(text("statsSummaryCopied"));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -199,8 +266,21 @@ export function ScheduleAndStatsPage({
         {tab === "schedule" && (
           <div className="subSectionCard schedSection" aria-label={text("scheduleQueue")}>
             <div className="schedSecHead">
-              <h3>{text("scheduleTasks")}</h3>
-              <small className="subHint num">{text("scheduleCount", { count: scheduledTasks.length })}</small>
+              <div className="schedSecTitle">
+                <h3>{text("scheduleTasks")}</h3>
+                <small className="subHint num">{text("scheduleCount", { count: scheduledTasks.length })}</small>
+              </div>
+              {scheduledTasks.length >= 2 && (
+                <button
+                  type="button"
+                  className="primary schedStartAllBtn"
+                  disabled={!!busyId}
+                  onClick={() => void runStartAll()}
+                >
+                  <Play size={12} aria-hidden="true" />
+                  {busyId === "__all__" ? text("scheduleBusy") : text("startAllScheduled")}
+                </button>
+              )}
             </div>
             {scheduledTasks.length > 0 ? (
               <div className="ruleList schedTimeline">
@@ -255,10 +335,27 @@ export function ScheduleAndStatsPage({
 
         {tab === "stats" && (
           <>
+            <div className="schedStatsHead">
+              <div className="schedSecTitle">
+                <h3>{text("statsOverview")}</h3>
+                <small className="subHint num">{text("completedWeek")} · {text("statCount", { count: stats.weekCount })}</small>
+              </div>
+              <button
+                type="button"
+                className="schedCopyBtn"
+                disabled={copying}
+                onClick={() => void copyStatsSummary()}
+              >
+                <Copy size={12} aria-hidden="true" />
+                {text("copyStatsSummary")}
+              </button>
+            </div>
+
             <div className="statsSummary schedKpiStrip" aria-label={text("weeklySummary")}>
-              <div className="statCard"><small>{text("completedWeek")}</small><strong className="num">{text("statCount", { count: stats.weekCount })}</strong></div>
-              <div className="statCard"><small>{text("trafficWeek")}</small><strong className="num">{bytes(stats.weekBytes)}</strong></div>
               <div className="statCard"><small>{text("completedTotal")}</small><strong className="num">{text("statCount", { count: stats.totalCount })}</strong></div>
+              <div className="statCard"><small>{text("trafficTotal")}</small><strong className="num">{bytes(stats.totalBytes)}</strong></div>
+              <div className="statCard"><small>{text("trafficWeek")}</small><strong className="num">{bytes(stats.weekBytes)}</strong></div>
+              <div className="statCard"><small>{text("avgFileSize")}</small><strong className="num">{bytes(stats.avgBytes)}</strong></div>
             </div>
 
             <div className="subSectionCard schedCard" aria-label={text("weeklyTrend")}>
@@ -289,7 +386,30 @@ export function ScheduleAndStatsPage({
                   const y = 80 - h;
                   const isSel = i === activeDayIdx && stats.weekCount > 0;
                   return (
-                    <g key={d.start} className={`schedBarHit${isSel ? " isSelected" : ""}`} onClick={() => setSelectedDay(i)}>
+                    <g
+                      key={d.start}
+                      className={`schedBarHit${isSel ? " isSelected" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSel}
+                      aria-label={text("statsChartDayAria", { day: d.label, count: d.count, size: bytes(d.bytes) })}
+                      onClick={() => setSelectedDay(i)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedDay(i);
+                        }
+                      }}
+                    >
+                      <rect
+                        className="schedBarBackdrop"
+                        x={x - 5}
+                        y="6"
+                        width="34"
+                        height="100"
+                        rx="8"
+                        opacity={isSel ? 1 : 0}
+                      />
                       <rect
                         className="schedBarRect"
                         x={x}
@@ -298,17 +418,19 @@ export function ScheduleAndStatsPage({
                         height={h}
                         rx="5"
                         fill={d.count > 0 ? (isSel ? "url(#schedBarActiveGrad)" : "var(--blue)") : "var(--soft)"}
-                        opacity={stats.weekCount > 0 && d.count > 0 && !isSel ? 0.42 : 1}
+                        stroke={isSel && d.count > 0 ? "var(--blue)" : "none"}
+                        strokeWidth={isSel && d.count > 0 ? "1.25" : "0"}
+                        opacity={stats.weekCount > 0 && d.count > 0 && !isSel ? 0.34 : 1}
                       />
                       {d.count > 0 && (
-                        <text x={x + 12} y={Math.max(12, y - 5)} textAnchor="middle"
-                          fontSize="9.5" fontWeight={isSel ? "700" : "500"}
+                        <text x={x + 12} y={Math.max(15, y - 5)} textAnchor="middle"
+                          fontSize="9.5" fontWeight={isSel ? "750" : "500"}
                           fill={isSel ? "var(--blue)" : "var(--muted)"}>{d.count}</text>
                       )}
                       <text x={x + 12} y="96" textAnchor="middle" fontSize="9.5"
-                        fontWeight={isSel ? "700" : "500"}
+                        fontWeight={isSel ? "750" : "500"}
                         fill={isSel ? "var(--ink)" : "var(--muted)"}>{d.label}</text>
-                      {isSel && <circle cx={x + 12} cy="104" r="2.2" fill="var(--blue)" />}
+                      {isSel && <circle cx={x + 12} cy="102.5" r="2.2" fill="var(--blue)" />}
                     </g>
                   );
                 })}

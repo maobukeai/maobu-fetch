@@ -298,5 +298,19 @@
   "batchTagConfirm": "Apply tag changes",
   "batchTagSaving": "Updating tags…",
   "batchTagsApplied": "Updated tags for {count} downloads",
-  "batchTagsUnchanged": "No tag changes to apply"
+  "batchTagsUnchanged": "No tag changes to apply",
+  "smartPresets": "Smart presets",
+  "smartPreset.today": "Today",
+  "smartPreset.large": "Large ≥100 MB",
+  "smartPreset.attention": "Needs attention",
+  "smartPreset.active": "Active transfers",
+  "sizePresets": "Quick size ranges",
+  "sizePreset.all": "Any",
+  "sizePreset.lt10m": "< 10 MB",
+  "sizePreset.10m100m": "10–100 MB",
+  "sizePreset.100m1g": "100 MB–1 GB",
+  "sizePreset.ge1g": "≥ 1 GB",
+  "taskRow.priorityHigh": "High",
+  "taskRow.priorityLow": "Low",
+  "taskRow.speedLimit": "Cap {limit}"
 }

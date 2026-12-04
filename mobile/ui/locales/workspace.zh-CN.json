@@ -298,5 +298,19 @@
   "batchTagConfirm": "应用标签更改",
   "batchTagSaving": "正在更新标签…",
   "batchTagsApplied": "已为 {count} 个任务更新标签",
-  "batchTagsUnchanged": "未修改任何标签"
+  "batchTagsUnchanged": "未修改任何标签",
+  "smartPresets": "智能快筛",
+  "smartPreset.today": "今日任务",
+  "smartPreset.large": "大文件 ≥100MB",
+  "smartPreset.attention": "异常待处理",
+  "smartPreset.active": "活跃传输中",
+  "sizePresets": "体积快捷区间",
+  "sizePreset.all": "不限",
+  "sizePreset.lt10m": "< 10 MB",
+  "sizePreset.10m100m": "10–100 MB",
+  "sizePreset.100m1g": "100 MB–1 GB",
+  "sizePreset.ge1g": "≥ 1 GB",
+  "taskRow.priorityHigh": "高优",
+  "taskRow.priorityLow": "低优",
+  "taskRow.speedLimit": "限 {limit}"
 }

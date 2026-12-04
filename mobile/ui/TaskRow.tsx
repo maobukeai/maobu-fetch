@@ -1,12 +1,49 @@
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
 import {
-  Check, CircleStop, ExternalLink, Eye, File, FileArchive, FileAudio, FileDown, FileImage,
-  FileVideo, LoaderCircle, MoreVertical, Network, Pause, Play, RotateCw,
+  ArrowDown, ArrowUp, Check, CircleStop, ExternalLink, Eye, File, FileArchive, FileAudio, FileDown, FileImage,
+  FileVideo, Gauge, LoaderCircle, MoreVertical, Network, Pause, Play, RotateCw,
 } from "lucide-react";
 import type { DownloadTask, Tag } from "./bridge";
 import { active, bytes, isBtMetadataFetching, previewKind, taskControl, type TaskControlAction } from "./model";
 import { taskControlLabel, taskPeerCount, taskSeedCount, taskStatusLabel, taskTitle, useTaskText } from "./task-list-text";
 import { singleTaskMediaFile, type TaskMediaFile } from "./task-media-file";
+import { useWorkspaceText } from "./workspace-text";
+
+const MICRO_BADGE_BASE: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 2,
+  padding: "0 5px",
+  borderRadius: 4,
+  fontSize: "9.5px",
+  fontWeight: 650,
+  lineHeight: "15px",
+  whiteSpace: "nowrap",
+  flexShrink: 0,
+};
+
+const MICRO_ICON_STYLE: CSSProperties = { width: 9, height: 9, flexShrink: 0 };
+
+function statusToneColor(task: DownloadTask): string | undefined {
+  if (task.bt_runtime?.seeding) return "var(--ok)";
+  switch (task.status) {
+    case "failed":
+    case "remote-changed":
+      return "var(--bad)";
+    case "interrupted":
+    case "paused-by-low-disk":
+    case "paused-by-metered":
+    case "waiting-network":
+      return "var(--amber)";
+    case "downloading":
+    case "verifying":
+      return "var(--blue)";
+    case "scheduled":
+      return "var(--indigo)";
+    default:
+      return undefined;
+  }
+}
 
 export function TaskRow({
   task: t,
@@ -32,6 +69,7 @@ export function TaskRow({
   selected: boolean;
 }) {
   const text = useTaskText();
+  const wsText = useWorkspaceText();
   const pressTimer = useRef(0);
   const pressOrigin = useRef<{ x: number; y: number } | null>(null);
   const longPressed = useRef(false);
@@ -63,6 +101,7 @@ export function TaskRow({
   const mediaActionLabel = text(systemMediaOpen ? "task.openSystem" : mediaKind === "image" ? "task.openImage" : "task.playMedia");
 
   const leftMetaParts: string[] = [];
+  let inlineStatusText = "";
   let speedText = "";
   let rightSubText = "";
   if (fetchingMeta) {
@@ -74,7 +113,7 @@ export function TaskRow({
   } else {
     if (!(live && !done && working) && !done) {
       const statusLabel = t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text);
-      leftMetaParts.push(percent !== null ? `${statusLabel} ${percent}%` : statusLabel);
+      inlineStatusText = percent !== null ? `${statusLabel} ${percent}%` : statusLabel;
     }
     if (t.total_bytes > 0) {
       leftMetaParts.push(done ? bytes(t.total_bytes) : `${bytes(t.downloaded_bytes)}/${bytes(t.total_bytes)}`);
@@ -98,6 +137,10 @@ export function TaskRow({
   const visibleTags = tags.slice(0, maxVisibleTags);
   const hiddenTagCount = Math.max(0, tags.length - visibleTags.length);
   const isDownloading = t.status === "downloading";
+  const statusTone = statusToneColor(t);
+  const showPriorityBadge = !done && t.status !== "cancelled" && t.priority !== 0;
+  const isHighPriority = t.priority < 0;
+  const showLimitBadge = !done && t.status !== "cancelled" && t.per_task_speed_limit > 0;
 
   function clearPress() {
     window.clearTimeout(pressTimer.current);
@@ -142,11 +185,43 @@ export function TaskRow({
         {selecting ? selected && <Check /> : <Icon />}
       </span>
       <span className="taskInfo">
-        <span className="taskTitleRow">
-          <strong className="taskTitle">{title}</strong>
+        <span className="taskTitleRow" style={{ gap: 5 }}>
+          <strong className="taskTitle" style={{ flex: "0 1 auto", minWidth: 0 }}>{title}</strong>
+          {showPriorityBadge && (
+            <span
+              className="num"
+              style={{
+                ...MICRO_BADGE_BASE,
+                background: isHighPriority ? "var(--blueSoft)" : "var(--soft)",
+                color: isHighPriority ? "var(--blue)" : "var(--muted)",
+                border: isHighPriority
+                  ? "1px solid color-mix(in srgb, var(--blue) 28%, transparent)"
+                  : "1px solid var(--line)",
+              }}
+            >
+              {isHighPriority
+                ? <ArrowUp aria-hidden="true" style={MICRO_ICON_STYLE} />
+                : <ArrowDown aria-hidden="true" style={MICRO_ICON_STYLE} />}
+              {wsText(isHighPriority ? "taskRow.priorityHigh" : "taskRow.priorityLow")}
+            </span>
+          )}
+          {showLimitBadge && (
+            <span
+              className="num"
+              style={{
+                ...MICRO_BADGE_BASE,
+                background: "var(--amberSoft)",
+                color: "var(--amber)",
+                border: "1px solid color-mix(in srgb, var(--amber) 32%, transparent)",
+              }}
+            >
+              <Gauge aria-hidden="true" style={MICRO_ICON_STYLE} />
+              {wsText("taskRow.speedLimit", { limit: `${bytes(t.per_task_speed_limit)}/s` })}
+            </span>
+          )}
         </span>
         <small className="taskMeta">
-          <span className="metaLeft">
+          <span className="metaLeft" style={{ gap: 5 }}>
             {live && !done && <span className={"liveBadge" + (working ? " liveOn" : "")}>{text(working ? "task.recording" : "task.live")}</span>}
             {done && !fetchingMeta && (
               <span className="wsDoneStatus">
@@ -154,19 +229,48 @@ export function TaskRow({
                 {t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text)}
               </span>
             )}
-            <span className="metaText num">
-              {fetchingMeta && <LoaderCircle size={12} className="spin" aria-hidden="true" style={{ width: 12, height: 12, verticalAlign: "-2px", marginRight: 4, display: "inline-block" }} />}
-              {leftMetaParts.join(" · ")}
-            </span>
+            {inlineStatusText && (
+              <span
+                className="num"
+                style={{
+                  color: statusTone ?? "var(--muted)",
+                  fontWeight: statusTone ? 650 : 550,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {inlineStatusText}
+              </span>
+            )}
+            {inlineStatusText && leftMetaParts.length > 0 && (
+              <span aria-hidden="true" style={{ opacity: 0.48, flexShrink: 0 }}>·</span>
+            )}
+            {(fetchingMeta || leftMetaParts.length > 0) && (
+              <span className="metaText num">
+                {fetchingMeta && <LoaderCircle size={12} className="spin" aria-hidden="true" style={{ width: 12, height: 12, verticalAlign: "-2px", marginRight: 4, display: "inline-block" }} />}
+                {leftMetaParts.join(" · ")}
+              </span>
+            )}
             {visibleTags.map(tag => <span key={tag.id} className="rowTag">
               <i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}
             </span>)}
             {hiddenTagCount > 0 && <span className="rowTag rowTagMore num">+{hiddenTagCount}</span>}
           </span>
           {hasRightMeta && (
-            <span className="metaRight wsMetaRight num">
-              {speedText && <span className="wsMetaSpeed">{speedText}</span>}
-              {rightSubText && <span className="wsMetaSubPill">{rightSubText}</span>}
+            <span className="metaRight wsMetaRight num" style={{ gap: 5 }}>
+              {speedText && <span className="wsMetaSpeed" style={{ letterSpacing: "-0.01em" }}>{speedText}</span>}
+              {rightSubText && (
+                <span
+                  className="wsMetaSubPill"
+                  style={{
+                    border: "1px solid var(--line)",
+                    color: "var(--ink)",
+                    opacity: 0.84,
+                  }}
+                >
+                  {rightSubText}
+                </span>
+              )}
             </span>
           )}
         </small>

@@ -254,5 +254,22 @@
   "clearAllShort": "Clear all",
   "customSpeedToggle": "Custom",
   "customTag": "Custom",
-  "cleanupSavedChars": "-{count} chars"
+  "cleanupSavedChars": "-{count} chars",
+  "startAllScheduled": "Start all now",
+  "startedAllScheduled": "Started all {count} scheduled downloads.",
+  "startedScheduledPartial": "Started {started} scheduled downloads; {failed} failed.",
+  "trafficTotal": "Total volume",
+  "avgFileSize": "Avg file size",
+  "statsOverview": "Local overview",
+  "copyStatsSummary": "Copy summary",
+  "statsSummaryCopied": "Copied download stats summary.",
+  "statsSummaryTitle": "Maobu Fetch · Local Download Stats",
+  "statsSummaryCompleted": "Total completed: {count}",
+  "statsSummaryTotalVolume": "Total volume: {size}",
+  "statsSummaryAvgSize": "Average file size: {size}",
+  "statsSummaryWeek": "Last 7 days: {count} ({size})",
+  "statsSummaryTopTypes": "Top file types: {types}",
+  "statsSummaryTypeItem": "{label} {count} ({size})",
+  "statsListSep": ", ",
+  "statsChartDayAria": "{day}, {count} completed, {size}"
 }
