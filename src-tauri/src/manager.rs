@@ -686,6 +686,11 @@ impl DownloadManager {
         {
             return self.recover_telegram_import(&task).await;
         }
+        if task.source == telegram_import::MTPROTO_SOURCE
+            && matches!(action, "resume" | "retry" | "redownload" | "clear-shards")
+        {
+            return self.recover_telegram_mtproto(&task, action).await;
+        }
         if task.status == TaskStatus::Verifying
             && matches!(action, "pause" | "resume" | "cancel" | "retry")
         {
@@ -1291,6 +1296,8 @@ impl DownloadManager {
                     return Err("PikPak 返回了空的下载直链".into());
                 }
                 task.url = direct.url;
+                task.final_url = None;
+                task.response_status = None;
                 for (name, value) in direct.headers {
                     task.headers.insert(name, value);
                 }
@@ -2001,7 +2008,7 @@ impl DownloadManager {
                                 }
                                 task.status = TaskStatus::Failed;
                                 task.error = Some(format!(
-                                        "{}。该直链已达到单链接流量配额且缺少自动刷新信息，请通过 PikPak 分享链接重新创建任务（分享任务支持直链自动刷新续传）",
+                                        "{}。该网盘直链已失效且缺少自动刷新信息，请通过原分享链接重新创建任务",
                                         error.strip_prefix(CLOUD_LINK_DEAD_PREFIX).unwrap_or(&error)
                                     ));
                                 task.speed = 0;

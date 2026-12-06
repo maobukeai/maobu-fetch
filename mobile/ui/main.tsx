@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, FolderOpen, History, Image as ImageIcon, Inbox, Info, Laptop, LayoutGrid, List,
+  AlertCircle, ArrowUpCircle, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, FolderOpen, History, Image as ImageIcon, Inbox, Info, Laptop, LayoutGrid, List,
   MoreVertical, Plus, RotateCcw, Search, SearchX, X,
 } from "lucide-react";
 import icon from "../../src-tauri/icons/app-icon.svg";
@@ -16,7 +16,6 @@ import {
 } from "./model";
 import { loadQualityPreference } from "./media";
 import { BottomNav, panelId, tabId, type MainTab } from "./BottomNav";
-import { SpeedSpark } from "./SpeedSpark";
 import { SegmentedSlider } from "./components/SegmentedSlider";
 import { TaskQuickMenu } from "./components/ActionMenu";
 import { TaskSelectionBar } from "./TaskSelectionBar";
@@ -25,8 +24,8 @@ import { QueuePositionSheet, type QueuePlacement, type QueuePlacementStatus } fr
 import { HistoryRedownloadSheet, canBatchRedownloadHistoryTask } from "./HistoryRedownloadSheet";
 import { saveTaskListJson } from "./task-list-files";
 import { loadTaskLinks } from "./task-links";
-import { ActiveFilterBar, FilterSheet, SavedViewsStrip } from "./FilterSheet";
-import { countActiveFilters, EMPTY_FILTER, matchesMobileMetadataFilter, normalizeSavedFilter, taskDateField, taskDateMatcher, type MobileFilter } from "./task-filter-model";
+import { ActiveFilterBar, InlineFilterDrawer, SavedViewsStrip } from "./FilterSheet";
+import { countActiveFilters, EMPTY_FILTER, matchesMobileMetadataFilter, normalizeSavedFilter, sameFilter, taskDateField, taskDateMatcher, type MobileFilter } from "./task-filter-model";
 import { completedHistoryIds, loadCompletedHistoryPolicy, saveCompletedHistoryPolicy, type CompletedHistoryPolicy } from "./completed-history";
 import { Composer } from "./Composer";
 import { useComposerQueue } from "./useComposerQueue";
@@ -56,6 +55,9 @@ import { ScheduleAndStatsPage } from "./settings-sub/ScheduleAndStatsPage";
 import { setMobileLocale, useMobileLocale } from "./locale";
 import { FILE_TYPE_LABELS, PAGE_LABELS, STATUS_LABELS, useWorkspaceText, workspaceText } from "./workspace-text";
 import "./style.css";
+import "./tablet.css";
+
+const TAB_ORDER: Record<MainTab, number> = { tasks: 0, media: 1, settings: 2 };
 
 type CompletedRecord = { id: string; completed_at: number | null };
 type HistoryRedownloadRecord = Pick<DownloadTask, "id" | "status" | "completed_at">;
@@ -66,6 +68,15 @@ function App() {
   const mediaText = useMediaText();
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const [mainTab, setMainTab] = useState<MainTab>("tasks");
+  const [tabDir, setTabDir] = useState<"left" | "right" | "none">("none");
+  const [listRevealTick, setListRevealTick] = useState(0);
+  const selectMainTab = useCallback((next: MainTab) => {
+    setMainTab(prev => {
+      if (next === prev) return prev;
+      setTabDir(TAB_ORDER[next] > TAB_ORDER[prev] ? "right" : "left");
+      return next;
+    });
+  }, []);
   const [mediaLayout, setMediaLayout] = useState<MediaLayout>("grid");
   const [mediaSearchOpen, setMediaSearchOpen] = useState(false);
   const [mediaQuery, setMediaQuery] = useState("");
@@ -119,6 +130,11 @@ function App() {
   const [working, setWorking] = useState(false); const [toast, setToast] = useState("");
   const workInProgress = useRef(false);
   const backupBackRef = useRef<(() => boolean) | null>(null);
+  const composerBackRef = useRef<(() => boolean) | null>(null);
+  const detailBackRef = useRef<(() => boolean) | null>(null);
+  const lanDropBackRef = useRef<(() => boolean) | null>(null);
+  const batchTagBackRef = useRef<(() => boolean) | null>(null);
+  const updateModalBackRef = useRef<(() => boolean) | null>(null);
   const [playerState, setPlayerState] = useState<{ task: PlayerItem; playlist: PlayerItem[]; downloadPreview?: DownloadPreview } | null>(null);
   const [pickingLibraryVideos, setPickingLibraryVideos] = useState(false);
   const [viewerState, setViewerState] = useState<{ image: ViewerItem; images: ViewerItem[] } | null>(null);
@@ -177,9 +193,32 @@ function App() {
   }, [notify, presentComposer]);
 
   useEffect(() => {
-    if (!ready || !copied || draft || details || menuTaskId || queuePlacement || lanDrop || quickSpeedOpen || batchTagIds.length || deleting.length || completedClear.length || historyRedownload.length || filterOpen || batchMenu || selecting || search || playerState || viewerState || updateModal) return;
-    setMainTab("tasks"); presentComposer(copied, "open"); setCopied(undefined);
-  }, [ready, copied, draft, details, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchTagIds.length, deleting.length, completedClear.length, historyRedownload.length, filterOpen, batchMenu, selecting, search, playerState, viewerState, updateModal, presentComposer]);
+    if (details && ready && !tasks.some(t => t.id === details)) {
+      setDetailView(null);
+    }
+  }, [details, ready, tasks]);
+
+  useEffect(() => {
+    if (!ready || !copied) return;
+    const blocked = !!(details || menuTaskId || queuePlacement || lanDrop || quickSpeedOpen
+      || batchTagIds.length || deleting.length || completedClear.length || historyRedownload.length
+      || filterOpen || batchMenu || selecting || search || playerState || viewerState || updateModal);
+    if (blocked) {
+      setCopied(undefined);
+      return;
+    }
+    if (draft) {
+      if (draft.input.clipboard && waiting === 0) {
+        setMainTab("tasks");
+        presentComposer(copied, "replace");
+      }
+      setCopied(undefined);
+      return;
+    }
+    setMainTab("tasks");
+    presentComposer(copied, "open");
+    setCopied(undefined);
+  }, [ready, copied, draft, waiting, details, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchTagIds.length, deleting.length, completedClear.length, historyRedownload.length, filterOpen, batchMenu, selecting, search, playerState, viewerState, updateModal, presentComposer]);
 
   async function load() {
     setLoadError(null);
@@ -206,6 +245,10 @@ function App() {
       if (value.warning) notify(value.warning);
     } catch (e) { setLoadError(message(e)); setReady(false); }
   }
+
+  useEffect(() => {
+    if (ready || loadError !== null) dismissBootSplash();
+  }, [ready, loadError]);
 
   useEffect(() => {
     let settingsRevision = 0;
@@ -261,20 +304,35 @@ function App() {
     if (playerState || viewerState) return;
     window.maobuBack = () => {
       if (working) return true;
-      if (updateModal) { setUpdateModal(null); setUpdateProgress(null); return true; }
+      if (updateModal) {
+        if (updateModalBackRef.current) return updateModalBackRef.current();
+        setUpdateModal(null); setUpdateProgress(null); return true;
+      }
       if (completedClear.length) { setCompletedClear([]); return true; }
       if (historyRedownload.length) { setHistoryRedownload([]); return true; }
       if (deleting.length) { setDeleting([]); return true; }
       if (menuTaskId) { setMenuTaskId(""); return true; }
       if (queuePlacement) { setQueuePlacement(null); return true; }
-      if (lanDrop) { setLanDrop(null); return true; }
+      if (lanDrop) {
+        if (lanDropBackRef.current) return lanDropBackRef.current();
+        setLanDrop(null); return true;
+      }
       if (quickSpeedOpen) { setQuickSpeedOpen(false); return true; }
       if (batchMenu) { setBatchMenu(false); return true; }
-      if (batchTagIds.length) { setBatchTagIds([]); return true; }
+      if (batchTagIds.length) {
+        if (batchTagBackRef.current) return batchTagBackRef.current();
+        setBatchTagIds([]); return true;
+      }
       if (queuePriorityIds.length) { setQueuePriorityIds([]); return true; }
       if (filterOpen) { setFilterOpen(false); return true; }
-      if (details) { setDetails(""); return true; }
-      if (draft && mainTab === "tasks") { closeComposer(draft.key); return true; }
+      if (details) {
+        if (detailBackRef.current) return detailBackRef.current();
+        setDetails(""); return true;
+      }
+      if (draft && mainTab === "tasks") {
+        if (composerBackRef.current) return composerBackRef.current();
+        closeComposer(draft.key); return true;
+      }
       if (selecting) { closeSelection(); return true; }
       if (search) { setSearch(false); setQuery(""); return true; }
       if (mainTab === "media" && (mediaSearchOpen || mediaQuery)) { setMediaSearchOpen(false); setMediaQuery(""); return true; }
@@ -311,8 +369,6 @@ function App() {
   );
   const playableQueue = useMemo(() => completedMedia.filter(t => { const k = previewKind(t.file_name); return k === "video" || k === "audio"; }), [completedMedia]);
   const imageGallery = useMemo(() => completedMedia.filter(t => previewKind(t.file_name) === "image"), [completedMedia]);
-  const domains = useMemo(() => Array.from(new Set(tasks.map(taskDomain).filter(Boolean))).sort(), [tasks]);
-  const sources = useMemo(() => Array.from(new Set(tasks.map(task => task.source).filter(Boolean))).sort(), [tasks]);
   const dateField = taskDateField(statusTab);
   const visible = useMemo(() => {
     const needle = taskSearchTerm(query);
@@ -596,12 +652,6 @@ function App() {
     } catch (e) { notify(message(e)); } finally { finishWork(); }
   }
 
-  async function saveFilterView(name: string, nextFilter: MobileFilter) {
-    try { await call("saved_view_save", { name, filter: nextFilter }); await loadSavedViews(); notify(workspaceText("savedView", { name })); } catch (e) { notify(message(e)); }
-  }
-  async function deleteFilterView(id: string, name: string) {
-    try { await call("saved_view_delete", { id }); await loadSavedViews(); notify(workspaceText("deletedView", { name })); } catch (e) { notify(message(e)); }
-  }
   async function exportTask(task: TaskMediaFile) {
     const file = singleTaskMediaFile(task);
     if (!file) { setDetails(task.id); return; }
@@ -696,18 +746,19 @@ function App() {
   }, [completionPreviewId, draft, tasks, mainTab, playerState, viewerState, details, menuTaskId, queuePlacement,
     lanDrop, quickSpeedOpen, batchTagIds.length, filterOpen, batchMenu, deleting.length, completedClear.length, historyRedownload.length, selecting, search, working, updateModal, imageGallery, playableQueue]);
 
-  return <main className="app" data-has-update={hasUpdate ? "true" : undefined}>
+  return <main className={"app" + (inSubPage ? " isSubPage" : "") + (selecting && mainTab === "tasks" ? " isSelectingMode" : "")} data-has-update={hasUpdate ? "true" : undefined}>
     {!inSubPage && <header className="topBar">
       <div className={"topBrand" + (mainTab === "tasks" && activeTasks.length > 0 ? " topBrandWithSpeed" : "")}>
         <img src={icon} width="26" height="26" alt="" />
         <h1 key={`${mainTab}:${locale}`}>{t(PAGE_LABELS[mainTab])}</h1>
         {mainTab === "tasks" && activeTasks.length > 0 && <button
           type="button"
-          className="speedPill num"
+          className={"speedPill num" + (quickSpeedOpen ? " isOpen" : "")}
+          aria-expanded={quickSpeedOpen}
           aria-label={t("quickSpeedOpen", { speed: bytes(speed) })}
-          onClick={() => { setToast(""); setQuickSpeedOpen(true); }}
+          onClick={() => { setToast(""); setMenuTaskId(""); setBatchMenu(false); setQuickSpeedOpen(open => !open); }}
         >
-          <SpeedSpark speed={speed} active={activeTasks.length > 0} variant="inline" />
+          <span className={"speedPulseDot" + (speed > 0 ? " isLive" : "")} aria-hidden="true" />
           <span>{bytes(speed)}/s</span>
           <ChevronDown className="speedPillCaret" aria-hidden="true" />
         </button>}
@@ -719,13 +770,35 @@ function App() {
         {mainTab === "settings" && version && <small className="verPill">v{version}</small>}
       </div>
       {mainTab === "tasks" && <div className="iconGroup">
-        <button className="icon" aria-label={t("searchButton")} aria-pressed={search} onClick={() => { setSearch(!search); setQuery(""); }}><Search /></button>
-        <button className="icon badgeHost" aria-label={t("filterButton")} aria-pressed={activeFilterCount > 0} onClick={() => setFilterOpen(true)}>
+        <button className="icon" aria-label={t("searchButton")} aria-pressed={search} onClick={() => {
+          const next = !search;
+          setMenuTaskId("");
+          setSearch(next);
+          setQuery("");
+          if (next) setFilterOpen(false);
+        }}><Search /></button>
+        <button className="icon badgeHost" aria-label={t("filterButton")} aria-pressed={filterOpen} onClick={() => {
+          setMenuTaskId("");
+          setFilterOpen(open => {
+            const next = !open;
+            if (next && search && !query.trim()) setSearch(false);
+            return next;
+          });
+        }}>
           <Filter />{activeFilterCount > 0 && <em className="dotBadge">{activeFilterCount}</em>}
         </button>
         <button className="icon" aria-label={t("multiSelect")} aria-pressed={selecting} disabled={working || (!selecting && !visible.length)}
-          onClick={() => selecting ? closeSelection() : setSelecting(true)}><CopyCheck /></button>
-        <button className="icon" aria-label={t("batch")} disabled={!ready} onClick={() => setBatchMenu(true)}><MoreVertical /></button>
+          onClick={() => {
+            setMenuTaskId("");
+            if (selecting) closeSelection();
+            else {
+              setFilterOpen(false);
+              if (search && !query.trim()) setSearch(false);
+              setSelecting(true);
+            }
+          }}><CopyCheck /></button>
+        <button className="icon" data-batch-menu-toggle="true" aria-label={t("batch")} aria-expanded={batchMenu} aria-pressed={batchMenu} disabled={!ready}
+          onClick={() => { setMenuTaskId(""); setQuickSpeedOpen(false); setBatchMenu(open => !open); }}><MoreVertical /></button>
       </div>}
       {mainTab === "media" && <div className="iconGroup">
         <button
@@ -780,27 +853,36 @@ function App() {
       </div>}
     </header>}
 
-    {mainTab === "tasks" && hasUpdate && !updateBannerDismissed && updateResult && <div className="updateBanner" role="status">
-      <div className="updateBannerInfo"><i className="updateDot" /><span>{t("newVersion", { version: updateResult.latest!.version })}</span></div>
-      <div className="tools">
-        <button type="button" className="miniBtn" onClick={() => openUpdateModal(updateResult)}>{t("viewUpdate")}</button>
-        <button type="button" className="icon searchClear" aria-label={t("dismissUpdate")} onClick={() => setUpdateBannerDismissed(true)}><X /></button>
-      </div>
-    </div>}
-
     {mainTab === "tasks" && <div className="mainTabPanel" id={panelId("tasks")} role="tabpanel"
+      data-tab-dir={tabDir !== "none" ? tabDir : undefined}
       aria-labelledby={selecting ? undefined : tabId("tasks")} aria-label={selecting ? t("page.tasks") : undefined}>
+      {hasUpdate && !updateBannerDismissed && updateResult && <div className="updateBanner" role="status">
+        <div className="updateBannerInfo">
+          <span className="updateBadgeIcon" aria-hidden="true"><ArrowUpCircle size={14} /></span>
+          <span className="updateBannerText">{t("newVersion", { version: updateResult.latest!.version })}</span>
+        </div>
+        <div className="updateBannerActions">
+          <button type="button" className="updateActionBtn" onClick={() => openUpdateModal(updateResult)}>{t("viewUpdate")}</button>
+          <button type="button" className="updateDismissBtn" aria-label={t("dismissUpdate")} onClick={() => setUpdateBannerDismissed(true)}><X size={14} aria-hidden="true" /></button>
+        </div>
+      </div>}
       {search && <div className="search wsSearch"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
         {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
         {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
       <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="pill" size="sm" ariaLabel={t("taskCategories")}
-        onChange={item => { setStatusTab(item); closeSelection(); }} />
-      {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
-        {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
-          aria-pressed={typeTab === item} onClick={() => setTypeTab(item)}>{t(FILE_TYPE_LABELS[item])}</button>)}
+        onChange={item => { if (item !== statusTab) setListRevealTick(tick => tick + 1); setStatusTab(item); closeSelection(); }} />
+      {(tasks.length > 0 || savedViews.length > 0) && <div className="quickStrip">
+        {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
+          {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
+            aria-pressed={typeTab === item} onClick={() => { if (item !== typeTab) setListRevealTick(tick => tick + 1); setTypeTab(item); }}>{t(FILE_TYPE_LABELS[item])}</button>)}
+        </div>}
+        <SavedViewsStrip views={savedViews} filter={filter} onApply={v => {
+          const next = normalizeSavedFilter(v.filter);
+          setFilter(sameFilter(filter, next) ? EMPTY_FILTER : next);
+        }} />
       </div>}
-      <SavedViewsStrip views={savedViews} filter={filter} onApply={v => setFilter(normalizeSavedFilter(v.filter))} />
-      <ActiveFilterBar filter={filter} dateField={dateField} tags={tags} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />
+      {filterOpen && <InlineFilterDrawer filter={filter} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />}
+      {!filterOpen && <ActiveFilterBar filter={filter} dateField={dateField} tags={tags} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />}
       {startupRecovery && !selecting && <section className="startupRecovery" aria-label={t("startupCheck")}>
         <p role="status">
           {startupRecovery.interrupted_count > 0 && t("interrupted", { count: startupRecovery.interrupted_count })}
@@ -817,12 +899,13 @@ function App() {
       </div>}
       <section className="list" aria-label={t("downloadList")}>
         {!ready ? <div className="empty"><p>{loadError ?? t("loading")}</p>{loadError !== null && <button onClick={load}>{t("retry")}</button>}</div> :
-          visible.length ? visible.map(t => <TaskRow key={t.id} task={t} tags={taskTags[t.id]} selecting={selecting} selected={selecting && selectedSet.has(t.id)}
+          visible.length ? <div className="taskListGroup" data-reveal={listRevealTick === 0 ? undefined : (listRevealTick % 2 === 1 ? "a" : "b")}>{visible.map(t => <TaskRow key={t.id} task={t} selecting={selecting} selected={selecting && selectedSet.has(t.id)}
             open={() => selecting ? !working && toggle(t.id) : setDetails(t.id)} action={action => runTaskControl(t.id, action)}
             onLongSelect={() => { if (!working) { setSelecting(true); setSelected([t.id]); } }}
             onOpenMedia={openMediaFromRow}
-            systemMediaOpen={systemMediaOpen} onMenu={() => setMenuTaskId(t.id)} />) :
-            <div className="empty wsEmpty">
+            systemMediaOpen={systemMediaOpen} menuOpen={menuTaskId === t.id}
+            onMenu={() => { setQuickSpeedOpen(false); setBatchMenu(false); setMenuTaskId(prev => prev === t.id ? "" : t.id); }} />)}</div> :
+            <div className="empty wsEmpty" data-reveal={listRevealTick === 0 ? undefined : (listRevealTick % 2 === 1 ? "a" : "b")}>
               <span className={"wsEmptyIconWrap is" + (emptyMode === "filter" ? "Filter" : emptyMode === "history" ? "History" : emptyMode === "default" ? "Default" : "Category")} aria-hidden="true">
                 <span className="wsEmptyIconInner">
                   {emptyMode === "filter" ? <SearchX strokeWidth={1.5} /> : emptyMode === "history" ? <History strokeWidth={1.5} /> : <Inbox strokeWidth={1.5} />}
@@ -852,7 +935,8 @@ function App() {
       </section>
     </div>}
 
-    {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel" aria-labelledby={tabId("media")}>
+    {mainTab === "media" && <section className="mainPane" id={panelId("media")} role="tabpanel"
+      data-tab-dir={tabDir !== "none" ? tabDir : undefined} aria-labelledby={tabId("media")}>
       <MediaLibraryView tasks={tasks}
         layout={mediaLayout} onLayoutChange={setMediaLayout}
         searchOpen={mediaSearchOpen} onSearchOpenChange={setMediaSearchOpen}
@@ -861,10 +945,11 @@ function App() {
         onOpenViewer={systemMediaOpen ? openExternalTask : openViewerFor}
         onOpenLocalVideos={isNativePlayerBridgeAvailable() ? () => void openLocalPlayer() : undefined} pickingLocalVideos={pickingLibraryVideos}
         onOpenLocalImages={isNativePlayerBridgeAvailable() ? () => void openLocalImages() : undefined} pickingLocalImages={pickingLibraryImages}
-        onExport={t => void exportTask(t)} onInspectTask={t => { setMainTab("tasks"); setDetails(t.id); }} onGoTasks={() => setMainTab("tasks")} />
+        onExport={t => void exportTask(t)} onInspectTask={t => { selectMainTab("tasks"); setDetails(t.id); }} onGoTasks={() => selectMainTab("tasks")} />
     </section>}
 
-    {mainTab === "settings" && <section className={"mainPane" + (inSubPage ? " subHost" : "")} id={panelId("settings")} role="tabpanel" aria-labelledby={tabId("settings")}>
+    {mainTab === "settings" && <section className={"mainPane" + (inSubPage ? " subHost" : "")} id={panelId("settings")} role="tabpanel"
+      data-tab-dir={tabDir !== "none" ? tabDir : undefined} aria-labelledby={tabId("settings")}>
       {settingsSub === "about" ? <AboutPage version={version} appInfo={appInfo} updateResult={updateResult}
         autoCheckUpdate={autoCheckUpdate} checkingUpdate={checkingUpdate} lastCheckedAt={lastCheckedAt}
         onBack={() => setSettingsSub(null)} onCheckUpdate={() => checkAppUpdate(false)}
@@ -882,7 +967,13 @@ function App() {
         onOpenLanDrop={() => setLanDrop({})} onNotify={notify} />}
     </section>}
 
-    {mainTab === "tasks" && ready && !selecting && <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}><Plus /><span>{t("newDownloadShort")}</span></button>}
+    {mainTab === "tasks" && ready && !selecting && (
+      <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}>
+        <span className="fabEmblem" aria-hidden="true"><FabCatMark /></span>
+        <span className="fabLabel">{t("newDownloadShort")}</span>
+        <span className="fabPlus" aria-hidden="true"><Plus size={12} strokeWidth={2.6} /></span>
+      </button>
+    )}
 
     {selecting && mainTab === "tasks" ? <TaskSelectionBar count={selectedIds.length} visibleCount={visible.length}
       allSelected={allVisibleSelected} working={working} canPause={toPause.length > 0}
@@ -896,7 +987,7 @@ function App() {
         setHistoryRedownload(toRedownload.map(({ id, status, completed_at }) => ({ id, status, completed_at })));
       }} onSendToDesktop={() => void sendSelectedToDesktop(selectedIds)}
       onExport={() => void exportLinks(selectedIds)} onRemove={() => confirmRemove(selectedIds)} />
-      : <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); setMainTab(t); }}
+      : !inSubPage && <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); selectMainTab(t); }}
       activeCount={activeTasks.length} mediaCount={completedMedia.length} />}
 
     {toast && (() => {
@@ -905,10 +996,12 @@ function App() {
       return <div className={`toast wsToast is-${tone}`} role="status" onClick={() => setToast("")}><ToastIcon className="wsToastIcon" aria-hidden="true" /><span>{toast}</span></div>;
     })()}
     {draft && <Composer key={draft.key} input={draft.input} close={() => closeComposer(draft.key)} waitingShares={waiting}
-      suspended={!!(chosen || playerState || viewerState || lanDrop || queuePlacement) || mainTab !== "tasks"} onLocateTask={locateComposerTask}
+      backRef={composerBackRef}
+      suspended={!!(chosen || playerState || viewerState || lanDrop || queuePlacement || updateModal || quickSpeedOpen || batchMenu || deleting.length) || mainTab !== "tasks"} onLocateTask={locateComposerTask}
       onConfirmation={() => setToast("")}
       added={n => { closeComposer(draft.key); setMainTab("tasks"); setStatusTab("全部"); notify(workspaceText("added", { count: n })); }} />}
     {chosen && !deleting.length && <TaskDetail key={chosen.id} task={chosen} initialRestart={initialRestart}
+      backRef={detailBackRef}
       queueKey={queueKey} allTags={tags} taskTags={taskTags[chosen.id] || []}
       onTagsChanged={(id, next) => setTaskTags(prev => ({ ...prev, [id]: next }))}
       onTagCreated={tag => setTags(prev => [...prev.filter(item => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name)))}
@@ -929,18 +1022,22 @@ function App() {
       onSendToDesktop={() => void handleTaskDownloadLink(menuTask.id, "computer")} onCopyUrl={() => void handleTaskDownloadLink(menuTask.id, "clipboard")}
       onArchive={() => confirmRemove([menuTask.id], true)} onRemove={() => confirmRemove([menuTask.id])} />}
     {lanDrop && <LanDropSheet initialUri={lanDrop.uri} initialSendText={lanDrop.sendText} close={() => setLanDrop(null)}
+      backRef={lanDropBackRef}
       onSessionsSynced={handleLanSessionsSynced}
       onPullLinks={(pulledLinks, device) => { setLanDrop(null); setMainTab("tasks"); presentComposer({ text: pulledLinks.join("\n") }, "share"); notify(workspaceText("pulledLinks", { device, count: pulledLinks.length })); }} />}
-    {filterOpen && <FilterSheet filter={filter} dateField={dateField} tags={tags} domains={domains} sources={sources} savedViews={savedViews} onChange={setFilter}
-      onClear={() => setFilter(EMPTY_FILTER)} onSaveView={saveFilterView} onDeleteView={deleteFilterView} close={() => setFilterOpen(false)} />}
     {queuePriorityIds.length > 0 && <QueuePrioritySheet count={queuePriorityIds.length} working={working}
       close={() => setQueuePriorityIds([])} onSelect={change => void changeSelectedPriority(change)} />}
     {batchTagIds.length > 0 && <BatchTagSheet taskIds={batchTagIds} allTags={tags} taskTags={taskTags} working={working}
+      backRef={batchTagBackRef}
       close={() => setBatchTagIds([])}
       onTagCreated={tag => setTags(prev => [...prev.filter(item => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name)))}
       onTagsApplied={updates => setTaskTags(prev => ({ ...prev, ...updates }))}
       onNotify={notify} />}
-    {quickSpeedOpen && <QuickSpeedSheet close={() => setQuickSpeedOpen(false)} onNotify={notify} />}
+    {quickSpeedOpen && <QuickSpeedSheet
+      close={() => setQuickSpeedOpen(false)}
+      onNotify={notify}
+      onOpenSettings={() => { setQuickSpeedOpen(false); setSettingsSub(null); setMainTab("settings"); }}
+    />}
     {queuePlacement && <QueuePositionSheet tasks={tasks} id={queuePlacement.id} priority={queuePlacement.priority}
       working={working} close={() => setQueuePlacement(null)} onMove={placeQueueTask} />}
     {historyRedownload.length > 0 && <HistoryRedownloadSheet tasks={confirmedRedownload}
@@ -979,7 +1076,7 @@ function App() {
       onRemoveRecords={() => void batch(deleting, "remove")}
       onDeleteFiles={() => void batch(deleting, "remove", true)}
     />}
-    {updateModal && <UpdateModal result={updateModal} progress={updateProgress} onClose={() => { setUpdateModal(null); setUpdateProgress(null); }} onNotify={notify} />}
+    {updateModal && <UpdateModal result={updateModal} progress={updateProgress} backRef={updateModalBackRef} onClose={() => { setUpdateModal(null); setUpdateProgress(null); }} onNotify={notify} />}
     {playerState && <MobilePlayerView task={playerState.task} playlist={playerState.playlist} downloadPreview={playerState.downloadPreview} onClose={() => setPlayerState(null)}
       onSelectTask={next => setPlayerState(prev => prev ? { ...prev, task: next } : null)}
       onOpenExternal={playerState.downloadPreview ? undefined : openExternalTask}
@@ -1001,6 +1098,37 @@ function mediaQueueFor(file: TaskMediaFile, explicit: TaskMediaFile[] | undefine
   const active = taskMediaKey(file.id, file.fileRelative);
   if (!queue.some(item => taskMediaKey(item.id, item.fileRelative) === active)) return [file, ...queue];
   return queue.map(item => taskMediaKey(item.id, item.fileRelative) === active ? file : item);
+}
+
+function FabCatMark() {
+  return (
+    <svg viewBox="160 150 704 740" width="22" height="22" aria-hidden="true">
+      <path className="fabCatBody" d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z" />
+      <path className="fabCatInner" d="M512 384v220m-86-84 86 86 86-86" fill="none" strokeWidth="64" strokeLinecap="round" strokeLinejoin="round" />
+      <path className="fabCatBar" d="M398 692h228" fill="none" strokeWidth="64" strokeLinecap="round" />
+      <circle className="fabCatEye" cx="374" cy="426" r="26" />
+      <circle className="fabCatEye" cx="650" cy="426" r="26" />
+    </svg>
+  );
+}
+
+let bootSplashDismissed = false;
+function dismissBootSplash() {
+  if (bootSplashDismissed) return;
+  bootSplashDismissed = true;
+  const el = document.getElementById("bootSplash");
+  if (!el) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    el.remove();
+    return;
+  }
+  const minHoldMs = 580;
+  const elapsed = typeof performance !== "undefined" ? performance.now() : minHoldMs;
+  const waitMs = Math.max(0, Math.round(minHoldMs - elapsed));
+  window.setTimeout(() => {
+    el.classList.add("isLeaving");
+    window.setTimeout(() => el.remove(), 280);
+  }, waitMs);
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

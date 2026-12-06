@@ -35,10 +35,12 @@ export function SpeedSpark({
   speed,
   active,
   variant = "inline",
+  peakOnly = false,
 }: {
   speed: number;
   active: boolean;
   variant?: "inline" | "panel";
+  peakOnly?: boolean;
 }) {
   const text = useTaskText();
   const [samples, setSamples] = useState<number[]>(() => Array(MAX_SAMPLES).fill(0));
@@ -87,7 +89,11 @@ export function SpeedSpark({
   return <div className="sparkPanel" aria-label={text("speed.currentAria", { speed: bytes(speed) })}>
     <div className="between sparkMeta">
       <span>{text("speed.chart")}</span>
-      <small className="num">{text("speed.currentAndPeak", { speed: bytes(speed), peak: bytes(Math.max(0, ...samples)) })}</small>
+      <small className="num">
+        {peakOnly
+          ? text("speed.peakOnly", { peak: bytes(Math.max(0, ...samples)) })
+          : text("speed.currentAndPeak", { speed: bytes(speed), peak: bytes(Math.max(0, ...samples)) })}
+      </small>
     </div>
     <svg className="sparkChart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
       {hasSignal && areaPath && <path fill="currentColor" fillOpacity="0.11" d={areaPath} />}

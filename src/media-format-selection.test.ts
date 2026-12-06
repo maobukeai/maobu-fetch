@@ -1,6 +1,6 @@
 import { collectionFormatSelector, formatTrackDescription, selectDefaultVideoFormat, selectInitialVideoFormat, selectOriginalFileFormat } from "./media-format-selection";
 import type { MediaFormat, MediaProbeResult } from "./types";
-import { isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isWeiboPublicMediaPage, isXiaohongshuMediaPage, telegramMessageLink, xiaohongshuMediaReferer } from "./media-page-url";
+import { isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isTikTokMediaPage, isWeiboPublicMediaPage, isWeiboVideoPage, isXiaohongshuMediaPage, isXiguaMediaPage, telegramMessageLink, xiaohongshuMediaReferer } from "./media-page-url";
 
 const assert = {
   equal(actual: unknown, expected: unknown) {
@@ -133,4 +133,12 @@ for (const input of ["https://t.me/+synthetic", "https://t.me/joinchat/123", "ht
 }
 assert.equal(telegramMessageLink("https://t.me.example.test/example_group/123"), undefined);
 assert.equal(telegramMessageLink("https://cdn4.telesco.pe/file/clip.mp4"), undefined);
+assert.equal(isTikTokMediaPage("https://www.tiktok.com/@creator/photo/7345678901234567890"), true);
+assert.equal(isTikTokMediaPage("https://vm.tiktok.com/ZM6abc123/"), true);
+assert.equal(isXiguaMediaPage("https://www.ixigua.com/7345678901234567890"), true);
+assert.equal(isXiguaMediaPage("https://v.ixigua.com/iAbCdEf/"), true);
+assert.equal(isWeiboVideoPage("https://weibo.com/tv/show/1034:123456"), true);
+assert.equal(isWeiboVideoPage("https://video.weibo.com/show?fid=1034:123456"), true);
+assert.equal(isDouyinMediaPage("https://douyinliving.com/123456"), true);
+assert.equal(isKuaishouMediaPage("https://www.kwai.com/short-video/3xmagnan6udtivg"), true);
 console.log("Official media-page URLs and direct asset boundaries passed.");

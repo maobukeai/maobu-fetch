@@ -24,8 +24,15 @@ final class ClipboardChecks {
             ClipboardManager manager=activity.getSystemService(ClipboardManager.class);
             await(test,web,"typeof window.maobuIncoming==='function' && !!document.querySelector('button.fab:not(:disabled),button.primary:not(:disabled)')");
             String link="https://b23.tv/ep334570?test="+UUID.randomUUID();
+            String nextLink="https://t.me/TelegramTips/298?next="+UUID.randomUUID();
+            check("https://t.me/TelegramTips/298".equals(ClipboardLinks.extract("看看 t.me/TelegramTips/298 吧")),
+                    "剪贴板应识别裸 t.me 链接");
             test.runOnMainSync(()->{activity.clipLinks.setEnabled(true);manager.setPrimaryClip(ClipData.newPlainText("test","分享一个视频 "+link+" 看看"));});
             await(test,web,"document.querySelector('textarea') && document.querySelector('textarea').value==='"+link+"'");
+            // Regression: copying a new link while the previous clipboard composer is still open must replace it immediately.
+            SystemClock.sleep(50);
+            test.runOnMainSync(()->manager.setPrimaryClip(ClipData.newPlainText("test","换一条 "+nextLink)));
+            await(test,web,"document.querySelector('textarea') && document.querySelector('textarea').value==='"+nextLink+"'");
             await(test,web,"(window.maobuBack(),true)");
             await(test,web,"!document.querySelector('textarea')");
             test.runOnMainSync(()->activity.clipLinks.focus(true));

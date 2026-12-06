@@ -11,7 +11,7 @@ function shareHost(raw: string): string {
 
 const pan123Host = /(?:^|\.)(?:123pan\.(?:com|cn)|123(?:684|685|865|912|952|592)\.com)$/;
 const lanzouOfficialHost = /(?:^|\.)(?:i?lanzou[a-z]?|lanzo[a-z]?)\.(?:com|net|cn)$/;
-const lanzouAnyHost = /(?:^|\.)(?:i?lanzou[a-z]?|lanzo[a-z]?|baidupan)\.(?:com|net|cn|org|xyz|cc|icu|vip)$/;
+const lanzouAnyHost = /(?:^|\.)(?:i?lanzou[a-z]?|lanzo[a-z]?)\.(?:com|net|cn)$/;
 
 export function isLanzouUrl(raw: string): boolean {
   return lanzouAnyHost.test(shareHost(raw));

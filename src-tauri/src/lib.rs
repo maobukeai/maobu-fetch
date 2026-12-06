@@ -664,7 +664,98 @@ async fn telegram_scan(
     media_platforms::telegram::scan(&client, &input).await
 }
 
+mod telegram_mtproto;
 mod telegram_web;
+
+#[tauri::command]
+async fn tg_mtproto_status(
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::MtprotoStatus, String> {
+    telegram_mtproto::status(manager.inner()).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_configure(
+    api_id: i32,
+    api_hash: String,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::MtprotoStatus, String> {
+    telegram_mtproto::configure(manager.inner(), api_id, &api_hash).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_qr_start(
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::QrLoginState, String> {
+    telegram_mtproto::qr_start_or_poll(manager.inner()).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_qr_poll(
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::QrLoginState, String> {
+    telegram_mtproto::qr_start_or_poll(manager.inner()).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_send_code(
+    phone: String,
+    manager: State<'_, SharedManager>,
+) -> Result<(), String> {
+    telegram_mtproto::send_code(manager.inner(), &phone).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_sign_in(
+    code: String,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::QrLoginState, String> {
+    telegram_mtproto::sign_in(manager.inner(), &code).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_password(
+    password: String,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::QrLoginState, String> {
+    telegram_mtproto::submit_password(manager.inner(), &password).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_logout(
+    clear_config: Option<bool>,
+    manager: State<'_, SharedManager>,
+) -> Result<(), String> {
+    telegram_mtproto::logout(manager.inner(), clear_config.unwrap_or(false)).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_inspect(
+    url: String,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::inspect::MtprotoInspectResult, String> {
+    telegram_mtproto::inspect_url(manager.inner(), &url).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_download(
+    key: String,
+    ids: Vec<usize>,
+    filename: Option<String>,
+    connections: Option<usize>,
+    per_task_speed_limit: Option<u64>,
+    manager: State<'_, SharedManager>,
+) -> Result<Vec<DownloadTask>, String> {
+    telegram_mtproto::download_selected(
+        manager.inner(),
+        &key,
+        &ids,
+        filename,
+        connections,
+        per_task_speed_limit,
+    )
+    .await
+}
 
 #[tauri::command]
 async fn telegram_web_open(
@@ -1295,7 +1386,10 @@ async fn media_credential_save(
         return Err("域名不能为空".into());
     }
     let mut normalized = credential;
-    normalized.domain = normalized.domain.trim().to_string();
+    normalized.domain = normalized.domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if normalized.domain.is_empty() {
+        return Err("域名不能为空".into());
+    }
     normalized.referer = normalized
         .referer
         .map(|s| s.trim().to_string())
@@ -3107,7 +3201,13 @@ async fn lanzou_resolve_file(
 
 async fn lanzou_share_credential(manager: &SharedManager, url: &str) -> Option<String> {
     let host = lanzou::share_host(url)?;
-    manager.store.media_credential_get(&host).await.ok().flatten().map(|credential| credential.cookie)
+    manager
+        .store
+        .media_credential_get_matching(&host)
+        .await
+        .ok()
+        .flatten()
+        .map(|credential| credential.cookie)
 }
 
 #[tauri::command]
@@ -3361,7 +3461,7 @@ async fn player_save_screenshot(
                 "{}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
+                    .unwrap_or_default()
                     .as_secs()
             )
         });
@@ -3707,7 +3807,7 @@ async fn image_viewer_get_current_file(
     Ok(state
         .current_files
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get(window.label())
         .cloned())
 }
@@ -3722,7 +3822,7 @@ async fn image_viewer_notify_file_changed(
     state
         .current_files
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert(window.label().to_string(), (file_path, title));
     Ok(())
 }
@@ -3749,7 +3849,11 @@ async fn image_viewer_window_close(
     window: tauri::WebviewWindow,
     state: State<'_, ImageViewerState>,
 ) -> Result<(), String> {
-    state.current_files.lock().unwrap().remove(window.label());
+    state
+        .current_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(window.label());
     window.close().map_err(|e| e.to_string())
 }
 
@@ -4059,7 +4163,10 @@ pub fn open_or_focus_image_window(
 
     let existing_window = {
         if let Some(state) = app.try_state::<ImageViewerState>() {
-            let mut guard = state.current_files.lock().unwrap();
+            let mut guard = state
+                .current_files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // 清理已被用户销毁的旧窗口记录
             guard.retain(|lbl, _| app.get_webview_window(lbl).is_some());
             guard
@@ -4099,7 +4206,10 @@ pub fn open_or_focus_image_window(
     // 2. 检查当前活跃的看图窗口数量（用于多图打开时的轻量级层叠偏移）
     let live_count = {
         if let Some(state) = app.try_state::<ImageViewerState>() {
-            let mut guard = state.current_files.lock().unwrap();
+            let mut guard = state
+                .current_files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             guard.retain(|lbl, _| app.get_webview_window(lbl).is_some());
             guard.len()
         } else {
@@ -4112,10 +4222,14 @@ pub fn open_or_focus_image_window(
     let label = format!("image-viewer-{}", win_id);
 
     if let Some(state) = app.try_state::<ImageViewerState>() {
-        state.current_files.lock().unwrap().insert(
-            label.clone(),
-            (file_path.to_string(), title.map(|s| s.to_string())),
-        );
+        state
+            .current_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                label.clone(),
+                (file_path.to_string(), title.map(|s| s.to_string())),
+            );
     }
 
     let encoded_path = urlencoding_encode(file_path);
@@ -4224,6 +4338,35 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                 });
                 return;
             }
+            // 严格限制仅应用内置受信任窗口访问 stream:// 本地媒体，拒绝外部网页 WebView（如抖音/Telegram 授权窗）越权读取
+            let label = ctx.webview_label();
+            let trusted_webview = label == "main"
+                || label == "player"
+                || label.starts_with("image-viewer");
+            if !trusted_webview {
+                responder.respond(http_preview_player::empty(tauri::http::StatusCode::FORBIDDEN));
+                return;
+            }
+            let dev_origin = ctx
+                .app_handle()
+                .config()
+                .build
+                .dev_url
+                .as_ref()
+                .map(|url| url.origin().ascii_serialization());
+            let request_origin = request
+                .headers()
+                .get("origin")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
+            let allowed_origin = media_protocol::trusted_app_origin(
+                request_origin.as_deref(),
+                dev_origin.as_deref(),
+            );
+            if request_origin.is_some() && allowed_origin.is_none() {
+                responder.respond(http_preview_player::empty(tauri::http::StatusCode::FORBIDDEN));
+                return;
+            }
             tauri::async_runtime::spawn(async move {
                 let path = request.uri().path().to_string();
                 let full_uri = if let Some(q) = request.uri().query() {
@@ -4236,8 +4379,12 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                     .get("range")
                     .and_then(|v| v.to_str().ok())
                     .map(|s| s.to_string());
-                let response =
-                    media_protocol::handle_media_request(&full_uri, range_header.as_deref()).await;
+                let response = media_protocol::handle_media_request_with_origin(
+                    &full_uri,
+                    range_header.as_deref(),
+                    allowed_origin.as_deref(),
+                )
+                .await;
                 responder.respond(response);
             });
         })
@@ -4548,6 +4695,16 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             telegram_web_status,
             telegram_web_accept,
             telegram_web_close,
+            tg_mtproto_status,
+            tg_mtproto_configure,
+            tg_mtproto_qr_start,
+            tg_mtproto_qr_poll,
+            tg_mtproto_send_code,
+            tg_mtproto_sign_in,
+            tg_mtproto_password,
+            tg_mtproto_logout,
+            tg_mtproto_inspect,
+            tg_mtproto_download,
             lan_drop_interfaces,
             lan_drop_start,
             lan_drop_update_links,

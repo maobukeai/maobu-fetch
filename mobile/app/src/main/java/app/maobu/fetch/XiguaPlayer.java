@@ -45,8 +45,11 @@ final class XiguaPlayer implements PlatformMedia.Cancel {
         this.activity=activity;this.page=page;this.account=account;this.callback=callback;this.fallback=fallback;
     }
     private static boolean official(URI u){
-        if(u==null||!"https".equals(u.getScheme())||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443)) return false;
-        String h=u.getHost();
+        if(u==null||u.getUserInfo()!=null||u.getHost()==null) return false;
+        String h=u.getHost().toLowerCase(java.util.Locale.ROOT);
+        boolean https="https".equalsIgnoreCase(u.getScheme())&&(u.getPort()==-1||u.getPort()==443);
+        boolean httpShort="http".equalsIgnoreCase(u.getScheme())&&(u.getPort()==-1||u.getPort()==80)&&"v.ixigua.com".equals(h);
+        if(!https&&!httpShort) return false;
         return "ixigua.com".equals(h)||"www.ixigua.com".equals(h)||"m.ixigua.com".equals(h)||"v.ixigua.com".equals(h);
     }
     void start(){
@@ -55,8 +58,9 @@ final class XiguaPlayer implements PlatformMedia.Cancel {
             if(!official(uri)) {fallback.run();return;}
             Matcher path=PAGE.matcher(uri.getPath());
             String id=path.matches()?path.group(1):"";
-            if(id.isEmpty() && !("v.ixigua.com".equals(uri.getHost()) && uri.getPath().matches("/[A-Za-z0-9]{2,48}/?"))) {fallback.run();return;}
-            String source=id.isEmpty()?page:"https://m.ixigua.com/video/"+id;
+            String hostLower=uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            if(id.isEmpty() && !("v.ixigua.com".equals(hostLower) && uri.getPath().matches("/[A-Za-z0-9_-]{2,48}/?"))) {fallback.run();return;}
+            String source=id.isEmpty()?("https://"+hostLower+uri.getRawPath()):"https://m.ixigua.com/video/"+id;
             if(!account && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)){
                 legacy=AnonymousPostReader.start(activity,"xigua",source,id,data->{
                     if(!closed){if(data==null)fallback.run();else verify(data);}

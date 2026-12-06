@@ -13,7 +13,7 @@ pub(super) async fn resolve(manager: &SharedManager, id: &str) -> Result<Url, St
     if let Some(share) = task
         .cloud_refresh
         .as_ref()
-        .filter(|share| share.platform == "quark")
+        .filter(|share| share.platform == "quark" || share.platform == "pikpak")
     {
         let share_id = &share.share_id;
         if share_id.is_empty()
@@ -22,10 +22,15 @@ pub(super) async fn resolve(manager: &SharedManager, id: &str) -> Result<Url, St
                 .bytes()
                 .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_'))
         {
-            return Err("无法识别夸克分享链接，请重新复制分享地址".into());
+            return Err("无法识别网盘分享链接，请重新复制分享地址".into());
         }
-        return Url::parse(&format!("https://pan.quark.cn/s/{share_id}"))
-            .map_err(|_| "无法识别夸克分享链接".to_owned());
+        let base = if share.platform == "pikpak" {
+            "https://mypikpak.com/s/"
+        } else {
+            "https://pan.quark.cn/s/"
+        };
+        return Url::parse(&format!("{base}{share_id}"))
+            .map_err(|_| "无法识别网盘分享链接".to_owned());
     }
 
     if task.url.chars().any(char::is_control) {

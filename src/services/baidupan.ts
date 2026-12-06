@@ -96,11 +96,29 @@ export async function inspectBaiduShare(
   cookie?: string
 ): Promise<BaiduShareInfo> {
   if (isDesktop() && api.baidupanInspectShare) {
-    return await api.baidupanInspectShare({
+    const raw = await api.baidupanInspectShare({
       url,
       pass_code: passCode,
       cookie,
     });
+    const passCodeRequired = Boolean(raw.pass_code_required ?? raw.passCodeRequired);
+    const shareId = raw.share_id ?? raw.shareId;
+    const totalSize = raw.total_size ?? raw.totalSize;
+    const fileCount = raw.file_count ?? raw.fileCount;
+    const folderCount = raw.folder_count ?? raw.folderCount;
+    return {
+      ...raw,
+      shareId,
+      share_id: shareId,
+      totalSize,
+      total_size: totalSize,
+      fileCount,
+      file_count: fileCount,
+      folderCount,
+      folder_count: folderCount,
+      passCodeRequired,
+      pass_code_required: passCodeRequired,
+    };
   }
 
   throw new Error("请在猫步下载器桌面客户端中使用百度网盘分享解析功能");

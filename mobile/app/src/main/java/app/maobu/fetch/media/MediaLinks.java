@@ -62,7 +62,7 @@ final class MediaLinks {
 
     static boolean gallery(URI uri) {
         String path = uri == null ? null : uri.getPath();
-        return path != null && (path.contains("/note/") || path.contains("/slides/"));
+        return path != null && (path.contains("/note/") || path.contains("/slides/") || path.contains("/photo/"));
     }
 
     static String filename(String title, String suffix) {

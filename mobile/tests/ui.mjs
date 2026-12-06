@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import puppeteer from "puppeteer-core";
 import { checkTaskTagEditor } from "./task-tag-editor.mjs";
+import { getSelectValue, pickSelect, pickSelectByLabel, readSelectOptions } from "./select-helper.mjs";
 import { checkLocalSubtitleImport } from "./player-local-subtitles.mjs";
 import { checkTaskConnectionDiagnostics } from "./task-connection-diagnostics.mjs";
 import { checkWorkspaceLanguage } from "./workspace-language.mjs";
@@ -1073,7 +1074,7 @@ try {
   const lastShare = "https://example.org/shared-next.zip";
   const addsBeforeShare = await page.evaluate(() => window.taskAddCalls.length);
   await page.locator(".sheet textarea").fill(draftText);
-  await page.$eval(".sheet details:has(.composer-options)", details => { details.open = true; });
+  await click("下载选项与高级请求头");
   await page.$eval('.sheet input[placeholder="可选，仅用于当前 HTTPS 站点"]', input => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Bearer draft-fixture");
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1150,8 +1151,9 @@ try {
 
   // Quark & Baidu Enterprise
   await page.evaluate(() => window.maobuIncoming({ text: "https://pan.quark.cn/s/synthetic" }));
-  await page.click(".sheet details:has(.composer-options) summary");
-  await page.select('.sheet select[aria-label="完成后动作"]', "export");
+  await click("下载选项与高级请求头");
+  assert.equal(await page.$$eval("select", nodes => nodes.length), 0, "Composer must use CustomSelect instead of raw <select>");
+  await pickSelect(page, '.sheet [role="combobox"][aria-label="完成后动作"]', "export");
   await click("查看分享文件"); await has("quark-original.mkv");
   const fileSearch = page.locator('[aria-label="搜索分享文件"]');
   await fileSearch.fill("README");
@@ -1265,23 +1267,20 @@ try {
     await page.screenshot({ path: join(out, `v2-tasks-${theme}.png`) });
   }
 
-  // Type pill filter, History Date Range & Saved Filter Views
+  // Type pill filter & InlineFilterDrawer (zero modal sheet)
   await click("视频");
   assert.equal(await page.$$eval(".taskRow", r => r.length), 2);
   await page.click('.typeStrip button:first-child');
-  await click("排序与筛选"); await has("任务排序"); await has("添加日期"); await click("近 7 天"); await click("文件大小");
-  await page.type('input[aria-label="视图名称"]', "近一周大文件");
-  await click("保存视图");
-  await click("完成");
-  await has("近 7 天"); await has("排序：文件大小");
+  await click("排序与筛选");
+  await page.waitForSelector(".inlineFilterDrawer");
+  assert.equal(await page.$(".sheet"), null, "Inline filter drawer must not open a modal sheet");
+  await click("近 7 天"); await click("文件大小");
   assert.equal(await page.$$eval(".taskRow", r => r.length), 6, "Date filter 7d should exclude 12-day-old task");
+  await click("排序与筛选");
+  await page.waitForSelector(".inlineFilterDrawer", { hidden: true });
+  await has("近 7 天"); await has("排序：文件大小");
   await click("清除筛选");
   assert.equal(await page.$$eval(".taskRow", r => r.length), 7);
-  await click("近一周大文件");
-  await has("近 7 天");
-  await click("排序与筛选");
-  await click("删除视图 近一周大文件");
-  await click("重置全部"); await click("完成");
 
   // Visible-only selection, mobile long press, recoverable bulk failures and accessible navigation.
   await page.focus('#main-tab-tasks');
@@ -1307,8 +1306,11 @@ try {
   await has('已选 0 / 2 项');
   assert.equal(await page.$eval('.selectActions button:last-child', button => button.disabled), true);
   await click('批量操作');
-  assert.equal(await page.$eval('.sheet', sheet => sheet.textContent.includes('导出所选任务 JSON')), false);
-  await click('关闭');
+  await page.waitForSelector('.wsBatchDialog[data-state="open"]');
+  assert.equal(await page.$('.sheet'), null, 'Batch menu must open as top-right popover without modal sheet');
+  assert.equal(await page.$eval('.wsBatchDialog', menu => menu.textContent.includes('导出所选任务 JSON')), false);
+  await click('批量操作');
+  await page.waitForSelector('.wsBatchDialog', { hidden: true });
   await page.evaluate(() => Array.from(document.querySelectorAll('.taskMain')).find(button => button.textContent.includes('航拍城市夜景-4K.mp4')).click());
   await click('批量操作');
   await click('导出所选任务 JSON（1）');
@@ -1316,6 +1318,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.taskListCalls.at(-1)), {
     name: 'task_list_export', args: { task_ids: ['done-vid'] },
   });
+  await click('更多已选操作');
   await click('导出链接');
   assert.deepEqual(await page.evaluate(() => window.phase4Calls.findLast(entry => entry.name === 'tasks_export_links').ids), ['done-vid']);
   await page.click('.typeStrip button:first-child');
@@ -1401,12 +1404,12 @@ try {
   await page.emulateMediaFeatures([]);
   await page.setViewport(recoveryViewport);
   await page.locator('.sheetClose').click();
-  await page.waitForFunction(() => document.querySelector('.sheet[data-state="open"] h2')?.textContent === '任务详情');
+  await page.waitForFunction(expected => document.querySelector('.sheet.taskDetailSheet[data-state="open"] h2')?.textContent === expected, {}, recoveryNames['remote-changed']);
   assert.equal(await page.evaluate(() => window.recoveryActions.length), 5, 'Cancelling from the sheet never clears parts');
   await click('移除');
   await has('请选择是否同时删除已下载的文件');
   await page.locator('.sheetClose').click();
-  await page.waitForFunction(() => document.querySelector('.sheet[data-state="open"] h2')?.textContent === '任务详情');
+  await page.waitForFunction(expected => document.querySelector('.sheet.taskDetailSheet[data-state="open"] h2')?.textContent === expected, {}, recoveryNames['remote-changed']);
   await click('关闭');
   await click(`更多操作 ${recoveryNames['remote-changed']}`);
   await page.locator('.mbActionItem:has(svg.lucide-rotate-cw)').click();
@@ -1441,26 +1444,24 @@ try {
   }, recoveryNames);
 
   await click('排序与筛选');
-  await click('文件大小'); await click('升序'); await click('完成');
-  assert.equal(await page.$eval('.taskTitle', title => title.textContent), '样片封面.png');
-  await click('排序与筛选');
-  await click('降序'); await click('完成');
+  await page.waitForSelector('.inlineFilterDrawer');
+  await click('文件大小');
   assert.equal(await page.$eval('.taskTitle', title => title.textContent), '开源数据集-2026.tar');
+  await click('文件大小');
+  assert.equal(await page.$eval('.taskTitle', title => title.textContent), '样片封面.png');
   await click('清除筛选');
-  await click('排序与筛选');
-  await page.click('.taskFilterAdvanced summary');
-  await click('筛选失败任务'); await click('剪贴板');
-  await page.type('.taskFilterAdvanced input[type="number"]', '20');
-  await click('完成');
+  await click('异常待处理');
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['临时直链安装包.zip']);
   await click('清除筛选');
+  await click('排序与筛选');
+  await page.waitForSelector('.inlineFilterDrawer', { hidden: true });
   await click('搜索任务');
   await page.type('input[aria-label="搜索文件名、链接或标签"]', '工作资料');
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['Linux-2026-ARM64.iso']);
   await click('搜索任务');
 
   // Batch menu
-  await click("批量操作"); await has("全部暂停（3）"); await click("全部暂停（3）");
+  await click("批量操作"); await has("全部暂停"); await click("全部暂停（3）");
   assert.equal(await page.evaluate(() => window.batchCalls.at(-1).action), "pause_all");
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
 
@@ -1508,8 +1509,8 @@ try {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "8");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await page.select('select[aria-label="单任务重名策略"]', "skip");
-  await page.select('select[aria-label="单任务代理覆盖"]', "direct");
+  await pickSelect(page, '[role="combobox"][aria-label="单任务重名策略"]', "skip");
+  await pickSelect(page, '[role="combobox"][aria-label="单任务代理覆盖"]', "direct");
   await click("保存高级策略");
   assert.deepEqual(await page.evaluate(() => window.lastCall), {
     name: "task_update_advanced",
@@ -1670,7 +1671,7 @@ try {
       created_at: Date.now(), completed_at: Date.now(), total_bytes: 6144, downloaded_bytes: 6144, source: "mobile" };
     window.maobuEvents([{ name: "task-updated", payload: { task } }]);
   });
-  const completedBtSelect = 'select[aria-label="选择已下载文件"]';
+  const completedBtSelect = '[role="combobox"][aria-label="选择已下载文件"]';
   const completedBtLast = name => page.evaluate(command => window.completedBtCalls?.findLast(call => call.name === command)?.args, name);
   await has("合辑容器.mp4");
   await click("更多操作 合辑容器.mp4");
@@ -1679,13 +1680,13 @@ try {
     ['选择已下载文件', '内置播放', '分享文件', '另存到手机目录'].includes(label))), ['选择已下载文件']);
   await page.$eval('.mbActionSheet .mbActionItem:has(svg.lucide-folder-output)', button => button.click());
   await page.waitForSelector(completedBtSelect);
-  assert.deepEqual(await page.$$eval(`${completedBtSelect} option`, options => options.map(option => option.value)),
+  assert.deepEqual(await readSelectOptions(page, completedBtSelect),
     ["", "第一目录/同名样片.mp4", "第二目录/同名样片.mp4", "封面/成品封面.png"]);
-  assert.equal(await page.$eval(completedBtSelect, select => select.value), "");
+  assert.equal(await getSelectValue(page, completedBtSelect), "");
   assert.equal(await page.$$eval('.sheet button', buttons => buttons.find(button => button.textContent === "打开文件")?.disabled), true);
   assert.equal(await completedBtLast("open"), undefined);
 
-  await page.select(completedBtSelect, "第一目录/同名样片.mp4");
+  await pickSelect(page, completedBtSelect, "第一目录/同名样片.mp4");
   await click("分享文件");
   assert.deepEqual(await completedBtLast("share_file"), { id: "bt-completed-ui", relative: "第一目录/同名样片.mp4" });
   await click("播放");
@@ -1725,7 +1726,7 @@ try {
     await page.waitForSelector(completedBtSelect);
   }
   await reopenCompletedBt();
-  await page.select(completedBtSelect, "第二目录/同名样片.mp4");
+  await pickSelect(page, completedBtSelect, "第二目录/同名样片.mp4");
   await click("另存到手机");
   assert.deepEqual(await completedBtLast("export"), { id: "bt-completed-ui", relative: "第二目录/同名样片.mp4" });
   await click("播放");
@@ -1736,13 +1737,14 @@ try {
   assert.deepEqual(await completedBtLast("media_subtitles"), { id: "bt-completed-ui", relative: "第二目录/同名样片.mp4" });
   await click("字幕");
   await click("同名样片.zh.vtt");
+  await click("外观");
   await page.waitForFunction(() => document.querySelector(".mpSubtitleSample .mpCueText")?.textContent === "第二个同名视频的字幕");
   await page.evaluate(() => window.maobuBack());
   await click("返回");
   await page.waitForSelector('.mpOverlay', { hidden: true });
 
   await reopenCompletedBt();
-  await page.select(completedBtSelect, "封面/成品封面.png");
+  await pickSelect(page, completedBtSelect, "封面/成品封面.png");
   await click("看图");
   await page.waitForSelector('.mvOverlay');
   await page.waitForFunction(() => window.completedBtCalls.some(call => call.name === "preview_prepare"));
@@ -1774,11 +1776,12 @@ try {
   await page.click('.topBar [data-media-search-toggle]');
   await page.waitForSelector('.mlSearchBar', { hidden: true });
 
-  const mediaOpenChoice = 'select[aria-label="已完成媒体的打开方式"]';
+  const mediaOpenChoice = '[role="combobox"][aria-label="已完成媒体的打开方式"]';
   await click("下载设置");
   await page.waitForSelector(mediaOpenChoice);
-  assert.equal(await page.$eval(mediaOpenChoice, input => input.value), "builtin");
-  await page.select(mediaOpenChoice, "system");
+  assert.equal(await page.$$eval("select", nodes => nodes.length), 0, "Settings must use CustomSelect instead of raw <select>");
+  assert.equal(await getSelectValue(page, mediaOpenChoice), "builtin");
+  await pickSelect(page, mediaOpenChoice, "system");
   await click("保存设置");
   await page.waitForFunction(() => window.lastSavedSettings?.open_file_action === "system");
   await click("任务列表");
@@ -1800,7 +1803,7 @@ try {
   await page.waitForSelector('.mpOverlay', { hidden: true });
 
   await reopenCompletedBt();
-  await page.select(completedBtSelect, "第二目录/同名样片.mp4");
+  await pickSelect(page, completedBtSelect, "第二目录/同名样片.mp4");
   assert.equal(await page.$eval('.taskDetailSheet .tools button.primary:has(svg.lucide-external-link)',
     button => button.textContent.trim()), "打开文件");
   await click("打开文件");
@@ -1817,8 +1820,8 @@ try {
   await page.evaluate(() => { window.failFileOpen = false; });
   await click("下载设置");
   await page.waitForSelector(mediaOpenChoice);
-  assert.equal(await page.$eval(mediaOpenChoice, input => input.value), "system");
-  await page.select(mediaOpenChoice, "builtin");
+  assert.equal(await getSelectValue(page, mediaOpenChoice), "system");
+  await pickSelect(page, mediaOpenChoice, "builtin");
   await click("保存设置");
   await page.waitForFunction(() => window.lastSavedSettings?.open_file_action === "builtin");
   await click("任务列表");
@@ -2057,15 +2060,16 @@ try {
   await page.waitForSelector(".mpDock");
   await checkLocalSubtitleImport({ page, click, has, downloaded: true });
   await click("播放列表");
+  await click("搜索与排序");
   await page.locator(".mpQueueFilters input").fill("第 2 集");
   assert.deepEqual(await page.$$eval(".mpQueueText > span", nodes => nodes.map(node => node.textContent)), ["样片队列第 2 集.mp4"]);
   await page.focus(".mpQueueFilters input");
   await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control");
   await page.keyboard.press("Backspace");
   await page.waitForFunction(() => document.querySelectorAll(".mpQueueItem").length === 2);
-  await page.select(".mpQueueFilters select", "size-desc");
+  await pickSelect(page, '.mpQueueFilters [role="combobox"]', "size-desc");
   assert.deepEqual(await page.$$eval(".mpQueueText > span", nodes => nodes.map(node => node.textContent)), ["航拍城市夜景-4K.mp4", "样片队列第 2 集.mp4"]);
-  await page.select(".mpQueueFilters select", "size-asc");
+  await pickSelect(page, '.mpQueueFilters [role="combobox"]', "size-asc");
   assert.deepEqual(await page.$$eval(".mpQueueText > span", nodes => nodes.map(node => node.textContent)), ["样片队列第 2 集.mp4", "航拍城市夜景-4K.mp4"]);
   await page.waitForFunction(() => {
     const drawer = document.querySelector(".mpDrawer");
@@ -2135,7 +2139,8 @@ try {
     return { left: r.left, right: r.right, innerWidth: window.innerWidth };
   });
   assert(popRect.left >= 0 && popRect.right <= popRect.innerWidth + 1, `Volume popover overflow: ${JSON.stringify(popRect)}`);
-  await click("150%");
+  await page.focus('.mpVolPopover input[type="range"]');
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
   await has("150%");
   await click("音量增益");
 
@@ -2333,12 +2338,7 @@ try {
     Array.from(document.querySelectorAll("details.settingsFold")).forEach(fold => { fold.open = true; });
   });
   await click("更新 Tracker"); await has("已更新 68 个 BT Tracker");
-  await page.evaluate(() => {
-    const label = [...document.querySelectorAll("label")].find(node => node.firstChild?.textContent === "文件下载代理");
-    const select = label.querySelector("select");
-    select.value = "manual";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await pickSelectByLabel(page, ".settingsPage", "文件下载代理", "manual");
   await page.locator('input[placeholder="http://主机:端口"]').fill("https://proxy.example.org:8443");
   await page.locator('input[autocomplete="new-password"]').fill("synthetic-password");
   await click("测试代理"); await has("延迟 42 ms");
@@ -2355,7 +2355,10 @@ try {
   await click("保存标签"); await has("已更新标签「项目资料」");
   assert.deepEqual(await page.evaluate(() => window.updatedTag), { id: "tag-work", name: "项目资料", color: "#6f42c1" });
   await click("任务列表");
-  await page.waitForFunction(() => [...document.querySelectorAll(".taskInfo")].some(row => row.innerText.includes("Linux-2026-ARM64.iso") && row.innerText.includes("项目资料")));
+  await click("搜索任务");
+  await page.locator('input[aria-label="搜索文件名、链接或标签"]').fill("项目资料");
+  await page.waitForFunction(() => [...document.querySelectorAll(".taskTitle")].some(el => el.textContent === "Linux-2026-ARM64.iso"));
+  await click("搜索任务");
   await click("下载设置");
   await page.waitForSelector(".settingsFold");
   await page.evaluate(() => { document.querySelectorAll("details.settingsFold").forEach(fold => { fold.open = true; }); });
@@ -2610,7 +2613,7 @@ try {
   await page.locator('[aria-label="编辑自动域名模板"] input[placeholder="example.com 或 *.example.com"]').fill("cdn.example.org");
   await click("选择模板目录");
   await has("Download/SpecialFolder");
-  await page.select('[aria-label="编辑自动域名模板"] select:has(option[value="export"])', "export");
+  await pickSelect(page, '[aria-label="编辑自动域名模板"] [role="combobox"][aria-label="模板完成动作"]', "export");
   await click("保存域名模板");
   await has("已保存域名模板");
   await page.locator('.subSectionCard input[type="url"]').fill("https://cdn.example.org/file.zip");
@@ -2627,9 +2630,9 @@ try {
   await has("域名模板完成动作 · 导出到目录");
   await click("使用全局目录");
   assert.equal(await page.$eval(".dirPickBar", bar => bar.textContent.includes("Download/SpecialFolder")), false);
-  await page.locator(".sheet details:has(.composer-options) summary").click();
-  assert.equal(await page.$eval('select[aria-label="完成后动作"]', select => select.value), "export");
-  await page.select('select[aria-label="完成后动作"]', "none");
+  await click("下载选项与高级请求头");
+  assert.equal(await getSelectValue(page, '[role="combobox"][aria-label="完成后动作"]'), "export");
+  await pickSelect(page, '[role="combobox"][aria-label="完成后动作"]', "none");
   await click("开始下载");
   await page.waitForSelector(".sheet", { hidden: true });
   const explicitDomainTask = await page.evaluate(() => window.taskAddCalls.at(-1));
@@ -2827,11 +2830,8 @@ try {
   await click("任务列表");
   await click("新建下载");
   await page.waitForSelector('.sheet[data-state="open"]');
-  assert(await page.$(".sheet.sheetDialog") !== null, "Expected centered dialog Composer");
-  await click("高级参数");
-  await page.waitForSelector('.sheet details:has(.composer-options)[open]');
-  await click("基础下载");
-  await page.click(".composer-history summary");
+  assert(await page.$(".sheet.composerDialog") !== null, "Expected bottom sheet Composer");
+  await click("最近链接");
   await click("https://example.org/file.zip");
   assert.equal(await page.$eval(".sheet textarea", node => node.value), "https://example.org/file.zip");
   await page.$eval(".sheet textarea", node => { node.focus(); node.select(); });
@@ -2843,18 +2843,11 @@ try {
   await click("省流 2 路");
   await page.waitForFunction(() => !document.querySelector('.sheet small[role="status"]')?.textContent.includes("计划于"));
   await click("高速 16 路");
-  await page.evaluate(() => {
-    Array.from(document.querySelectorAll(".sheet summary")).find(s => s.innerText.includes("下载选项与高级请求头")).click();
-  });
+  await click("下载选项与高级请求头");
   await page.type('.sheet input[placeholder="可选，来源页地址"]', "https://ref.example.org/");
   await page.type('.sheet input[placeholder="可选，仅用于当前 HTTPS 站点"]', "Bearer synthetic");
-  await page.evaluate(() => {
-    const label = Array.from(document.querySelectorAll(".sheet label")).find(node => node.firstChild?.textContent === "优先级");
-    const select = label.querySelector("select");
-    select.value = "-1";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await page.select('.sheet select[aria-label="完成后动作"]', "export");
+  await pickSelectByLabel(page, ".sheet", "优先级", "-1");
+  await pickSelect(page, '.sheet [role="combobox"][aria-label="完成后动作"]', "export");
   await click("预检链接");
   await has("Ubuntu-26.04-arm64.iso");
   assert.equal(await page.evaluate(() => window.composerPrecheckCalls.at(-1).headers.Authorization), "Bearer synthetic");
@@ -2884,9 +2877,8 @@ try {
   await page.evaluate(() => window.maobuIncoming({ text: "https://example.org/first.zip\nhttps://other.example/second.zip" }));
   await page.waitForSelector('.sheet[data-state="open"]');
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
-  const advancedComposer = "details:has(.composer-options)";
-  await page.locator(`.sheet ${advancedComposer} summary`).click();
-  await page.waitForSelector(`.sheet ${advancedComposer}[open]`);
+  await click("下载选项与高级请求头");
+  await page.waitForSelector(".sheet .composerAdvPanel");
   await page.locator('.sheet input[placeholder="可选，仅用于当前站点"]').fill("sid=fixture");
   await page.locator('.sheet input[placeholder="可选，仅用于当前 HTTPS 站点"]').fill("Bearer synthetic");
   await click("开始下载");
@@ -2939,7 +2931,7 @@ try {
   const conflictReasons = ["下载链接相同", "最终下载链接相同", "目标文件路径相同"];
   for (const [i, name] of conflictNames.entries()) {
     await click(`定位任务 ${name}（${conflictReasons[i]}）`);
-    await page.waitForFunction(label => document.querySelector(".sheetSubtitle")?.textContent === label, {}, name);
+    await page.waitForFunction(label => document.querySelector(".sheet.taskDetailSheet h2")?.textContent === label, {}, name);
     assert.equal(await page.$eval('.tabs button[aria-selected="true"]', node => node.getAttribute("aria-label")),
       i === 1 ? "历史（含已取消）" : "全部");
     assert.equal(await page.$('input[aria-label="搜索文件名、链接或标签"]'), null);
@@ -3068,7 +3060,7 @@ try {
   await page.evaluate(() => {
     Array.from(document.querySelectorAll(".sortItem")).find(b => b.innerText.includes("导出全部链接")).click();
   });
-  await page.waitForSelector(".sheet", { hidden: true });
+  await page.waitForSelector(".wsBatchDialog", { hidden: true });
   assert.equal(await page.evaluate(() => window.phase4Calls.at(-1).name), "tasks_export_links");
 
   await page.evaluate(() => {
@@ -3089,7 +3081,7 @@ try {
     Array.from(document.querySelectorAll(".sheet summary")).find(s => s.innerText.includes("BT 下载选项")).click();
   });
   await page.type('.sheet input[placeholder="0 为不限"]', "2048");
-  await page.select('.sheet select[aria-label="BT 重名策略"]', "skip");
+  await pickSelect(page, '.sheet [role="combobox"][aria-label="BT 重名策略"]', "skip");
   await click("先添加为暂停");
   await click("优先下载预览片段");
   await click("添加为暂停");
@@ -3363,7 +3355,7 @@ try {
   await page.waitForSelector(".mpOverlay");
   await page.waitForSelector('button[aria-label="画中画"]');
   await click("更多播放操作");
-  await has("播放操作");
+  await page.waitForSelector(".mpPopActions .mpActionList");
   await click("保存当前画面");
   await has("图片已保存：fixture-frame.png");
   assert.equal(await page.evaluate(() => window.frameCalls.length), 1);
@@ -3381,7 +3373,7 @@ try {
         const box = button.getBoundingClientRect();
         const style = getComputedStyle(button);
         return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
-          && style.backgroundColor === "rgb(35, 40, 51)" && style.color === "rgb(243, 244, 246)";
+          && style.backgroundColor === "rgba(0, 0, 0, 0)" && style.color === "rgba(235, 242, 252, 0.92)";
       });
     });
     await page.screenshot({ path: join(out, `player-frame-actions-320-${theme}.png`) });
@@ -3417,6 +3409,7 @@ try {
   });
   await page.waitForFunction(() => window.phase4Calls.some(c => c.name === "native_player_select_track" && c.index === 2));
   await click("演示视频.vtt");
+  await click("外观");
   await page.waitForFunction(() => document.querySelector(".mpSubtitleSample .mpCueText")?.textContent === "猫步下载器移动端字幕测试");
   await click("字幕颜色 暖黄");
   await click("字幕底衬");
@@ -3436,6 +3429,7 @@ try {
   await page.waitForSelector(".mpOverlay", { hidden: true });
   await click("播放媒体");
   await click("字幕");
+  await click("外观");
   await page.waitForSelector('button[aria-label="字幕颜色 暖黄"][aria-pressed="true"]');
   assert.equal(await page.$eval('input[aria-label="字幕字号"]', el => el.value), "36");
   await page.evaluate(() => window.maobuBack());
@@ -3522,8 +3516,8 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('.sheet details > summary')]
     .find(summary => summary.textContent.trim() === '完成后动作').click());
   await page.waitForSelector('[aria-label="任务完成后动作"]:enabled');
-  assert.equal(await page.$eval('[aria-label="任务完成后动作"]', select => select.value), 'none');
-  await page.select('[aria-label="任务完成后动作"]', 'export');
+  assert.equal(await getSelectValue(page, '[aria-label="任务完成后动作"]'), 'none');
+  await pickSelect(page, '[aria-label="任务完成后动作"]', 'export');
   await click('保存完成动作');
   await has('完成动作已保存');
   await click('关闭');
@@ -3532,14 +3526,14 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('.sheet details > summary')]
     .find(summary => summary.textContent.trim() === '完成后动作').click());
   await page.waitForSelector('[aria-label="任务完成后动作"]:enabled');
-  assert.equal(await page.$eval('[aria-label="任务完成后动作"]', select => select.value), 'export');
-  await page.select('[aria-label="任务完成后动作"]', 'none');
+  assert.equal(await getSelectValue(page, '[aria-label="任务完成后动作"]'), 'export');
+  await pickSelect(page, '[aria-label="任务完成后动作"]', 'none');
   await click('保存完成动作');
   await page.waitForFunction(() => window.taskCompletionActions['queue-normal'] === 'none');
   await click('关闭');
   await page.evaluate(() => window.maobuEvents([{ name: 'snapshot', payload: window.queueFixtures }]));
 
-  await click('排序与筛选'); await click('队列顺序'); await click('完成');
+  await click('排序与筛选'); await click('队列顺序'); await click('排序与筛选');
   const queuedNames = () => page.$$eval('.taskTitle', titles => titles.map(title => title.textContent));
   const saveQueuePriority = async (label, expected) => {
     await openNormalTaskDetails(); await click('信息与操作');
@@ -3559,13 +3553,17 @@ try {
   assert.deepEqual(await queuedNames(), ['高优先级任务', '普通任务', '计划下载', '低优先级任务']);
 
   await click('选择多个任务');
+  await click('更多已选操作');
   assert.equal(await page.$eval('.selectBar button[aria-label="队列优先级"]', button => button.disabled), true);
+  await click('更多已选操作');
   await page.evaluate(() => [...document.querySelectorAll('.taskMain')]
     .filter(button => ['高优先级任务', '普通任务'].includes(button.querySelector('.taskTitle')?.textContent)).forEach(button => button.click()));
+  await click('更多已选操作');
   await click('队列优先级'); await has('批量调整队列优先级');
   await page.evaluate(() => window.maobuBack());
   await page.waitForSelector('.sheet', { hidden: true });
   await has('已选 2 / 4 项');
+  await click('更多已选操作');
   await click('队列优先级'); await click('移到队尾'); await has('已调整 2 项队列优先级');
   assert.deepEqual(await page.evaluate(() => window.lastQueuePriority), { ids: ['queue-high', 'queue-normal'], action: 'tail' });
   await page.waitForFunction(() => [...document.querySelectorAll('.taskTitle')].map(title => title.textContent).join() ===
@@ -3597,7 +3595,8 @@ try {
   await has('普通任务');
   await click('更多操作 普通任务');
   await has('重新下载');
-  await click('关闭');
+  await click('更多操作 普通任务');
+  await page.waitForSelector('.mbActionSheet', { hidden: true });
 
   const historyOutputButtons = '[role="dialog"] button';
   async function openHistoryOutputTask(name, id) {
@@ -3680,40 +3679,25 @@ try {
     ['普通任务', '超过主列表条数.pdf', '超过归档天数.pdf'].sort());
   await page.evaluate(() => document.querySelector('.toast')?.click());
   await click('排序与筛选');
-  await has('完成日期');
-  await click('自定义日期');
-  const archivedDate = await page.evaluate(() => {
-    const date = new Date(Date.now() - 2 * 86_400_000);
-    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part, idx) => String(part).padStart(idx ? 2 : 4, "0")).join("-");
-  });
-  for (const input of await page.$$('.sheet input[type="date"]')) {
-    await input.evaluate((element, value) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, value);
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-    }, archivedDate);
-  }
-  await has('仅显示有完成时间的记录。');
-  await page.$eval('.sheet input[type="date"]', input => input.scrollIntoView({ block: 'center' }));
+  await page.waitForSelector('.inlineFilterDrawer');
+  assert.equal(await page.$('.sheet'), null);
+  await click('近 7 天');
+  assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent).sort()),
+    ['普通任务', '超过主列表条数.pdf'].sort());
   for (const theme of ['light', 'dark']) {
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
-    assert.equal(await page.$eval('.sheet', panel => panel.scrollWidth <= panel.clientWidth), true);
+    assert.equal(await page.$eval('.inlineFilterDrawer', panel => panel.scrollWidth <= panel.clientWidth + 1), true);
     await page.screenshot({ path: join(out, `filter-history-date-320-${theme}.png`) });
   }
-  await page.type('input[aria-label="视图名称"]', '已完成日期窗口');
-  await click('保存视图');
-  await click('完成');
-  await has(`完成日期 · ${archivedDate} 至 ${archivedDate}`);
-  assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['超过主列表条数.pdf']);
+  await click('排序与筛选');
+  await page.waitForSelector('.inlineFilterDrawer', { hidden: true });
+  await has('完成日期 · 近 7 天');
   await click('清除筛选');
   assert.equal(await page.$$eval('.taskTitle', titles => titles.length), 3);
-  await click('已完成日期窗口');
-  assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['超过主列表条数.pdf']);
-  await click('清除筛选');
   await click('已完成');
   await has('新完成的任务.pdf');
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['新完成的任务.pdf']);
-  await click('排序与筛选'); await click('今天'); await click('完成');
+  await click('排序与筛选'); await click('今天'); await click('排序与筛选');
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['新完成的任务.pdf']);
   await click('清除筛选');
 
@@ -3772,8 +3756,8 @@ try {
   await click('下载设置');
   const defaultCompletionField = '[aria-label="默认完成动作"]';
   await page.waitForSelector(`${defaultCompletionField}:enabled`);
-  assert.equal(await page.$eval(defaultCompletionField, select => select.value), 'none');
-  await page.select(defaultCompletionField, 'open');
+  assert.equal(await getSelectValue(page, defaultCompletionField), 'none');
+  await pickSelect(page, defaultCompletionField, 'open');
   await page.evaluate(() => document.querySelector('.toast')?.click());
   for (const theme of ["light", "dark"]) {
     await click(theme === "light" ? "浅色" : "深色");
@@ -3792,18 +3776,18 @@ try {
     await page.waitForSelector('.sheet[data-state="open"]');
     await page.evaluate(() => {
       document.querySelector('.toast')?.click();
-      document.querySelector('.sheet details:has(.composer-options)').open = true;
     });
-    await page.waitForSelector('.sheet select[aria-label="完成后动作"]:enabled');
+    await click("下载选项与高级请求头");
+    await page.waitForSelector('.sheet [role="combobox"][aria-label="完成后动作"]:enabled');
   }
-  const completionField = '.sheet select[aria-label="完成后动作"]';
+  const completionField = '.sheet [role="combobox"][aria-label="完成后动作"]';
   await openDefaultCompletionDraft('https://example.org/default-completion.mp4');
-  assert.equal(await page.$eval(completionField, select => select.value), 'open');
+  assert.equal(await getSelectValue(page, completionField), 'open');
   await click('开始下载');
   await page.waitForSelector('.sheet', { hidden: true });
   assert.equal(await page.evaluate(() => window.taskAddCalls.at(-1).completion_action), 'open');
   await openDefaultCompletionDraft('https://example.org/override-completion.mp4');
-  await page.select(completionField, 'none');
+  await pickSelect(page, completionField, 'none');
   await click('开始下载');
   await page.waitForSelector('.sheet', { hidden: true });
   assert.equal(await page.evaluate(() => window.taskAddCalls.at(-1).completion_action), 'none');

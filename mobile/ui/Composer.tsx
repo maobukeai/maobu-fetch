@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CustomSelect } from "./components/CustomSelect";
 import {
-  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, KeyRound, Layers, Link2, ListFilter, LoaderCircle,
-  SearchCheck, SlidersHorizontal, Terminal, X,
+  ArrowDownToLine, ClipboardPaste, FileUp, FolderOpen, History, KeyRound, Link2, ListFilter, LoaderCircle,
+  SearchCheck, Terminal, X,
 } from "lucide-react";
 import {
   call, message,
@@ -10,7 +11,6 @@ import {
 } from "./bridge";
 import { bytes, drives, isMagnetUrl, links, platform } from "./model";
 import { Sheet } from "./Sheet";
-import { SegmentedSlider } from "./components/SegmentedSlider";
 import { ToggleSwitch } from "./components/ToggleSwitch";
 import { MediaPicker } from "./MediaPicker";
 import { TelegramBatch } from "./TelegramBatch";
@@ -45,7 +45,7 @@ function isDirectDomainFile(mode: string, url: string) {
   catch { return false; }
 }
 
-export function Composer({ input, close, added, onLocateTask, onConfirmation, suspended, waitingShares }: {
+export function Composer({ input, close, added, onLocateTask, onConfirmation, suspended, waitingShares, backRef }: {
   input: Incoming;
   close: () => void;
   added: (count: number) => void;
@@ -53,6 +53,7 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   onConfirmation: () => void;
   suspended?: boolean;
   waitingShares: number;
+  backRef?: { current: (() => boolean) | null };
 }) {
   const tr = useComposerText();
   const initialRawText = input.text || "";
@@ -86,12 +87,14 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const [completionOverride, setCompletionOverride] = useState<MobileCompletionAction>();
   const [globalDir, setGlobalDir] = useState<DownloadDirConfig | null>(null);
   const [taskDir, setTaskDir] = useState<TaskDirPick | null>(null);
+  const taskDirFromTemplate = useRef(false);
   const [useGlobalDirectory, setUseGlobalDirectory] = useState(false);
   const [loadedDomainDefaults, setLoadedDomainDefaults] = useState<{ url: string; value: DomainDefaults }>();
   const [templates, setTemplates] = useState<MobileTaskTemplate[]>([]);
   const [activeTpl, setActiveTpl] = useState("");
-  const [activeTab, setActiveTab] = useState<"basic" | "adv">("basic");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
+  const advRef = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<Selection>();
   const [pageLinks, setPageLinks] = useState<PageFileLinks>();
   const [exactLinks, setExactLinks] = useState<string[]>();
@@ -126,13 +129,11 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const canPrecheck = !sel && urls.length === 1 && !telegramFlow && !isDrive && !allBt && !enterpriseBaiduPage && !provider
     && /^https?:\/\//i.test(urls[0]) && (mode === "auto" || mode === "file");
 
-  useEffect(() => {
-    if (sel || allBt || telegramFlow) setActiveTab("basic");
-  }, [sel, allBt, telegramFlow]);
-
-  function switchTab(next: "basic" | "adv") {
-    setActiveTab(next);
-    setAdvOpen(next === "adv");
+  function openAdvancedSection() {
+    setAdvOpen(true);
+    requestAnimationFrame(() => {
+      advRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
   }
   const precheckConflicts = canPrecheck && precheck?.conflicts?.length ? precheck.conflicts : null;
   const conflicts = canPrecheck ? precheckConflicts ?? localConflicts : null;
@@ -140,13 +141,21 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const diskShortage = canPrecheck && precheck?.disk_state === "insufficient" ? precheck : null;
   const confirmingDisk = !!diskShortage && pendingDiskConfirmation === diskShortage;
   const safeClose = () => { if (!running.current || editable.current) { media.cancel(); close(); } };
-  if (!suspended) window.maobuBack = () => {
-    if (pageLinks) setPageLinks(undefined);
-    else if (confirmingDisk) setPendingDiskConfirmation(null);
-    else if (confirmingConflict) setPendingConflictConfirmation(null);
-    else safeClose();
-    return true;
-  };
+  useEffect(() => {
+    if (!backRef) return;
+    if (suspended) {
+      backRef.current = null;
+      return;
+    }
+    backRef.current = () => {
+      if (pageLinks) setPageLinks(undefined);
+      else if (confirmingDisk) setPendingDiskConfirmation(null);
+      else if (confirmingConflict) setPendingConflictConfirmation(null);
+      else safeClose();
+      return true;
+    };
+    return () => { backRef.current = null; };
+  });
 
   useEffect(() => {
     let alive = true;
@@ -302,8 +311,24 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     setError("");
     try {
       const picked = await call<TaskDirPick | null>("dir_pick_for_task");
-      if (picked && picked.treeUri) { invalidatePrecheck(); setTaskDir(picked); setUseGlobalDirectory(false); }
+      if (picked && picked.treeUri) { invalidatePrecheck(); taskDirFromTemplate.current = false; setTaskDir(picked); setUseGlobalDirectory(false); }
     } catch (e) { setError(message(e)); }
+  }
+  function resetTemplate() {
+    invalidatePrecheck();
+    setActiveTpl("");
+    setConnections("");
+    setLimit("");
+    setSchedule("");
+    setCollision("");
+    if (taskDirFromTemplate.current) {
+      taskDirFromTemplate.current = false;
+      setTaskDir(null);
+    }
+    setHeaderReferer("");
+    setHeaderUa("");
+    setHeaderCookie("");
+    setHeaderAuthorization("");
   }
   function applyTemplate(tpl: MobileTaskTemplate) {
     invalidatePrecheck();
@@ -313,7 +338,13 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     setLimit(tpl.speed_limit_kbps ? String(tpl.speed_limit_kbps) : "");
     setSchedule(nextPresetStart(tpl.scheduled_at));
     setCollision(tpl.collision_policy || "");
-    if (tpl.save_dir_uri && tpl.save_dir_label) setTaskDir({ treeUri: tpl.save_dir_uri, label: tpl.save_dir_label });
+    if (tpl.save_dir_uri && tpl.save_dir_label) {
+      taskDirFromTemplate.current = true;
+      setTaskDir({ treeUri: tpl.save_dir_uri, label: tpl.save_dir_label });
+    } else if (taskDirFromTemplate.current) {
+      taskDirFromTemplate.current = false;
+      setTaskDir(null);
+    }
     setHeaderReferer(tpl.headers?.Referer || tpl.headers?.referer || "");
     setHeaderUa(tpl.headers?.["User-Agent"] || tpl.headers?.["user-agent"] || "");
     setHeaderCookie(tpl.headers?.Cookie || tpl.headers?.cookie || "");
@@ -497,28 +528,22 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const switchableDomainDirectory = !taskDir && (!!domainDefaults?.save_dir_label || batchUsesDomainFolders);
   const directoryPicker = <div className={"dirPickBar" + (switchableDomainDirectory ? " domainDirPickBar" : "")} role="group" aria-label={tr("location")}>
     <div className="dirPickInfo">
-      <FolderOpen />
-      <span><small>{tr(!taskDir && domainDirectory ? "templateSaveTo" : "saveTo")}</small><strong className="dirPathText">{displayDir}</strong></span>
+      <FolderOpen aria-hidden="true" />
+      <span>
+        {!taskDir && domainDirectory && <small className="composerDomainPrefix">{tr("templateSaveTo")}</small>}
+        <strong className="dirPathText">{displayDir}</strong>
+      </span>
     </div>
-    <div className="tools">
+    <div className="composerDirActions">
       {taskDir && <button type="button" className="icon searchClear" aria-label={tr("resetFolder")}
         disabled={busy} onClick={() => { invalidatePrecheck(); setTaskDir(null); setUseGlobalDirectory(true); }}><X /></button>}
-      {switchableDomainDirectory && <button type="button" className="miniBtn" disabled={busy}
+      {switchableDomainDirectory && <button type="button" className="composerLinkBtn" disabled={busy}
         onClick={() => { invalidatePrecheck(); setUseGlobalDirectory(!useGlobalDirectory); }}>{tr(useGlobalDirectory ? "useTemplateFolder" : "useGlobalFolder")}</button>}
-      <button type="button" className="miniBtn" disabled={busy} onClick={() => void pickTaskDir()}>{tr("changeFolder")}</button>
+      <button type="button" className="composerLinkBtn" aria-label={tr("changeFolder")} disabled={busy} onClick={() => void pickTaskDir()}>{tr("changeShort")}</button>
     </div>
   </div>;
   const btControls = <ComposerBtOptions limit={limit} collision={collision} paused={btPaused} streaming={btStreaming}
     busy={busy} onLimit={setLimit} onCollision={setCollision} onPaused={setBtPaused} onStreaming={setBtStreaming} />;
-  const footerSummary = sel
-    ? tr("summary.selectedFiles", { count: indices.length })
-    : displayDir;
-  const footerDetail = allBt
-    ? (btPaused ? tr("addPaused") : tr("bt.options"))
-    : [
-        connections ? tr("summary.connections", { count: connections }) : tr("summary.defaultConnections"),
-        limit ? `${limit} KB/s` : "",
-      ].filter(Boolean).join(" · ");
 
   const footerAction = confirmingDisk && diskShortage ? (
     <div className="composerConfirmation">
@@ -540,11 +565,7 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     </div>
   ) : (sel || !telegramFlow) ? (
     <div className="composerFooterRow">
-      <div className="composerFooterMeta">
-        <strong title={footerSummary}>{footerSummary}</strong>
-        <small>{footerDetail}</small>
-      </div>
-      <button className="primary composerSubmitBtn" disabled={busy || prechecking || waitingForCompletionDefault || (sel ? !indices.length : !text.trim()) ||
+      <button className="primary full composerSubmitBtn" disabled={busy || prechecking || waitingForCompletionDefault || (sel ? !indices.length : !text.trim()) ||
         (!!media.view && (!media.episodes.length || (!media.view.formats.length && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || "")))))}
         onClick={() => submit()}>
         {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}
@@ -559,32 +580,23 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     </div>
   ) : undefined;
 
-  return <Sheet title={tr(sel ? "files" : "new")} close={safeClose} closeLabel={tr("close")} dismissible={!busy || cancellable} footer={footerAction} variant="dialog" className="composerDialog">
+  const titleBadge = !sel ? (
+    <span className={"composerCountBadge" + (urls.length ? " isBlue" : "")}>
+      {urls.length ? tr("summary.links", { count: urls.length }) : tr("summary.hint")}
+    </span>
+  ) : undefined;
+
+  return <Sheet title={tr(sel ? "files" : "new")} titleBadge={titleBadge} close={safeClose} closeLabel={tr("close")} dismissible={!busy || cancellable} footer={footerAction} variant="sheet" className="composerDialog">
     {waitingShares > 0 && <p className="mutedSmall" role="status">
       {tr("waitingShares", { count: waitingShares })}
     </p>}
-    {!sel && !allBt && !telegramFlow && (
-      <div className="composerSegBar">
-        <SegmentedSlider
-          options={[
-            { value: "basic", label: tr("tabs.basic") },
-            { value: "adv", label: tr("tabs.advanced") },
-          ]}
-          value={activeTab}
-          onChange={switchTab}
-          variant="pill"
-          size="sm"
-          ariaLabel={tr("tabs.aria")}
-        />
-      </div>
-    )}
     {sel ? <>
       {!!sel.omitted && <p role="status" className="mutedSmall">
         {tr("quarkOmitted", { count: sel.omitted })}
       </p>}
       <ComposerFileSelection rows={sel.rows} indices={indices} onChange={setIndices} busy={busy}
         individualSelection={!!sel.omitted} />
-      {directoryPicker}
+      <div className="composerSettingsGroup">{directoryPicker}</div>
       {sel.torrent && btControls}
       {sel.provider === "quark" && indices.length > 0 && (
         <ToggleSwitch checked={quarkSaveSelection === indices} disabled={busy}
@@ -593,14 +605,8 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       )}
       <button className="textBtn" disabled={busy} onClick={() => { setSel(undefined); setQuarkSaveSelection(undefined); setError(""); }}>{tr("backToLinks")}</button>
     </> : <>
-      <div className={"composerBasicPane" + (activeTab === "adv" ? " isTabHidden" : "")}>
+      <div className="composerBasicPane">
         <section className="composerInputCard">
-          <div className="composerCardHead">
-            <label htmlFor="composer-url-input" className="composerCardLabel">{tr("input")}</label>
-            <span className="composerCountBadge">
-              {urls.length ? tr("summary.links", { count: urls.length }) : tr("summary.hint")}
-            </span>
-          </div>
           <textarea id="composer-url-input" aria-label={tr("input")} autoCapitalize="none" spellCheck={false} value={text} disabled={busy}
             onChange={e => changeText(e.target.value)} placeholder={tr("placeholder")} rows={media.view ? 2 : 3} />
           {(curlParsed || showExtractCleanLinks) && (
@@ -618,7 +624,7 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
                       type="button"
                       className="composerSmartInspectBtn"
                       disabled={busy}
-                      onClick={() => switchTab("adv")}
+                      onClick={openAdvancedSection}
                     >
                       {tr("curl.inspectAdvanced")}
                     </button>
@@ -638,31 +644,135 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
               )}
             </div>
           )}
-          <div className="tools composerQuickTools">
-            <button disabled={busy} onClick={() => void work(async () => {
-              const value = await call<string>("clipboard"); if (!value) throw new ComposerError("error.emptyClipboard");
-              changeText(value);
-            })}><ClipboardPaste />{tr("paste")}</button>
-            <button disabled={busy} onClick={pick}><FileUp />{tr("pickTorrent")}</button>
-            {!exactLinks && urls.length === 1 && !isDrive && canReadPageLinks(urls[0]) &&
-              <button type="button" disabled={busy} onClick={() => void work(extractFromPage)}><Link2 />{tr("extractLinks")}</button>}
-            {canPrecheck && <button type="button" disabled={busy || prechecking} onClick={() => void runPrecheck()}>
-              {prechecking ? <LoaderCircle className="spin" /> : <SearchCheck />}{tr(prechecking ? "prechecking" : "precheck")}</button>}
+          <div className="composerQuickTools">
+            <div className="composerQuickLeft">
+              <button type="button" className="composerChip" disabled={busy} onClick={() => void work(async () => {
+                const value = await call<string>("clipboard"); if (!value) throw new ComposerError("error.emptyClipboard");
+                changeText(value);
+              })}><ClipboardPaste /><span>{tr("paste")}</span></button>
+              <button type="button" className="composerChip" disabled={busy} aria-label={tr("pickTorrent")} onClick={pick}>
+                <FileUp /><span>{tr("pickTorrentShort")}</span>
+              </button>
+              <button type="button" className={"composerChip" + (historyOpen ? " isActive" : "")} disabled={busy}
+                aria-expanded={historyOpen} aria-label={tr("history.title")}
+                onClick={() => setHistoryOpen(open => !open)}>
+                <History /><span>{tr("history.short")}</span>
+              </button>
+              {!exactLinks && urls.length === 1 && !isDrive && canReadPageLinks(urls[0]) && (
+                <button type="button" className="composerChip" disabled={busy} onClick={() => void work(extractFromPage)}>
+                  <Link2 /><span>{tr("extractLinks")}</span>
+                </button>
+              )}
+            </div>
+            {canPrecheck && (
+              <button type="button" className="composerChip isAccent" disabled={busy || prechecking}
+                aria-label={tr(prechecking ? "prechecking" : "precheck")}
+                onClick={() => void runPrecheck()}>
+                {prechecking ? <LoaderCircle className="spin" /> : <SearchCheck />}
+                <span>{tr(prechecking ? "prechecking" : "precheckShort")}</span>
+              </button>
+            )}
           </div>
+          {historyOpen && <ComposerHistory disabled={busy} onChoose={url => { changeText(url); setHistoryOpen(false); }} />}
         </section>
 
-        <ComposerHistory disabled={busy} onChoose={changeText} />
-        {directoryPicker}
+        <div className="composerSettingsGroup">
+          {directoryPicker}
+          {!allBt && (
+            <div className="composerTplRow">
+              <div className="composerTplList" role="group" aria-label={tr("applyTemplate")}>
+                <button type="button" disabled={busy}
+                  className={"composerTplPill" + (!activeTpl ? " active" : "")}
+                  aria-pressed={!activeTpl} onClick={resetTemplate}>{tr("templateDefault")}</button>
+                {templates.map(tpl => (
+                  <button key={tpl.id} type="button" disabled={busy}
+                    className={"composerTplPill" + (activeTpl === tpl.id ? " active" : "")}
+                    aria-pressed={activeTpl === tpl.id}
+                    onClick={() => activeTpl === tpl.id ? resetTemplate() : applyTemplate(tpl)}>{tpl.name}</button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={"composerLinkBtn composerAdvToggle" + (advOpen ? " isOpen" : "")}
+                disabled={busy}
+                aria-expanded={advOpen}
+                aria-label={tr("advanced")}
+                onClick={() => setAdvOpen(open => !open)}
+              >
+                {tr(advOpen ? "advancedCollapse" : "advancedShort")}
+              </button>
+            </div>
+          )}
+          {!allBt && advOpen && (
+            <div ref={advRef} className="composerAdvPanel">
+              <fieldset className="composer-options" disabled={busy}>
+                <div className="composerAdvGrid">
+                  <label className="field">{tr("linkType")}<CustomSelect
+                    value={mode}
+                    onChange={next => { media.reset(); invalidatePrecheck(); setMode(next); }}
+                    options={(["auto", "page", "enhanced", "hls", "dash", "file"] as const).map(id => ({ value: id, label: tr(`mode.${id}`) }))}
+                  /></label>
+                  <label className="field">{tr("priority")}<CustomSelect
+                    value={priority}
+                    onChange={next => setPriority(Number(next))}
+                    options={mobilePriorities.map(item => ({ value: item.value, label: tr(item.key) }))}
+                  /></label>
+                </div>
+                <label className="field">{tr("name")}<input value={name} onChange={e => { setName(e.target.value); invalidatePrecheck(); }} placeholder={tr("originalName")} /></label>
+                <div className="composerAdvGrid">
+                  <label className="field">{tr("connections")}<CustomSelect
+                    ariaLabel={tr("taskConnections")}
+                    value={connections}
+                    onChange={next => setConnections(String(next))}
+                    options={[
+                      { value: "", label: tr("inheritSettings") },
+                      ...[1, 2, 4, 8, 16, 32].map(i => ({ value: String(i), label: String(i) })),
+                    ]}
+                  /></label>
+                  <label className="field">{tr("speedLimit")}<input type="number" min="0" value={limit} placeholder={tr("unlimited")} onChange={e => setLimit(e.target.value)} /></label>
+                </div>
+                <div className="composerAdvGrid">
+                  <label className="field">{tr("collision")}<CustomSelect
+                    value={collision}
+                    onChange={next => setCollision(next as "" | CollisionPolicy)}
+                    options={[
+                      { value: "", label: tr("inheritGlobal") },
+                      ...(["rename", "skip", "overwrite"] as const).map(id => ({ value: id, label: tr(id) })),
+                    ]}
+                  /></label>
+                  <label className="field">{tr("completion")}<CustomSelect
+                    ariaLabel={tr("completion")}
+                    value={completionOverride ?? domainDefaults?.mobile_completion_action ?? defaultCompletionAction ?? "none"}
+                    disabled={busy || waitingForCompletionDefault}
+                    onChange={next => setCompletionOverride(normalizeMobileCompletionAction(String(next)))}
+                    options={MOBILE_COMPLETION_OPTIONS.map(action => ({ value: action.value, label: tr(`completion.${action.value}`) }))}
+                  /></label>
+                </div>
+                <small className="composerAdvHint">{tr("completionHint")}</small>
+
+                <div className="composerAdvSection"><span>{tr("advGroup.headers")}</span></div>
+                <div className="composerAdvGrid">
+                  <label className="field">Referer<input autoCapitalize="none" spellCheck={false} value={headerReferer} onChange={e => { setHeaderReferer(e.target.value); invalidatePrecheck(); }} placeholder={tr("refererHint")} /></label>
+                  <label className="field">User-Agent<input autoCapitalize="none" spellCheck={false} value={headerUa} onChange={e => { setHeaderUa(e.target.value); invalidatePrecheck(); }} placeholder={tr("userAgentHint")} /></label>
+                </div>
+                <div className="composerAdvGrid">
+                  <label className="field">Cookie<input type="password" autoComplete="off" value={headerCookie} onChange={e => { setHeaderCookie(e.target.value); invalidatePrecheck(); }} placeholder={tr("cookieHint")} /></label>
+                  <label className="field">Authorization<input type="password" autoComplete="off" value={headerAuthorization} onChange={e => { setHeaderAuthorization(e.target.value); invalidatePrecheck(); }} placeholder={tr("authHint")} /></label>
+                </div>
+
+                <div className="composerAdvSection"><span>{tr("advGroup.verifySchedule")}</span></div>
+                <label className="field">{tr("checksum")}<input value={checksum} autoCapitalize="none" spellCheck={false}
+                  onChange={e => setChecksum(e.target.value.trim())} placeholder={tr("checksumHint")} /></label>
+                <label className="field">{tr("startTime")}<input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)} /></label>
+                <small className="composerAdvHint">{tr("startTimeHint")}</small>
+              </fieldset>
+            </div>
+          )}
+        </div>
+
         {!taskDir && !useGlobalDirectory && batchUsesDomainFolders && <small className="mutedSmall">{tr("useDomainFolder")}</small>}
         {!taskDir && domainDirectory && domainDefaults?.directory_authorized === false && <small className="badText">{tr("reauthorizeFolder")}</small>}
         {domainAction && <small className="mutedSmall">{tr("templateAction", { action: tr(`completion.${domainAction.value}`) })}</small>}
-
-        {!allBt && templates.length > 0 && <div className="tplStrip" role="group" aria-label={tr("applyTemplate")}>
-          <span className="savedViewsLabel"><Layers />{tr("templates")}</span>
-          {templates.map(tpl => <button key={tpl.id} type="button" disabled={busy}
-            className={"savedViewPill" + (activeTpl === tpl.id ? " active" : "")}
-            aria-pressed={activeTpl === tpl.id} onClick={() => applyTemplate(tpl)}>{tpl.name}</button>)}
-        </div>}
         {!allBt && schedule && <small className="mutedSmall" role="status">{tr("scheduledAt", { time: schedule.replace("T", " ") })}</small>}
 
         {precheck && <section className="precheckBox" aria-label={tr("precheckResult")}>
@@ -714,42 +824,8 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
         )}
         {allBt && btControls}
       </div>
-      {!allBt && <details className={"composerAdvFold" + (activeTab === "adv" ? " isTabMode" : "")} open={advOpen}
-        onToggle={e => setAdvOpen(e.currentTarget.open)}>
-        <summary><SlidersHorizontal size={15} /> {tr("advanced")}</summary>
-        <fieldset className="composer-options" disabled={busy}>
-        <label className="field">{tr("linkType")}<select value={mode} onChange={e => { media.reset(); invalidatePrecheck(); setMode(e.target.value); }}>
-          {(["auto", "page", "enhanced", "hls", "dash", "file"] as const).map(id => (
-            <option key={id} value={id}>{tr(`mode.${id}`)}</option>
-          ))}</select></label>
-        <label className="field">{tr("name")}<input value={name} onChange={e => { setName(e.target.value); invalidatePrecheck(); }} placeholder={tr("originalName")} /></label>
-        <div className="pair"><label className="field">{tr("connections")}<select aria-label={tr("taskConnections")} value={connections} onChange={e => setConnections(e.target.value)}>
-          <option value="">{tr("inheritSettings")}</option>{[1, 2, 4, 8, 16, 32].map(i => <option key={i} value={String(i)}>{i}</option>)}</select></label>
-          <label className="field">{tr("speedLimit")}<input type="number" min="0" value={limit} placeholder={tr("unlimited")} onChange={e => setLimit(e.target.value)} /></label></div>
-        <div className="pair">
-          <label className="field">{tr("collision")}<select value={collision} onChange={e => setCollision(e.target.value as "" | CollisionPolicy)}>
-            <option value="">{tr("inheritGlobal")}</option>
-            {(["rename", "skip", "overwrite"] as const).map(id => <option key={id} value={id}>{tr(id)}</option>)}</select></label>
-          <label className="field">{tr("completion")}<select aria-label={tr("completion")} value={completionOverride ?? domainDefaults?.mobile_completion_action ?? defaultCompletionAction ?? "none"}
-            disabled={busy || waitingForCompletionDefault} onChange={e => setCompletionOverride(normalizeMobileCompletionAction(e.target.value))}>
-            {MOBILE_COMPLETION_OPTIONS.map(action => <option key={action.value} value={action.value}>{tr(`completion.${action.value}`)}</option>)}</select>
-            <small>{tr("completionHint")}</small></label>
-        </div>
-        <label className="field">{tr("priority")}<select value={priority} onChange={e => setPriority(Number(e.target.value))}>
-          {mobilePriorities.map(item => <option key={item.value} value={item.value}>{tr(item.key)}</option>)}
-        </select></label>
-        <label className="field">Referer<input autoCapitalize="none" spellCheck={false} value={headerReferer} onChange={e => { setHeaderReferer(e.target.value); invalidatePrecheck(); }} placeholder={tr("refererHint")} /></label>
-        <label className="field">User-Agent<input autoCapitalize="none" spellCheck={false} value={headerUa} onChange={e => { setHeaderUa(e.target.value); invalidatePrecheck(); }} placeholder={tr("userAgentHint")} /></label>
-        <label className="field">Cookie<input type="password" autoComplete="off" value={headerCookie} onChange={e => { setHeaderCookie(e.target.value); invalidatePrecheck(); }} placeholder={tr("cookieHint")} /></label>
-        <label className="field">Authorization<input type="password" autoComplete="off" value={headerAuthorization} onChange={e => { setHeaderAuthorization(e.target.value); invalidatePrecheck(); }} placeholder={tr("authHint")} /></label>
-        <label className="field">{tr("checksum")}<input value={checksum} autoCapitalize="none" spellCheck={false}
-          onChange={e => setChecksum(e.target.value.trim())} placeholder={tr("checksumHint")} /></label>
-        <label className="field">{tr("startTime")}<input type="datetime-local" value={schedule} onChange={e => setSchedule(e.target.value)} />
-          <small>{tr("startTimeHint")}</small></label>
-        </fieldset>
-      </details>}
-      {activeTab === "basic" && isDrive && <button className="textBtn" disabled={busy || !urls.length} onClick={() => void work(openSourcePage)}>{tr("chooseFromShare")}</button>}
-      {activeTab === "basic" && showMedia && !telegram && provider !== "X / Twitter" && (error || media.view?.access && !media.view.formats.length) &&
+      {isDrive && <button className="textBtn" disabled={busy || !urls.length} onClick={() => void work(openSourcePage)}>{tr("chooseFromShare")}</button>}
+      {showMedia && !telegram && provider !== "X / Twitter" && (error || media.view?.access && !media.view.formats.length) &&
         <button className="textBtn" disabled={busy} onClick={() => void work(openSourcePage)}>{tr("chooseFromSource")}</button>}
     </>}
     {error && <p role="alert" className="error">{error instanceof ComposerError ? error.localized(tr) : error}</p>}

@@ -691,6 +691,7 @@ export default function App() {
     void api
       .subscribeDeepLinkReceived((payload: DeepLinkReceivedPayload) => {
         if (payload.action === "add" && payload.url) {
+          setSettingsOpen(false);
           setInitialUrlFromClipboard(payload.url);
           setNewOpen(true);
           if (appWindow) {
@@ -883,6 +884,11 @@ export default function App() {
 
   const allowClose = useRef(false);
 
+  const closeToTrayRef = useRef(settings.close_to_tray);
+  closeToTrayRef.current = settings.close_to_tray;
+  const btInterceptMagnetRef = useRef(settings.bt_intercept_magnet);
+  btInterceptMagnetRef.current = settings.bt_intercept_magnet;
+
   useEffect(() => {
     if (!appWindow) return;
     const unlistenPromise = appWindow.onCloseRequested(async (event) => {
@@ -895,6 +901,8 @@ export default function App() {
         await appWindow.hide();
       } else if (rememberAction === "exit") {
         await invoke("app_exit");
+      } else if (closeToTrayRef.current) {
+        await appWindow.hide();
       } else {
         setShowCloseConfirm(true);
       }
@@ -938,13 +946,14 @@ export default function App() {
           const firstLine = text.trim().split(/\r?\n/)[0] || "";
           const magnet =
             firstLine.toLowerCase().startsWith("magnet:") &&
-            settings.bt_intercept_magnet !== false
+            btInterceptMagnetRef.current !== false
               ? firstLine
               : null;
           const match = text.match(/https?:\/\/[^\s<>"']+/i);
           const picked =
             match && isDownloadableUrl(match[0]) ? match[0] : magnet;
           if (picked) {
+            setSettingsOpen(false);
             setInitialUrlFromClipboard(picked);
             setNewOpen(true);
             if (appWindow) {
@@ -998,6 +1007,10 @@ export default function App() {
       if (
         newOpen ||
         settingsOpen ||
+        lanDropOpen ||
+        refreshUrlTarget ||
+        updateModalOpen ||
+        youtubeModalTaskId ||
         renameTarget ||
         speedLimitTarget ||
         aboutOpen ||
@@ -1897,7 +1910,7 @@ export default function App() {
     bulk,
   ]);
 
-  const titlebar = isDesktop() ? <Titlebar /> : null;
+  const titlebar = isDesktop() ? <Titlebar minimizeToTray={Boolean(settings.minimize_to_tray)} /> : null;
 
   const globalToastLayer = (
     <div className="toast-stack">

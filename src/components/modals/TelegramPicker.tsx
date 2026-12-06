@@ -4,6 +4,7 @@ import { api, type TelegramWebCaptureStatus } from "../../api";
 import { formatBytes } from "../../formatters";
 import type { TelegramAttachment, TelegramInput } from "../../telegram-downloads";
 import type { useTelegramSelection } from "./useTelegramSelection";
+import { TelegramMtprotoDesktopPanel } from "./TelegramMtprotoDesktopPanel";
 import "./telegram-picker.css";
 
 const kindNames: Record<TelegramAttachment["kind"], string> = {
@@ -96,9 +97,12 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
   }
 
   if (input.kind === "invalid") return <div className="media-empty-hint" role="status">{input.message}</div>;
-  if (input.kind === "authorized") return <div className="media-empty-hint" role="status">
-    这条消息需要 Telegram 访问权限。点击下方按钮将在官方窗口打开，支持连续保存多个附件。
-  </div>;
+  if (input.kind === "authorized") return <section className="telegram-picker media-result-card" aria-label="Telegram 授权下载">
+    <div className="media-empty-hint" role="status">
+      这条消息需要 Telegram 访问权限。可点击下方「官方窗口授权」连续保存附件，或展开 MTProto 原生多连接直连。
+    </div>
+    <TelegramMtprotoDesktopPanel targetUrl={input.url} disabled={busy} />
+  </section>;
 
   const { history, preview, files, selected } = state;
   const unavailable = preview?.posts.filter(post => post.error || !post.attachments.length) || [];
@@ -191,6 +195,10 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
       </div>)}
       {!files.length && !unavailable.length && <small role="status">没有可下载的公开附件。</small>}
     </>}
+    <TelegramMtprotoDesktopPanel
+      targetUrl={input.kind === "messages" ? input.urls[0] : input.url}
+      disabled={busy}
+    />
   </section>;
 }
 

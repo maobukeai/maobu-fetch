@@ -319,7 +319,7 @@ async fn probe_inner(
         MediaPlatform::Xigua if cookie.is_none() => {
             let public=session.no_redirect_client()?;
             let web=Box::pin(crate::media_platforms::xigua_public::inspect(session.app,&public,
-                    &extracted_url,session.proxy_address,session.cancel)).await?;
+                    &effective_url,session.proxy_address,session.cancel)).await?;
             match web {Some(media)=>media,None=>session.yt_dlp(&effective_url).await?}
         }
         #[cfg(not(target_os = "android"))]
@@ -359,7 +359,15 @@ async fn probe_inner(
                 )).await?,
                 None => None,
             };
-            post.ok_or("MEDIA_ACCESS_REQUIRED: 快手没有为该链接返回可下载媒体，请确认作品权限或重新复制完整分享链接")?
+            match post {
+                Some(value) => value,
+                None => match session.yt_dlp(&effective_url).await {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return Err("MEDIA_ACCESS_REQUIRED: 快手没有为该链接返回可下载媒体，请确认作品权限或重新复制完整分享链接".into());
+                    }
+                },
+            }
         }
         MediaPlatform::Douyin => super::probe_platforms::douyin(&session, &effective_url).await?,
         MediaPlatform::Twitter if !is_twitter_space(&effective_url) => {

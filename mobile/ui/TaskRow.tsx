@@ -1,28 +1,12 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useRef, type PointerEvent } from "react";
 import {
-  ArrowDown, ArrowUp, Check, CircleStop, ExternalLink, Eye, File, FileArchive, FileAudio, FileDown, FileImage,
-  FileVideo, Gauge, LoaderCircle, MoreVertical, Network, Pause, Play, RotateCw,
+  Check, CircleStop, ExternalLink, Eye, File, FileArchive, FileAudio, FileDown, FileImage,
+  FileVideo, LoaderCircle, MoreVertical, Network, Pause, Play, RotateCw,
 } from "lucide-react";
-import type { DownloadTask, Tag } from "./bridge";
+import type { DownloadTask } from "./bridge";
 import { active, bytes, isBtMetadataFetching, previewKind, taskControl, type TaskControlAction } from "./model";
 import { taskControlLabel, taskPeerCount, taskSeedCount, taskStatusLabel, taskTitle, useTaskText } from "./task-list-text";
 import { singleTaskMediaFile, type TaskMediaFile } from "./task-media-file";
-import { useWorkspaceText } from "./workspace-text";
-
-const MICRO_BADGE_BASE: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 2,
-  padding: "0 5px",
-  borderRadius: 4,
-  fontSize: "9.5px",
-  fontWeight: 650,
-  lineHeight: "15px",
-  whiteSpace: "nowrap",
-  flexShrink: 0,
-};
-
-const MICRO_ICON_STYLE: CSSProperties = { width: 9, height: 9, flexShrink: 0 };
 
 function statusToneColor(task: DownloadTask): string | undefined {
   if (task.bt_runtime?.seeding) return "var(--ok)";
@@ -47,29 +31,28 @@ function statusToneColor(task: DownloadTask): string | undefined {
 
 export function TaskRow({
   task: t,
-  tags = [],
   open,
   action,
   onOpenMedia,
   systemMediaOpen,
   onMenu,
+  menuOpen = false,
   onLongSelect,
   selecting,
   selected,
 }: {
   task: DownloadTask;
-  tags?: Tag[];
   open: () => void;
   action: (action: TaskControlAction | "finish") => void;
   onOpenMedia: (file: TaskMediaFile, kind: "audio" | "image" | "video") => void;
   systemMediaOpen: boolean;
   onMenu?: () => void;
+  menuOpen?: boolean;
   onLongSelect: () => void;
   selecting: boolean;
   selected: boolean;
 }) {
   const text = useTaskText();
-  const wsText = useWorkspaceText();
   const pressTimer = useRef(0);
   const pressOrigin = useRef<{ x: number; y: number } | null>(null);
   const longPressed = useRef(false);
@@ -87,9 +70,6 @@ export function TaskRow({
     : /\.(mp3|m4a|ogg|opus|wav|aac|flac)$/i.test(title) ? FileAudio
     : isArchive ? FileArchive
     : /\.(png|jpg|jpeg|webp|gif|bmp|avif)$/i.test(title) ? FileImage : File;
-  const tileKindClass = !selecting && !done && t.status !== "failed"
-    ? (bt ? " kind-bt" : isArchive ? " kind-archive" : "")
-    : "";
   const percent = !live && t.total_bytes > 0
     ? Math.max(0, Math.min(100, Math.floor((t.downloaded_bytes * 100) / t.total_bytes)))
     : null;
@@ -100,47 +80,68 @@ export function TaskRow({
   const MediaActionIcon = systemMediaOpen ? ExternalLink : mediaKind === "image" ? Eye : Play;
   const mediaActionLabel = text(systemMediaOpen ? "task.openSystem" : mediaKind === "image" ? "task.openImage" : "task.playMedia");
 
-  const leftMetaParts: string[] = [];
-  let inlineStatusText = "";
-  let speedText = "";
-  let rightSubText = "";
+  const sizeText = done
+    ? (t.total_bytes > 0 ? bytes(t.total_bytes) : t.downloaded_bytes > 0 ? bytes(t.downloaded_bytes) : "")
+    : t.total_bytes > 0
+      ? `${bytes(t.downloaded_bytes)} / ${bytes(t.total_bytes)}`
+      : t.downloaded_bytes > 0
+        ? bytes(t.downloaded_bytes)
+        : "";
+
+  const fetchingParts: string[] = [];
   if (fetchingMeta) {
-    leftMetaParts.push(text("task.metadataFetching"));
-    if (t.bt_runtime?.dht_nodes) leftMetaParts.push(`DHT ${t.bt_runtime.dht_nodes}`);
-    if (t.bt_runtime && t.bt_runtime.num_peers > 0) {
-      leftMetaParts.push(taskPeerCount(t.bt_runtime.num_peers, text));
+    fetchingParts.push(text("task.metadataFetching"));
+    if (t.bt_runtime?.dht_nodes) fetchingParts.push(`DHT ${t.bt_runtime.dht_nodes}`);
+    if (t.bt_runtime && t.bt_runtime.num_peers > 0) fetchingParts.push(taskPeerCount(t.bt_runtime.num_peers, text));
+  }
+
+  const btExtraParts: string[] = [];
+  if (!fetchingMeta && bt && t.bt_runtime) {
+    if (working && (t.bt_runtime.fetched_bytes ?? 0) > t.downloaded_bytes) {
+      btExtraParts.push(text("task.buffering", { size: bytes(t.bt_runtime.fetched_bytes!) }));
     }
-  } else {
-    if (!(live && !done && working) && !done) {
-      const statusLabel = t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text);
-      inlineStatusText = percent !== null ? `${statusLabel} ${percent}%` : statusLabel;
-    }
-    if (t.total_bytes > 0) {
-      leftMetaParts.push(done ? bytes(t.total_bytes) : `${bytes(t.downloaded_bytes)}/${bytes(t.total_bytes)}`);
-    } else if (t.downloaded_bytes > 0) {
-      leftMetaParts.push(bytes(t.downloaded_bytes));
-    }
-    if (bt && t.bt_runtime && working && (t.bt_runtime.fetched_bytes ?? 0) > t.downloaded_bytes) {
-      leftMetaParts.push(text("task.buffering", { size: bytes(t.bt_runtime.fetched_bytes!) }));
-    }
-    if (t.speed > 0 && working) speedText = `${bytes(t.speed)}/s`;
-    if (!bt && !live && working && t.active_connections > 1) {
-      rightSubText = text("task.connections", { count: t.active_connections });
-    } else if (bt && t.bt_runtime && (working || t.bt_runtime.seeding)) {
-      rightSubText = t.bt_runtime.seeds_known
-        ? `${taskPeerCount(t.bt_runtime.num_peers, text)} · ${taskSeedCount(t.bt_runtime.num_seeds, text)}`
-        : taskPeerCount(t.bt_runtime.num_peers, text);
+    if ((working || t.bt_runtime.seeding) && (t.bt_runtime.num_peers > 0 || t.bt_runtime.seeds_known)) {
+      btExtraParts.push(
+        t.bt_runtime.seeds_known
+          ? `${taskPeerCount(t.bt_runtime.num_peers, text)} · ${taskSeedCount(t.bt_runtime.num_seeds, text)}`
+          : taskPeerCount(t.bt_runtime.num_peers, text),
+      );
     }
   }
-  const hasRightMeta = Boolean(speedText || rightSubText);
-  const maxVisibleTags = hasRightMeta ? 1 : 2;
-  const visibleTags = tags.slice(0, maxVisibleTags);
-  const hiddenTagCount = Math.max(0, tags.length - visibleTags.length);
+  const btExtraText = btExtraParts.join(" · ");
+
   const isDownloading = t.status === "downloading";
+  const isPausedState = t.status === "paused" || t.status === "paused-by-low-disk" || t.status === "paused-by-metered";
+  const isScheduledState = t.status === "scheduled";
+  const isSeeding = Boolean(t.bt_runtime?.seeding);
+  const statusDotClass = (isDownloading || t.status === "verifying")
+    ? "dotActive"
+    : isScheduledState
+      ? "dotScheduled"
+      : (t.status === "failed" || t.status === "remote-changed")
+        ? "dotFailed"
+        : done
+          ? "dotDone"
+          : "dotPaused";
+  const showProgress = !selecting && !done && percent !== null && (isDownloading || percent > 0 || t.status === "failed");
   const statusTone = statusToneColor(t);
-  const showPriorityBadge = !done && t.status !== "cancelled" && t.priority !== 0;
-  const isHighPriority = t.priority < 0;
-  const showLimitBadge = !done && t.status !== "cancelled" && t.per_task_speed_limit > 0;
+  const speedText = t.speed > 0 && working
+    ? `${bytes(t.speed)}/s`
+    : isSeeding && (t.bt_runtime?.upload_speed ?? 0) > 0
+      ? `${bytes(t.bt_runtime!.upload_speed)}/s`
+      : "";
+  const isActiveTransfer = isDownloading && !live && !isSeeding;
+  const rightSpeedText = isActiveTransfer
+    ? (speedText && percent !== null ? `${speedText} · ${percent}%` : speedText || (percent !== null ? `${percent}%` : ""))
+    : speedText;
+  const showNonActiveStatus = !fetchingMeta && !done && !live && !isActiveTransfer;
+  const nonActiveStatusLabel = isSeeding ? text("task.seeding") : taskStatusLabel(t.status, text);
+  const inlineStatusText = showNonActiveStatus
+    ? (percent !== null && percent > 0 && t.status !== "failed" && t.status !== "remote-changed"
+      ? `${nonActiveStatusLabel} ${percent}%`
+      : nonActiveStatusLabel)
+    : "";
+  const isRetryAction = Boolean(control && control.action !== "pause" && control.action !== "resume");
 
   function clearPress() {
     window.clearTimeout(pressTimer.current);
@@ -149,7 +150,7 @@ export function TaskRow({
   }
   function onMainPointerDown(e: PointerEvent<HTMLButtonElement>) {
     longPressed.current = false;
-    if (selecting || e.pointerType === "mouse" || !e.isPrimary || e.button !== 0) return;
+    if (selecting || !e.isPrimary || e.button !== 0) return;
     pressOrigin.current = { x: e.clientX, y: e.clientY };
     pressTimer.current = window.setTimeout(() => {
       longPressed.current = true;
@@ -162,7 +163,7 @@ export function TaskRow({
     if (Math.hypot(e.clientX - pressOrigin.current.x, e.clientY - pressOrigin.current.y) > 10) clearPress();
   }
 
-  return <article className={"taskRow" + (selected ? " selected" : "") + (done ? " isDone" : "") + (t.status === "failed" ? " isFailed" : "") + (selecting ? " isSelecting" : "") + (canFinishLive ? " hasLiveStop" : "")}>
+  return <article className={"taskRow" + (selected ? " selected" : "") + (menuOpen ? " isMenuOpen" : "") + (isDownloading ? " isActive" : "") + (isPausedState ? " isPaused" : "") + (isScheduledState ? " isScheduled" : "") + (done ? " isDone" : "") + (t.status === "failed" ? " isFailed" : "") + (selecting ? " isSelecting" : "") + (canFinishLive ? " hasLiveStop" : "")}>
     <button
       className="taskMain"
       aria-pressed={selecting ? selected : undefined}
@@ -181,114 +182,92 @@ export function TaskRow({
         open();
       }}
     >
-      <span className={"fileTile" + tileKindClass + (selecting ? " pick" : "") + (done ? " doneTile" : "") + (t.status === "failed" ? " badTile" : "")}>
-        {selecting ? selected && <Check /> : <Icon />}
-      </span>
+      {selecting ? (
+        <span className="fileTile pick">
+          {selected && <Check />}
+        </span>
+      ) : (
+        <span className="fileTileWrap">
+          <span className={"fileTile" + (done ? " doneTile" : "") + (t.status === "failed" ? " badTile" : "")}>
+            <Icon />
+          </span>
+          <span className={"taskStatusDot " + statusDotClass} aria-hidden="true" />
+        </span>
+      )}
       <span className="taskInfo">
-        <span className="taskTitleRow" style={{ gap: 5 }}>
-          <strong className="taskTitle" style={{ flex: "0 1 auto", minWidth: 0 }}>{title}</strong>
-          {showPriorityBadge && (
-            <span
-              className="num"
-              style={{
-                ...MICRO_BADGE_BASE,
-                background: isHighPriority ? "var(--blueSoft)" : "var(--soft)",
-                color: isHighPriority ? "var(--blue)" : "var(--muted)",
-                border: isHighPriority
-                  ? "1px solid color-mix(in srgb, var(--blue) 28%, transparent)"
-                  : "1px solid var(--line)",
-              }}
-            >
-              {isHighPriority
-                ? <ArrowUp aria-hidden="true" style={MICRO_ICON_STYLE} />
-                : <ArrowDown aria-hidden="true" style={MICRO_ICON_STYLE} />}
-              {wsText(isHighPriority ? "taskRow.priorityHigh" : "taskRow.priorityLow")}
-            </span>
-          )}
-          {showLimitBadge && (
-            <span
-              className="num"
-              style={{
-                ...MICRO_BADGE_BASE,
-                background: "var(--amberSoft)",
-                color: "var(--amber)",
-                border: "1px solid color-mix(in srgb, var(--amber) 32%, transparent)",
-              }}
-            >
-              <Gauge aria-hidden="true" style={MICRO_ICON_STYLE} />
-              {wsText("taskRow.speedLimit", { limit: `${bytes(t.per_task_speed_limit)}/s` })}
-            </span>
-          )}
+        <span className="taskTitleRow">
+          <strong className="taskTitle">{title}</strong>
         </span>
         <small className="taskMeta">
-          <span className="metaLeft" style={{ gap: 5 }}>
-            {live && !done && <span className={"liveBadge" + (working ? " liveOn" : "")}>{text(working ? "task.recording" : "task.live")}</span>}
-            {done && !fetchingMeta && (
-              <span className="wsDoneStatus">
-                <Check aria-hidden="true" />
-                {t.bt_runtime?.seeding ? text("task.seeding") : taskStatusLabel(t.status, text)}
-              </span>
-            )}
-            {inlineStatusText && (
-              <span
-                className="num"
-                style={{
-                  color: statusTone ?? "var(--muted)",
-                  fontWeight: statusTone ? 650 : 550,
-                  flexShrink: 0,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {inlineStatusText}
-              </span>
-            )}
-            {inlineStatusText && leftMetaParts.length > 0 && (
-              <span aria-hidden="true" style={{ opacity: 0.48, flexShrink: 0 }}>·</span>
-            )}
-            {(fetchingMeta || leftMetaParts.length > 0) && (
+          <span className="metaLeft">
+            {fetchingMeta ? (
               <span className="metaText num">
-                {fetchingMeta && <LoaderCircle size={12} className="spin" aria-hidden="true" style={{ width: 12, height: 12, verticalAlign: "-2px", marginRight: 4, display: "inline-block" }} />}
-                {leftMetaParts.join(" · ")}
+                <LoaderCircle size={12} className="spin" aria-hidden="true" style={{ width: 12, height: 12, verticalAlign: "-2px", marginRight: 4, display: "inline-block" }} />
+                {fetchingParts.join(" · ")}
               </span>
-            )}
-            {visibleTags.map(tag => <span key={tag.id} className="rowTag">
-              <i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}
-            </span>)}
-            {hiddenTagCount > 0 && <span className="rowTag rowTagMore num">+{hiddenTagCount}</span>}
-          </span>
-          {hasRightMeta && (
-            <span className="metaRight wsMetaRight num" style={{ gap: 5 }}>
-              {speedText && <span className="wsMetaSpeed" style={{ letterSpacing: "-0.01em" }}>{speedText}</span>}
-              {rightSubText && (
-                <span
-                  className="wsMetaSubPill"
-                  style={{
-                    border: "1px solid var(--line)",
-                    color: "var(--ink)",
-                    opacity: 0.84,
-                  }}
-                >
-                  {rightSubText}
+            ) : done ? (
+              <>
+                {sizeText && <span className="metaSize num">{sizeText}</span>}
+                {sizeText && <span className="metaDot" aria-hidden="true">·</span>}
+                <span className="wsDoneStatus">
+                  {isSeeding ? text("task.seeding") : taskStatusLabel(t.status, text)}
                 </span>
-              )}
+                {btExtraText && <span className="metaText num"> · {btExtraText}</span>}
+              </>
+            ) : live ? (
+              <>
+                <span className={"liveBadge" + (working ? " liveOn" : "")}>{text(working ? "task.recording" : "task.live")}</span>
+                {sizeText && <span className="metaSize num">{sizeText}</span>}
+              </>
+            ) : isActiveTransfer ? (
+              <>
+                {sizeText
+                  ? <span className="metaSize num">{sizeText}</span>
+                  : <span className="metaStatus num" style={{ color: "var(--blue)" }}>{taskStatusLabel(t.status, text)}</span>}
+                {btExtraText && <span className="metaText num">{sizeText ? " · " : ""}{btExtraText}</span>}
+              </>
+            ) : (
+              <>
+                {inlineStatusText && (
+                  <span className="metaStatus num" style={{ color: statusTone ?? "var(--muted)" }}>
+                    {inlineStatusText}
+                  </span>
+                )}
+                {inlineStatusText && sizeText && <span className="metaDot" aria-hidden="true">·</span>}
+                {sizeText && <span className="metaSize num">{sizeText}</span>}
+                {btExtraText && <span className="metaText num"> · {btExtraText}</span>}
+              </>
+            )}
+          </span>
+          {rightSpeedText && (
+            <span className={"metaRight wsMetaRight num" + (isActiveTransfer ? " isSpeedPill" : "")}>
+              {isActiveTransfer && <span className="speedEq" aria-hidden="true"><b /><b /><b /></span>}
+              <span className="wsMetaSpeed">{rightSpeedText}</span>
             </span>
           )}
         </small>
+        {showProgress && (
+          <span className={"progress" + (isDownloading ? " isActive" : "") + (isPausedState ? " isPaused" : "") + (t.status === "failed" ? " isFailed" : "")}>
+            <i style={{ width: percent + "%" }} />
+            {isDownloading && percent > 0 && percent < 100 && (
+              <span className="progressComet" style={{ left: percent + "%" }} aria-hidden="true" />
+            )}
+          </span>
+        )}
       </span>
     </button>
     {!selecting && <div className="rowActions">
-      {canFinishLive && <button className="icon rowAction liveStop" aria-label={text("task.finishRecording")}
+      {canFinishLive && <button className="icon rowAction isPrimaryAct liveStop" aria-label={text("task.finishRecording")}
         onClick={() => action("finish")}><CircleStop /></button>}
       {readyMedia && mediaKind
-        ? <button className="icon rowAction mediaQuick" aria-label={mediaActionLabel}
+        ? <button className="icon rowAction isPrimaryAct mediaQuick" aria-label={mediaActionLabel}
             onClick={() => onOpenMedia(readyMedia, mediaKind)}><MediaActionIcon /></button>
-        : <button className="icon rowAction" disabled={t.status === "verifying"}
+        : <button className={"icon rowAction isPrimaryAct" + (isRetryAction ? " isRetry" : "")} disabled={t.status === "verifying"}
             aria-label={control ? taskControlLabel(t, control.action, text) : text(done ? "task.viewDownloaded" : "task.verifyingFile")}
             onClick={() => control ? action(control.action) : open()}>
             {done ? <FileDown /> : control?.action === "pause" || !control ? <Pause /> : control.action === "resume" ? <Play /> : <RotateCw />}
           </button>}
-      {onMenu && <button className="icon rowAction" aria-label={text("task.moreActions", { name: title })} onClick={onMenu}><MoreVertical /></button>}
+      {onMenu && <button className={"icon rowAction isMoreAct" + (menuOpen ? " isMenuActive" : "")} data-task-menu-id={t.id} aria-haspopup="menu" aria-expanded={menuOpen} aria-label={text("task.moreActions", { name: title })} onClick={onMenu}><MoreVertical /></button>}
     </div>}
-    {!done && percent !== null && <span className={"progress" + (isDownloading ? " isActive" : "") + (t.status === "paused" ? " isPaused" : "") + (t.status === "failed" ? " isFailed" : "")}><i style={{ width: percent + "%" }} /></span>}
   </article>;
 }

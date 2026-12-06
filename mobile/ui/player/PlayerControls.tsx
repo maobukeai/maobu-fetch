@@ -76,8 +76,6 @@ export function PlayerTopBar({
   );
 }
 
-const VOLUME_PRESETS = [100, 150, 200] as const;
-
 export function PlayerBottomBar({
   shownTime,
   draggingTime,
@@ -244,35 +242,32 @@ export function PlayerBottomBar({
   return <>
     {volumeOpen && (
       <div className="mpVolPopover" role="region" aria-label={viewText("player.volume")} onClick={event => event.stopPropagation()}>
-        <div className="mpVolHead">
-          <span>{viewText("player.hwVolume")}</span>
-          <span className="mpVolBadge">{effectiveVol}%</span>
-        </div>
         <div className="mpVolSliderRow">
-          <button type="button" className="mpBtn" aria-label={muted ? viewText("player.unmute") : viewText("player.mute")} onClick={onToggleMute}>
-            {effectiveVol === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}
+          <button
+            type="button"
+            className={`mpBtn mpVolMuteBtn${effectiveVol === 0 ? " isMuted" : ""}`}
+            aria-label={muted ? viewText("player.unmute") : viewText("player.mute")}
+            onClick={onToggleMute}
+          >
+            {effectiveVol === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
           <input
             type="range"
+            className="mpSlider mpVolSlider"
             aria-label={viewText("player.volume")}
             min={0}
             max={200}
             step={5}
             value={effectiveVol}
+            style={{
+              "--mp-vol-pct": `${Math.round((effectiveVol / 200) * 100)}%`,
+              "--mp-vol-fill": effectiveVol > 100 ? "#60a5fa" : "var(--p-accent)",
+            } as CSSProperties}
             onChange={event => onVolumeChange(clampVolumeBoost(Number(event.target.value)))}
           />
-        </div>
-        <div className="mpVolPresets">
-          {VOLUME_PRESETS.map(preset => (
-            <button
-              key={preset}
-              type="button"
-              aria-pressed={!muted && volumePct === preset}
-              onClick={() => onVolumeChange(preset)}
-            >
-              {preset}%
-            </button>
-          ))}
+          <span className={`mpVolBadge${effectiveVol > 100 ? " isBoost" : effectiveVol === 0 ? " isMuted" : ""}`}>
+            {effectiveVol}%
+          </span>
         </div>
       </div>
     )}
@@ -286,49 +281,55 @@ export function PlayerBottomBar({
 
       {isLandscape ? (
         <div className="mpLandscapeRow">
-          <div className="mpControlGroup">
+          <div className="mpControlGroup mpTransportGroup">
             {queueLength > 1 && (
               <button type="button" className="mpBtn" aria-label={viewText("player.prev")} onClick={() => onStep(-1)}>
-                <SkipBack size={16} />
+                <SkipBack size={15} />
               </button>
             )}
             <button type="button" className="mpBtn" aria-label={viewText("player.rewind10")} onClick={() => onSeekBy(-10)}>
-              <RotateCcw size={16} />
+              <RotateCcw size={15} />
             </button>
-            <button type="button" className="mpBtn mpPlayBtn" aria-label={playing ? viewText("player.pause") : viewText("player.play")} onClick={onTogglePlay}>
-              {playing ? <Pause size={17} /> : <Play size={17} />}
+            <button
+              type="button"
+              className={`mpBtn mpPlayBtn${playing ? " isPlaying" : ""}`}
+              aria-label={playing ? viewText("player.pause") : viewText("player.play")}
+              onClick={onTogglePlay}
+            >
+              {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
             </button>
             <button type="button" className="mpBtn" aria-label={viewText("player.forward10")} onClick={() => onSeekBy(10)}>
-              <RotateCw size={16} />
+              <RotateCw size={15} />
             </button>
             {queueLength > 1 && (
               <button type="button" className="mpBtn" aria-label={viewText("player.next")} onClick={() => onStep(1)}>
-                <SkipForward size={16} />
+                <SkipForward size={15} />
               </button>
             )}
           </div>
 
           <div className="mpControlGroup mpPillGroup">
-            {optionPills}
-            <span className="mpDivider" aria-hidden="true" />
-            {onToggleFit && (
-              <button
-                type="button"
-                className={`mpPill${fit === "cover" ? " isActive" : ""}`}
-                aria-label={fit === "cover" ? viewText("player.fit") : viewText("player.fill")}
-                aria-pressed={fit === "cover"}
-                onClick={onToggleFit}
-              >
-                <span>{fit === "cover" ? viewText("player.fitShort") : viewText("player.fillShort")}</span>
-              </button>
-            )}
+            <div className="mpToolTray">
+              {optionPills}
+              {onToggleFit && (
+                <button
+                  type="button"
+                  className={`mpPill${fit === "cover" ? " isActive" : ""}`}
+                  aria-label={fit === "cover" ? viewText("player.fit") : viewText("player.fill")}
+                  aria-pressed={fit === "cover"}
+                  onClick={onToggleFit}
+                >
+                  <span>{fit === "cover" ? viewText("player.fitShort") : viewText("player.fillShort")}</span>
+                </button>
+              )}
+            </div>
             <button
               type="button"
-              className="mpPill mpIconPill"
+              className="mpBtn mpDockFsBtn"
               aria-label={isFullscreen ? viewText("player.exitFullscreen") : viewText("player.fullscreen")}
               onClick={onToggleFullscreen}
             >
-              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
           </div>
         </div>
@@ -338,7 +339,7 @@ export function PlayerBottomBar({
             {onToggleFit ? (
               <button
                 type="button"
-                className={`mpPill${fit === "cover" ? " isActive" : ""}`}
+                className={`mpPill mpDockGhostPill${fit === "cover" ? " isActive" : ""}`}
                 aria-label={fit === "cover" ? viewText("player.fitToScreen") : viewText("player.fillScreen")}
                 aria-pressed={fit === "cover"}
                 onClick={onToggleFit}
@@ -349,25 +350,30 @@ export function PlayerBottomBar({
               <span className="mpRowSpacer" aria-hidden="true" />
             )}
 
-            <div className="mpControlGroup">
+            <div className="mpControlGroup mpTransportGroup">
               <button type="button" className="mpBtn" aria-label={viewText("player.rewind10")} onClick={() => onSeekBy(-10)}>
-                <RotateCcw size={17} />
+                <RotateCcw size={16} />
               </button>
-              <button type="button" className="mpBtn mpPlayBtn" aria-label={playing ? viewText("player.pause") : viewText("player.play")} onClick={onTogglePlay}>
-                {playing ? <Pause size={18} /> : <Play size={18} />}
+              <button
+                type="button"
+                className={`mpBtn mpPlayBtn${playing ? " isPlaying" : ""}`}
+                aria-label={playing ? viewText("player.pause") : viewText("player.play")}
+                onClick={onTogglePlay}
+              >
+                {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
               </button>
               <button type="button" className="mpBtn" aria-label={viewText("player.forward10")} onClick={() => onSeekBy(10)}>
-                <RotateCw size={17} />
+                <RotateCw size={16} />
               </button>
             </div>
 
             <button
               type="button"
-              className="mpPill"
+              className="mpPill mpDockGhostPill"
               aria-label={isFullscreen ? viewText("player.exitFullscreen") : viewText("player.fullscreen")}
               onClick={onToggleFullscreen}
             >
-              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               <span>{isFullscreen ? viewText("player.exitShort") : viewText("player.landscapeShort")}</span>
             </button>
           </div>

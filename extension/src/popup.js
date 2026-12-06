@@ -424,10 +424,20 @@ if (authDownloadSection && isHttpTab) {
   authDownloadSection.classList.remove("hidden");
 }
 
+const PAN123_SYNC_HOST_RE = /(?:^|\.)(?:123pan\.(?:com|cn)|123(?:684|685|865|912|952|592)\.com)$/;
+
 function credentialSyncUrl(baseDomain, pageUrl) {
   if (baseDomain === "pan.baidu.com") return "https://pan.baidu.com/";
   if (baseDomain === "pan.quark.cn") return "https://pan.quark.cn/";
-  if (baseDomain === "123pan.com") return "https://www.123pan.com/";
+  if (baseDomain === "123pan.com") {
+    try {
+      const parsed = new URL(pageUrl);
+      if (PAN123_SYNC_HOST_RE.test(parsed.hostname.toLowerCase())) {
+        return `${parsed.origin}/`;
+      }
+    } catch {}
+    return "https://www.123pan.com/";
+  }
   return pageUrl;
 }
 
@@ -440,9 +450,24 @@ if (isHttpTab && !tab?.incognito) {
       const { customMediaDomains = [] } = await chrome.storage.local.get("customMediaDomains").catch(() => ({}));
       const baseDomain = matchMediaDomain(urlObj.hostname, customMediaDomains);
       if (!baseDomain) return;
-      const cookies = await readTargetCookies(chrome.cookies, credentialSyncUrl(baseDomain, currentTabUrl), { tab });
-
-      const cookieHeader = buildCookieHeader(cookies);
+      let cookieHeader = "";
+      if (baseDomain === "pan.quark.cn") {
+        cookieHeader = await readQuarkCredentialJar(chrome.cookies, tab).catch(() => "");
+        if (!cookieHeader) {
+          const [panCookies, driveCookies] = await Promise.all([
+            readTargetCookies(chrome.cookies, "https://pan.quark.cn/", { tab }),
+            readTargetCookies(chrome.cookies, "https://drive.quark.cn/", { tab }),
+          ]);
+          const merged = new Map();
+          for (const c of [...panCookies, ...driveCookies]) {
+            if (c?.name) merged.set(c.name, c);
+          }
+          cookieHeader = buildCookieHeader([...merged.values()]);
+        }
+      } else {
+        const cookies = await readTargetCookies(chrome.cookies, credentialSyncUrl(baseDomain, currentTabUrl), { tab });
+        cookieHeader = buildCookieHeader(cookies);
+      }
       if (baseDomain === "pan.baidu.com" && !/(?:^|;\s*)BDUSS=[^;\s]+/.test(cookieHeader)) return;
       if (cookieHeader) {
         await call({ type: "sync-cookies", domain: baseDomain, cookie: cookieHeader }).catch(() => {});

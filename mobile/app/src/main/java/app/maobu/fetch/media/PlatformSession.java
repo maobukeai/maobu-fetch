@@ -8,33 +8,43 @@ import org.json.JSONObject;
 /** Access to the user's own WebView session is limited to known first-party HTTPS hosts. */
 final class PlatformSession {
     private static final String[][] HOSTS = {
-        {"bilibili.com", "www.bilibili.com", "api.bilibili.com", "api.live.bilibili.com", "live.bilibili.com"},
-        {"douyin.com", "www.douyin.com", "live.douyin.com", "www.iesdouyin.com", "webcast.amemv.com"},
+        {"bilibili.com", "www.bilibili.com", "m.bilibili.com", "t.bilibili.com", "api.bilibili.com", "api.live.bilibili.com", "live.bilibili.com"},
+        {"douyin.com", "www.douyin.com", "m.douyin.com", "live.douyin.com", "douyinliving.com", "iesdouyin.com", "www.iesdouyin.com", "webcast.amemv.com"},
         {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "api.x.com"},
         {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"},
         {"tiktok.com", "www.tiktok.com", "m.tiktok.com"},
-        {"weibo.com", "www.weibo.com", "weibo.cn", "m.weibo.cn"},
+        {"weibo.com", "www.weibo.com", "video.weibo.com", "weibo.cn", "m.weibo.cn"},
         {"xiaohongshu.com", "www.xiaohongshu.com"},
-        {"kuaishou.com", "www.kuaishou.com", "m.kuaishou.com", "v.kuaishou.com", "www.kwai.com"},
+        {"kuaishou.com", "www.kuaishou.com", "m.kuaishou.com", "v.kuaishou.com", "gifshow.com", "www.gifshow.com", "kwai.com", "www.kwai.com"},
         {"ixigua.com", "www.ixigua.com", "m.ixigua.com"},
-        {"rednote.com", "www.rednote.com"}
+        {"rednote.com", "www.rednote.com", "redbook.com", "www.redbook.com"}
     };
     private static final String[][] SHORT_HOSTS = {
-        {"b23.tv", "bili2233.cn"}, {"v.douyin.com", "www.iesdouyin.com"},
-        {"t.co", "m.x.com", "mobile.x.com", "m.twitter.com", "mobile.twitter.com"},
-        {"youtu.be"}, {"vm.tiktok.com", "vt.tiktok.com"}, {"t.cn"}, {"xhslink.com", "xhslink.cn"},
-        {"chenzhongtech.com", "v.m.chenzhongtech.com", "m.gifshow.com", "kwai.com"}, {"v.ixigua.com"}, {}
+        {"b23.tv", "bili2233.cn"}, {"v.douyin.com", "iesdouyin.com", "www.iesdouyin.com"},
+        {"t.co", "m.x.com", "mobile.x.com", "m.twitter.com", "mobile.twitter.com",
+         "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com"},
+        {"youtu.be"}, {"vm.tiktok.com", "vt.tiktok.com"}, {"t.cn"},
+        {"xhslink.com", "www.xhslink.com", "xhslink.cn", "www.xhslink.cn"},
+        {"chenzhongtech.com", "www.chenzhongtech.com", "v.m.chenzhongtech.com", "m.gifshow.com", "gifshow.com", "www.gifshow.com", "kwai.com"},
+        {"v.ixigua.com"}, {}
     };
 
     private PlatformSession() {}
 
     private static int platform(String page) {
         URI uri = MediaLinks.web(page);
-        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getPort() != -1 && uri.getPort() != 443)
-            return -1;
+        if (uri == null || uri.getHost() == null) return -1;
+        boolean https = "https".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() == -1 || uri.getPort() == 443);
+        boolean http = "http".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() == -1 || uri.getPort() == 80);
+        if (!https && !http) return -1;
+        String hostLower = uri.getHost().toLowerCase(java.util.Locale.ROOT);
         for (int i = 0; i < HOSTS.length; i++) {
-            for (String host : HOSTS[i]) if (host.equalsIgnoreCase(uri.getHost())) return i;
-            for (String host : SHORT_HOSTS[i]) if (host.equalsIgnoreCase(uri.getHost())) return i;
+            if (https) {
+                for (String host : HOSTS[i]) if (host.equalsIgnoreCase(hostLower)) return i;
+            }
+            for (String host : SHORT_HOSTS[i]) {
+                if (host.equalsIgnoreCase(hostLower) || hostLower.endsWith("." + host)) return i;
+            }
         }
         return -1;
     }

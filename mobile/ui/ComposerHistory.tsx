@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { History, Link2, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link2, Trash2 } from "lucide-react";
 import { call, message } from "./bridge";
 import { useComposerText } from "./composer-text";
 
@@ -30,12 +30,12 @@ export function ComposerHistory({ disabled, onChoose }: { disabled: boolean; onC
     }
   }
 
+  useEffect(() => {
+    void load();
+  }, []);
+
   return (
-    <details className="composer-history" onToggle={e => {
-      if (e.currentTarget.open) void load();
-      else setConfirm(false);
-    }}>
-      <summary><History size={15} aria-hidden="true" /> {tr("history.title")}</summary>
+    <div className="composer-history" role="region" aria-label={tr("history.title")}>
       {busy && <p role="status" className="mutedSmall composerHistoryState">{tr("history.loading")}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {!busy && !error && entries?.length === 0 && <p className="mutedSmall composerHistoryState">{tr("history.empty")}</p>}
@@ -74,6 +74,6 @@ export function ComposerHistory({ disabled, onChoose }: { disabled: boolean; onC
           </div>
         </div>
       )}
-    </details>
+    </div>
   );
 }

@@ -155,6 +155,32 @@ final class TelegramDownloads {
         }
     }
 
+    void openWeb(int reply, JSONObject args) {
+        try {
+            String target = args.optString("url", "").trim();
+            if (target.isEmpty() && args.has("key") && args.has("post")) {
+                Review review = find(args.getString("key"));
+                int row = args.getInt("post");
+                if (row < 0 || row >= review.official.size()) throw new Exception("Telegram 原消息已变更，请重新读取");
+                target = review.official.get(row);
+            }
+            target = TelegramPosts.normalize(target);
+            if (!TelegramPosts.isMessage(target) && !TelegramPosts.isChannel(target)) {
+                throw new Exception("请先输入有效的 Telegram 消息或频道链接");
+            }
+            String finalTarget = target;
+            TelegramWebAuthorizer.open(activity, finalTarget, (saved, filename) -> {
+                try {
+                    activity.done(reply, NativeEngine.args("saved", saved, "filename", filename));
+                } catch (Exception e) {
+                    activity.fail(reply, "无法返回 Telegram 网页授权结果");
+                }
+            });
+        } catch (Exception failure) {
+            activity.fail(reply, readable(failure.getMessage()));
+        }
+    }
+
     private synchronized String remember(Review review) {
         while (reviews.size() >= MAX_SESSIONS) reviews.remove(reviews.keySet().iterator().next());
         String key = UUID.randomUUID().toString();

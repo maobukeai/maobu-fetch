@@ -1,0 +1,13 @@
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#76B8FF</item>
+        <item name="android:windowBackground">#11151D</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">#11151D</item>
+        <item name="android:navigationBarColor">#11151D</item>
+        <item name="android:windowSplashScreenBackground">#11151D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenAnimationDuration">220</item>
+    </style>
+</resources>

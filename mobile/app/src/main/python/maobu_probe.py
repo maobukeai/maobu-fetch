@@ -210,8 +210,11 @@ def resolve(wheel, page, user_agent, proxy, credential_snapshot=None):
         "http_headers": {"User-Agent": user_agent}, "remote_components": [],
     }
     parsed_page = urlsplit(page)
-    if re.fullmatch(r"(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com", parsed_page.hostname or "") and parsed_page.path.startswith("/i/spaces/"):
+    page_host = (parsed_page.hostname or "").lower()
+    if re.fullmatch(r"(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com", page_host) and parsed_page.path.startswith("/i/spaces/"):
         options["ignore_no_formats_error"] = False
+    if page_host == "youtu.be" or page_host == "youtube.com" or page_host.endswith(".youtube.com"):
+        options["extractor_args"] = {"youtube": {"player_client": ["android_vr", "mweb", "ios", "web"]}}
     if proxy is not None:
         options["proxy"] = proxy
     # A separate request arrives only after the public request reports an access failure.

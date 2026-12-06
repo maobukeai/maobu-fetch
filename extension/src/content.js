@@ -162,33 +162,48 @@
   function getDefaultFabBottom() {
     const hostname = location.hostname.toLowerCase();
     const isVideoSite = [
-      "douyin.com", "bilibili.com", "youtube.com", "tiktok.com", "mypikpak.com",
+      "douyin.com", "douyinliving.com", "bilibili.com", "youtube.com", "tiktok.com",
+      "mypikpak.com", "mypikpak.net",
       "xiaohongshu.com", "rednote.com", "redbook.com",
-      "kuaishou.com", "gifshow.com", "kwai.com", "ixigua.com",
+      "kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com", "ixigua.com",
+      "weibo.com", "weibo.cn",
+      "t.me", "telegram.me", "telegram.dog",
       "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com",
     ].some((root) => hostMatches(hostname, root));
     return isVideoSite ? 84 : 28;
   }
 
-  // X 第三方预览镜像帖子页与小红书/快手/西瓜作品页（含图文笔记或延迟加载播放器）
+  // X 帖子/预览镜像页、小红书/快手/西瓜/TikTok/微博/Telegram 作品页（含图文笔记或延迟加载播放器）
   // 即使页面尚未挂载 <video>，也可通过 page 模式交给桌面端原生引擎解析。
   function isSupportedMediaPage() {
     const hostname = location.hostname.toLowerCase();
     const path = location.pathname || "";
     if (
       !hostname.startsWith("api.")
-      && ["fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com"].some((r) => hostMatches(hostname, r))
+      && ["x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com"].some((r) => hostMatches(hostname, r))
     ) {
       return /^\/(?:i\/(?:web\/)?|[a-zA-Z0-9_]{1,32}\/)status(?:es)?\/\d{1,20}(?:\/|$)/.test(path);
     }
     if (["xiaohongshu.com", "rednote.com", "redbook.com"].some((r) => hostMatches(hostname, r))) {
-      return /^\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/[a-f0-9]{16,}/i.test(path);
+      const strippedPath = path.replace(/^\/[a-z]{2}(?:-[a-zA-Z]{2})?(?=\/)/, "");
+      return /^\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/[a-zA-Z0-9_-]{12,96}(?:\/|$)/i.test(strippedPath);
     }
-    if (["kuaishou.com", "gifshow.com", "kwai.com"].some((r) => hostMatches(hostname, r))) {
+    if (["kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com"].some((r) => hostMatches(hostname, r))) {
       return /^\/(?:short-video\/|fw\/photo\/|f\/)/i.test(path);
     }
     if (hostMatches(hostname, "ixigua.com")) {
-      return /^\/(?:video\/\d{10,}|\d{10,})(?:\/|$)/.test(path);
+      return /^\/(?:video\/|group\/|i)?\d{10,}(?:\/|$)/.test(path);
+    }
+    if (hostMatches(hostname, "tiktok.com")) {
+      return /^\/@[^/]+\/(?:video|photo)\/\d+(?:\/|$)/.test(path);
+    }
+    if (["weibo.com", "weibo.cn"].some((r) => hostMatches(hostname, r))) {
+      return /^\/(?:status|detail|tv\/show)\/[0-9A-Za-z:_-]+(?:\/|$)/.test(path)
+        || /^\/\d{1,20}\/[0-9A-Za-z]{1,20}(?:\/|$)/.test(path);
+    }
+    if (["t.me", "telegram.me", "telegram.dog"].some((r) => hostMatches(hostname, r))) {
+      return /^\/(?:s\/)?[a-zA-Z][a-zA-Z0-9_]{0,31}\/\d{1,10}(?:\/|$)/.test(path)
+        || /^\/c\/\d{1,19}\/\d{1,10}(?:\/|$)/.test(path);
     }
     return false;
   }

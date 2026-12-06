@@ -8,8 +8,8 @@ function webUrl(value: string) {
   } catch { return undefined; }
 }
 
-const X_POST_HOST = /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$|^(?:(?:www|mobile|m|d|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/;
-const X_POST_PATH = /^\/(\w+|i\/web)\/status(?:es)?\/([1-9]\d{0,19})(?:\/(?:video|photo)\/\d+)?\/?$/;
+const X_POST_HOST = /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$|^(?:(?:www|mobile|m|d|dl|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/;
+const X_POST_PATH = /^\/(\w+|i\/web)\/status(?:es)?\/([1-9]\d{0,19})(?:\/(?:video|photo)\/\d+)?(?:\/[a-z]{2})?\/?$/;
 
 export function parseXPost(input: string, resolved?: string | null): { author: string; id: string; canonicalUrl: string } | undefined {
   let url = webUrl(input);

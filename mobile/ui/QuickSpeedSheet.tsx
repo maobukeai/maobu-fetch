@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Gauge, Layers, LoaderCircle, Zap } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { call, message, type MobileAppSettings } from "./bridge";
 import { buildSettingsSavePayload } from "./model";
-import { Sheet } from "./Sheet";
 import { loadCustomSpeedPresets } from "./settings-sub/speed-presets-storage";
 import { useWorkspaceText, workspaceText } from "./workspace-text";
 
-const BUILTIN_QUICK_SPEEDS = [0, 512, 1024, 2048, 5120, 10240] as const;
+const BUILTIN_QUICK_SPEEDS = [0, 1024, 2048, 5120, 10240] as const;
 const CONCURRENT_OPTIONS = [1, 2, 3, 4, 5] as const;
-const MAX_SPEED_KBPS = 1048576;
 
 export function formatQuickSpeedLabel(kbps: number, unlimitedLabel: string): string {
   if (!Number.isFinite(kbps) || kbps <= 0) return unlimitedLabel;
@@ -17,12 +15,20 @@ export function formatQuickSpeedLabel(kbps: number, unlimitedLabel: string): str
   return `${Math.round(kbps)} KB/s`;
 }
 
+function formatShortSpeedLabel(kbps: number, shortUnlimited: string): string {
+  if (!Number.isFinite(kbps) || kbps <= 0) return shortUnlimited;
+  if (kbps >= 1024 && kbps % 1024 === 0) return `${kbps / 1024}M`;
+  if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)}M`;
+  return `${Math.round(kbps)}K`;
+}
+
 export interface QuickSpeedSheetProps {
   close: () => void;
   onNotify: (msg: string) => void;
+  onOpenSettings?: () => void;
 }
 
-export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
+export function QuickSpeedSheet({ close, onNotify, onOpenSettings }: QuickSpeedSheetProps) {
   const t = useWorkspaceText();
   const [settings, setSettings] = useState<MobileAppSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -30,10 +36,10 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
   const [error, setError] = useState("");
   const [speedKbps, setSpeedKbps] = useState(0);
   const [concurrent, setConcurrent] = useState(3);
-  const [customInput, setCustomInput] = useState("");
   const [customPresets] = useState<number[]>(() => loadCustomSpeedPresets());
   const aliveRef = useRef(true);
   const savingRef = useRef(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -42,11 +48,10 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
       const current = await call<MobileAppSettings>("settings_get");
       if (!aliveRef.current) return;
       const limit = Math.max(0, Math.round(Number(current?.speed_limit_kbps) || 0));
-      const conc = Math.min(5, Math.max(1, Math.round(Number(current?.concurrent_downloads) || 3)));
+      const conc = Math.min(16, Math.max(1, Math.round(Number(current?.concurrent_downloads) || 3)));
       setSettings(current || {});
       setSpeedKbps(limit);
       setConcurrent(conc);
-      setCustomInput(limit > 0 ? String(limit) : "");
     } catch (e) {
       if (aliveRef.current) setError(message(e));
     } finally {
@@ -60,6 +65,25 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
     return () => { aliveRef.current = false; };
   }, [loadSettings]);
 
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (savingRef.current) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (popoverRef.current?.contains(target) || target.closest(".speedPill")) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !savingRef.current) close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [close]);
+
   const presetValues = useMemo(() => {
     const seen = new Set<number>(BUILTIN_QUICK_SPEEDS);
     const extras = customPresets.filter(value => !seen.has(value));
@@ -67,6 +91,7 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
   }, [customPresets]);
 
   const unlimitedLabel = t("quickSpeedUnlimited");
+  const shortUnlimited = t("quickSpeedShortUnlimited");
 
   const applyUpdate = useCallback(async (nextSpeed: number, nextConcurrent: number) => {
     if (savingRef.current || !settings) return;
@@ -96,35 +121,19 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
     }
   }, [settings, onNotify, close]);
 
-  function submitCustomSpeed() {
-    const raw = customInput.trim();
-    const parsed = raw === "" ? 0 : Number(raw);
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_SPEED_KBPS) {
-      setError(t("quickSpeedInvalid"));
-      return;
-    }
-    void applyUpdate(parsed, concurrent);
-  }
-
-  const subtitle = loading
-    ? t("quickSpeedLoading")
-    : settings
-      ? t("quickSpeedCurrent", { limit: formatQuickSpeedLabel(speedKbps, unlimitedLabel), count: concurrent })
-      : undefined;
-
   const controlsDisabled = loading || saving || !settings;
 
   return (
-    <Sheet
-      variant="sheet"
-      title={t("quickSpeedTitle")}
-      subtitle={subtitle}
-      close={close}
-      dismissible={!saving}
-      className="wsQuickSpeedSheet"
+    <div
+      ref={popoverRef}
+      role="dialog"
+      aria-modal="false"
+      aria-label={t("quickSpeedTitle")}
+      data-state="open"
+      className="wsQuickSpeedPopover"
     >
       {loading && (
-        <div className="wsConfirmStatus" role="status">
+        <div className="wsQuickPopLoading" role="status">
           <LoaderCircle className="spin" aria-hidden="true" />
           <span>{t("quickSpeedLoading")}</span>
         </div>
@@ -140,95 +149,72 @@ export function QuickSpeedSheet({ close, onNotify }: QuickSpeedSheetProps) {
       )}
 
       {settings && (
-        <div className="wsQuickSpeedBody">
-          <section className="wsQuickSection" aria-label={t("quickSpeedPresets")}>
-            <div className="wsQuickSectionHead">
-              <span className="wsQuickSectionIcon isBlue" aria-hidden="true"><Gauge /></span>
-              <h3>{t("quickSpeedPresets")}</h3>
-            </div>
-            <div className="wsSpeedPresetGrid" role="group" aria-label={t("quickSpeedPresets")}>
+        <>
+          <div className="wsQuickPopRow">
+            <span className="wsQuickPopLabel">{t("quickSpeedRowLimit")}</span>
+            <div className="wsQuickPopPills wsSpeedPresetGrid" role="group" aria-label={t("quickSpeedPresets")}>
               {presetValues.map(kbps => {
                 const active = speedKbps === kbps;
-                const label = formatQuickSpeedLabel(kbps, unlimitedLabel);
+                const fullLabel = formatQuickSpeedLabel(kbps, unlimitedLabel);
+                const shortLabel = formatShortSpeedLabel(kbps, shortUnlimited);
                 return (
                   <button
                     key={kbps}
                     type="button"
-                    className={"wsSpeedChip num" + (active ? " isActive" : "")}
+                    className={"wsQuickPopPill wsSpeedChip num" + (active ? " isActive" : "")}
                     aria-pressed={active}
+                    aria-label={fullLabel}
                     disabled={controlsDisabled}
                     onClick={() => void applyUpdate(kbps, concurrent)}
                   >
-                    <span>{label}</span>
-                    {active && <Check className="wsSpeedChipCheck" aria-hidden="true" />}
+                    {shortLabel}
                   </button>
                 );
               })}
             </div>
-          </section>
+          </div>
 
-          <form
-            className="wsQuickSection"
-            onSubmit={e => { e.preventDefault(); submitCustomSpeed(); }}
-          >
-            <label className="field wsQuickCustomField">
-              <span className="wsQuickSectionHead">
-                <span className="wsQuickSectionIcon isAmber" aria-hidden="true"><Zap /></span>
-                <span>{t("quickSpeedCustomLabel")}</span>
-              </span>
-              <div className="wsQuickCustomRow">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={MAX_SPEED_KBPS}
-                  step={128}
-                  value={customInput}
-                  placeholder={t("quickSpeedCustomPlaceholder")}
-                  disabled={controlsDisabled}
-                  onChange={e => {
-                    setCustomInput(e.currentTarget.value);
-                    if (error) setError("");
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="primary compactPrimary wsQuickApplyBtn"
-                  disabled={controlsDisabled}
-                >
-                  {t("quickSpeedApply")}
-                </button>
-              </div>
-            </label>
-          </form>
-
-          <section className="wsQuickSection" aria-label={t("quickSpeedConcurrent")}>
-            <div className="wsQuickSectionHead">
-              <span className="wsQuickSectionIcon isIndigo" aria-hidden="true"><Layers /></span>
-              <h3>{t("quickSpeedConcurrent")}</h3>
-            </div>
-            <div className="wsConcurrentRow" role="group" aria-label={t("quickSpeedConcurrent")}>
+          <div className="wsQuickPopRow">
+            <span className="wsQuickPopLabel">{t("quickSpeedRowConc")}</span>
+            <div className="wsQuickPopPills wsConcurrentRow" role="group" aria-label={t("quickSpeedConcurrent")}>
               {CONCURRENT_OPTIONS.map(count => {
                 const active = concurrent === count;
                 return (
                   <button
                     key={count}
                     type="button"
-                    className={"wsConcurrentPill num" + (active ? " isActive" : "")}
+                    className={"wsQuickPopPill wsConcurrentPill isNum num" + (active ? " isActive" : "")}
                     aria-pressed={active}
+                    aria-label={t("quickSpeedConcurrentOption", { count })}
                     disabled={controlsDisabled}
                     onClick={() => void applyUpdate(speedKbps, count)}
                   >
-                    {t("quickSpeedConcurrentOption", { count })}
+                    {count}
                   </button>
                 );
               })}
             </div>
-          </section>
+          </div>
 
-          {error && <p className="error" role="alert">{error}</p>}
-        </div>
+          {error && <p className="error wsQuickPopErr" role="alert">{error}</p>}
+
+          <div className="wsQuickPopFoot">
+            <span className="wsQuickPopCurrent num">
+              {t("quickSpeedCurrent", { limit: formatQuickSpeedLabel(speedKbps, unlimitedLabel), count: concurrent })}
+            </span>
+            {onOpenSettings && (
+              <button
+                type="button"
+                className="wsQuickPopMore"
+                disabled={saving}
+                onClick={() => { close(); onOpenSettings(); }}
+              >
+                {t("quickSpeedMoreSettings")} ›
+              </button>
+            )}
+          </div>
+        </>
       )}
-    </Sheet>
+    </div>
   );
 }

@@ -123,7 +123,7 @@ export function usePlayerStageGestures(params: {
       if (g.mode === "seek" && g.seekTarget !== null) params.onCommitSeek(g.seekTarget);
       params.onDraggingTime(null);
       setGestureHud(null);
-      g.mode = null; g.seekTarget = null;
+      g.mode = null; g.seekTarget = null; g.moved = false;
       return;
     }
     const now = Date.now();
@@ -144,6 +144,7 @@ export function usePlayerStageGestures(params: {
     const wasSeeking = g.mode === "seek";
     g.mode = null;
     g.seekTarget = null;
+    g.moved = false;
     g.lastTapAt = 0;
     window.clearTimeout(tapTimer.current);
     if (wasSeeking) params.onDraggingTime(null);
@@ -151,6 +152,10 @@ export function usePlayerStageGestures(params: {
   }, [params]);
 
   const onClick = useCallback(() => {
+    if (params.disabled) {
+      params.onToggleControls();
+      return;
+    }
     if (Date.now() - lastTouchEndAt.current < 500) return;
     if (!stateRef.current.moved) params.onToggleControls();
   }, [params]);

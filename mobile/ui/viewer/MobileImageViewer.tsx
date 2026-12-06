@@ -365,37 +365,6 @@ export function MobileImageViewer({
             {viewText("viewer.zoomPillReset", { percent: Math.round(transform.renderedScale * 100) })}
           </button>
         )}
-        <div className="mvToolbar">
-          <div className="mvToolGroup">
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomOut")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom / 1.35)}>
-              <ZoomOut size={17} />
-            </button>
-            <span className="mvScaleLabel">{dims.w > 0 ? `${Math.round(transform.renderedScale * 100)}%` : "—"}</span>
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomIn")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom * 1.35)}>
-              <ZoomIn size={17} />
-            </button>
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.fit")} disabled={!dims.w} onClick={resetView}>
-              <Maximize size={16} />{viewText("viewer.fitShort")}
-            </button>
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.actual")} aria-pressed={transform.actual && transform.zoom === 1}
-              disabled={!dims.w} onClick={transform.actualSize}>1:1</button>
-            <button type="button" className="mvBtn" aria-label={viewText("viewer.rotate")} disabled={!dims.w} onClick={transform.rotate}>
-              <RotateCw size={17} />
-            </button>
-          </div>
-          {download && <div className="mvToolGroup">
-            {onExport && (
-              <button type="button" className="mvBtn" aria-label={viewText("viewer.save")} onClick={() => onExport(download)}>
-                <Download size={17} />{viewText("viewer.saveShort")}
-              </button>
-            )}
-            {onOpenExternal && (
-              <button type="button" className="mvBtn" aria-label={viewText("viewer.openExternal")} onClick={() => onOpenExternal(download)}>
-                <ExternalLink size={17} />
-              </button>
-            )}
-          </div>}
-        </div>
 
         {gallery.length > 1 && (
           <div className="mvFilmstrip" aria-label={viewText("viewer.filmstrip")}>
@@ -418,6 +387,61 @@ export function MobileImageViewer({
             })}
           </div>
         )}
+
+        <div className="mvToolbar">
+          <div className="mvZoomStepper">
+            <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomOut")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom / 1.35)}>
+              <ZoomOut size={15} />
+            </button>
+            <span className="mvScaleLabel">{dims.w > 0 ? `${Math.round(transform.renderedScale * 100)}%` : "—"}</span>
+            <button type="button" className="mvBtn" aria-label={viewText("viewer.zoomIn")} disabled={!dims.w} onClick={() => transform.updateZoom(transform.zoom * 1.35)}>
+              <ZoomIn size={15} />
+            </button>
+          </div>
+          <span className="mvToolbarSep" aria-hidden="true" />
+          <div className="mvToolGroup">
+            <button
+              type="button"
+              className={`mvBtn mvGhostBtn${!transform.actual && Math.abs(transform.zoom - 1) <= 0.02 ? " isActiveMode" : ""}`}
+              aria-label={viewText("viewer.fit")}
+              title={viewText("viewer.fitShort")}
+              disabled={!dims.w}
+              onClick={resetView}
+            >
+              <Maximize size={15} />
+            </button>
+            <button
+              type="button"
+              className="mvBtn mvGhostBtn mvActualBtn"
+              aria-label={viewText("viewer.actual")}
+              aria-pressed={transform.actual && transform.zoom === 1}
+              disabled={!dims.w}
+              onClick={transform.actualSize}
+            >
+              1:1
+            </button>
+            <button type="button" className="mvBtn mvGhostBtn" aria-label={viewText("viewer.rotate")} disabled={!dims.w} onClick={transform.rotate}>
+              <RotateCw size={15} />
+            </button>
+          </div>
+          {download && (onExport || onOpenExternal) && (
+            <>
+              <span className="mvToolbarSep" aria-hidden="true" />
+              <div className="mvToolGroup">
+                {onExport && (
+                  <button type="button" className="mvBtn mvSaveChip" aria-label={viewText("viewer.save")} onClick={() => onExport(download)}>
+                    <Download size={14} />{viewText("viewer.saveShort")}
+                  </button>
+                )}
+                {onOpenExternal && (
+                  <button type="button" className="mvBtn mvGhostBtn" aria-label={viewText("viewer.openExternal")} onClick={() => onOpenExternal(download)}>
+                    <ExternalLink size={15} />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </footer>
 
       {actionFeedback && <p className="mvFeedback" role={actionFeedback.error ? "alert" : "status"}>{actionFeedback.text}</p>}

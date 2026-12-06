@@ -73,6 +73,10 @@ public final class LanDropScannerActivity extends Activity {
     private CameraCaptureSession captureSession;
     private CaptureRequest.Builder previewRequestBuilder;
     private ImageReader imageReader;
+    private Surface previewSurface;
+    private final Object cameraLock = new Object();
+    private boolean cameraOpening;
+    private volatile boolean paused;
     private HandlerThread bgThread;
     private Handler bgHandler;
     private volatile boolean scanning = true;
@@ -210,6 +214,7 @@ public final class LanDropScannerActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        paused = false;
         if (finished || cameraId == null) return;
         startBackgroundThread();
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -225,6 +230,7 @@ public final class LanDropScannerActivity extends Activity {
 
     @Override
     protected void onPause() {
+        paused = true;
         closeCamera();
         stopBackgroundThread();
         super.onPause();
@@ -235,9 +241,9 @@ public final class LanDropScannerActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != REQ_CAMERA) return;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            if (previewView.isAvailable()) {
-                openCamera(previewView.getWidth(), previewView.getHeight());
-            }
+            // Android invokes onResume() right after onRequestPermissionsResult(),
+            // which starts bgThread and opens Camera2 safely on the background Looper.
+            return;
         } else {
             finishWithError("未授予相机权限，请在系统设置中允许使用相机，或改为粘贴二维码链接");
         }
@@ -299,46 +305,74 @@ public final class LanDropScannerActivity extends Activity {
     }
 
     private void openCamera(int width, int height) {
-        if (cameraManager == null || cameraId == null || cameraDevice != null) return;
-        configurePreviewTransform(width, height);
-        try {
-            imageReader = ImageReader.newInstance(
-                    previewSize.getWidth(), previewSize.getHeight(), ImageFormat.YUV_420_888, 2);
-            imageReader.setOnImageAvailableListener(this::onFrameAvailable, bgHandler);
-            cameraManager.openCamera(cameraId, new CameraDevice.StateCallback() {
-                @Override
-                public void onOpened(CameraDevice camera) {
-                    cameraDevice = camera;
-                    startPreviewSession();
+        synchronized (cameraLock) {
+            if (paused || finished || cameraManager == null || cameraId == null
+                    || cameraDevice != null || cameraOpening || bgHandler == null) {
+                return;
+            }
+            cameraOpening = true;
+            configurePreviewTransform(width, height);
+            try {
+                if (imageReader != null) {
+                    try { imageReader.close(); } catch (Exception ignored) {}
                 }
+                imageReader = ImageReader.newInstance(
+                        previewSize.getWidth(), previewSize.getHeight(), ImageFormat.YUV_420_888, 2);
+                imageReader.setOnImageAvailableListener(this::onFrameAvailable, bgHandler);
+                cameraManager.openCamera(cameraId, new CameraDevice.StateCallback() {
+                    @Override
+                    public void onOpened(CameraDevice camera) {
+                        synchronized (cameraLock) {
+                            cameraOpening = false;
+                            if (paused || finished) {
+                                try { camera.close(); } catch (Exception ignored) {}
+                                return;
+                            }
+                            cameraDevice = camera;
+                            startPreviewSessionLocked();
+                        }
+                    }
 
-                @Override
-                public void onDisconnected(CameraDevice camera) {
-                    camera.close();
-                    cameraDevice = null;
-                }
+                    @Override
+                    public void onDisconnected(CameraDevice camera) {
+                        synchronized (cameraLock) {
+                            cameraOpening = false;
+                            try { camera.close(); } catch (Exception ignored) {}
+                            if (cameraDevice == camera) cameraDevice = null;
+                        }
+                    }
 
-                @Override
-                public void onError(CameraDevice camera, int error) {
-                    camera.close();
-                    cameraDevice = null;
-                    finishWithError("相机启动失败（错误码 " + error + "），请改为粘贴二维码链接");
-                }
-            }, bgHandler);
-        } catch (SecurityException e) {
-            finishWithError("未授予相机权限，请在系统设置中允许使用相机，或改为粘贴二维码链接");
-        } catch (CameraAccessException e) {
-            finishWithError("无法打开相机，请改为粘贴二维码链接");
+                    @Override
+                    public void onError(CameraDevice camera, int error) {
+                        synchronized (cameraLock) {
+                            cameraOpening = false;
+                            try { camera.close(); } catch (Exception ignored) {}
+                            if (cameraDevice == camera) cameraDevice = null;
+                        }
+                        finishWithError("相机启动失败（错误码 " + error + "），请改为粘贴二维码链接");
+                    }
+                }, bgHandler);
+            } catch (SecurityException e) {
+                cameraOpening = false;
+                finishWithError("未授予相机权限，请在系统设置中允许使用相机，或改为粘贴二维码链接");
+            } catch (CameraAccessException e) {
+                cameraOpening = false;
+                finishWithError("无法打开相机，请改为粘贴二维码链接");
+            }
         }
     }
 
-    private void startPreviewSession() {
-        if (cameraDevice == null || imageReader == null || !previewView.isAvailable()) return;
+    private void startPreviewSessionLocked() {
+        if (paused || finished || cameraDevice == null || imageReader == null || !previewView.isAvailable()) return;
         try {
             SurfaceTexture texture = previewView.getSurfaceTexture();
             if (texture == null) return;
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
-            Surface previewSurface = new Surface(texture);
+            if (previewSurface != null) {
+                previewSurface.release();
+                previewSurface = null;
+            }
+            previewSurface = new Surface(texture);
             Surface readerSurface = imageReader.getSurface();
             previewRequestBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             previewRequestBuilder.addTarget(previewSurface);
@@ -348,16 +382,22 @@ public final class LanDropScannerActivity extends Activity {
             previewRequestBuilder.set(CaptureRequest.CONTROL_AE_MODE,
                     CaptureRequest.CONTROL_AE_MODE_ON);
 
-            cameraDevice.createCaptureSession(Arrays.asList(previewSurface, readerSurface),
+            final CameraDevice activeDevice = cameraDevice;
+            activeDevice.createCaptureSession(Arrays.asList(previewSurface, readerSurface),
                     new CameraCaptureSession.StateCallback() {
                         @Override
                         public void onConfigured(CameraCaptureSession session) {
-                            if (cameraDevice == null) return;
-                            captureSession = session;
-                            try {
-                                captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, bgHandler);
-                            } catch (CameraAccessException e) {
-                                finishWithError("相机预览启动失败");
+                            synchronized (cameraLock) {
+                                if (paused || finished || cameraDevice != activeDevice || bgHandler == null) {
+                                    try { session.close(); } catch (Exception ignored) {}
+                                    return;
+                                }
+                                captureSession = session;
+                                try {
+                                    captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, bgHandler);
+                                } catch (CameraAccessException | IllegalStateException e) {
+                                    finishWithError("相机预览启动失败");
+                                }
                             }
                         }
 
@@ -366,74 +406,81 @@ public final class LanDropScannerActivity extends Activity {
                             finishWithError("相机预览配置失败");
                         }
                     }, bgHandler);
-        } catch (CameraAccessException e) {
+        } catch (CameraAccessException | IllegalStateException e) {
             finishWithError("相机预览创建失败");
         }
     }
 
     private void toggleTorch() {
-        if (!hasFlash || captureSession == null || previewRequestBuilder == null) return;
-        torchOn = !torchOn;
-        previewRequestBuilder.set(CaptureRequest.FLASH_MODE,
-                torchOn ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
-        try {
-            captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, bgHandler);
-            torchButton.setText(torchOn ? "关闭手电筒" : "手电筒");
-        } catch (CameraAccessException ignored) {
+        synchronized (cameraLock) {
+            if (!hasFlash || captureSession == null || previewRequestBuilder == null || bgHandler == null) return;
             torchOn = !torchOn;
+            previewRequestBuilder.set(CaptureRequest.FLASH_MODE,
+                    torchOn ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+            try {
+                captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, bgHandler);
+                torchButton.setText(torchOn ? "关闭手电筒" : "手电筒");
+            } catch (CameraAccessException | IllegalStateException ignored) {
+                torchOn = !torchOn;
+            }
         }
     }
 
     private void onFrameAvailable(ImageReader reader) {
-        try (Image image = reader.acquireLatestImage()) {
-            if (image == null || !scanning || finished) return;
-            long now = SystemClock.uptimeMillis();
-            if (now - lastDecodeAt < DECODE_INTERVAL_MS) return;
-            lastDecodeAt = now;
+        synchronized (cameraLock) {
+            if (paused || finished || !scanning || reader != imageReader) return;
+            try (Image image = reader.acquireLatestImage()) {
+                if (image == null || !scanning || finished) return;
+                long now = SystemClock.uptimeMillis();
+                if (now - lastDecodeAt < DECODE_INTERVAL_MS) return;
+                lastDecodeAt = now;
 
-            Image.Plane yPlane = image.getPlanes()[0];
-            int width = image.getWidth();
-            int height = image.getHeight();
-            int rowStride = yPlane.getRowStride();
-            int pixelStride = yPlane.getPixelStride();
-            ByteBuffer buffer = yPlane.getBuffer();
+                Image.Plane yPlane = image.getPlanes()[0];
+                int width = image.getWidth();
+                int height = image.getHeight();
+                int rowStride = yPlane.getRowStride();
+                int pixelStride = yPlane.getPixelStride();
+                ByteBuffer buffer = yPlane.getBuffer();
 
-            byte[] yData = new byte[width * height];
-            if (pixelStride == 1 && rowStride == width) {
-                buffer.get(yData, 0, width * height);
-            } else {
-                byte[] rowBuf = new byte[rowStride];
-                for (int r = 0; r < height; r++) {
-                    int remaining = buffer.remaining();
-                    if (remaining <= 0) break;
-                    int readLen = Math.min(rowStride, remaining);
-                    buffer.get(rowBuf, 0, readLen);
-                    int dstOffset = r * width;
-                    if (pixelStride == 1) {
-                        System.arraycopy(rowBuf, 0, yData, dstOffset, Math.min(width, readLen));
-                    } else {
-                        for (int c = 0; c < width && c * pixelStride < readLen; c++) {
-                            yData[dstOffset + c] = rowBuf[c * pixelStride];
+                byte[] yData = new byte[width * height];
+                if (pixelStride == 1 && rowStride == width) {
+                    buffer.get(yData, 0, width * height);
+                } else {
+                    byte[] rowBuf = new byte[rowStride];
+                    for (int r = 0; r < height; r++) {
+                        int remaining = buffer.remaining();
+                        if (remaining <= 0) break;
+                        int readLen = Math.min(rowStride, remaining);
+                        buffer.get(rowBuf, 0, readLen);
+                        int dstOffset = r * width;
+                        if (pixelStride == 1) {
+                            System.arraycopy(rowBuf, 0, yData, dstOffset, Math.min(width, readLen));
+                        } else {
+                            for (int c = 0; c < width && c * pixelStride < readLen; c++) {
+                                yData[dstOffset + c] = rowBuf[c * pixelStride];
+                            }
                         }
                     }
                 }
-            }
 
-            int side = Math.min(width, height) * 72 / 100;
-            int left = Math.max(0, (width - side) / 2);
-            int top = Math.max(0, (height - side) / 2);
-            PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
-                    yData, width, height, left, top, side, side, false);
-            BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
-            try {
-                Result result = qrReader.decode(bitmap, decodeHints);
-                handleDecodedText(result.getText());
-            } catch (NotFoundException ignored) {
-                // No QR code detected in current frame; wait for next frame.
-            } catch (Exception ignored) {
-                // Corrupted candidate frame; reset reader and continue scanning.
-            } finally {
-                qrReader.reset();
+                int side = Math.min(width, height) * 72 / 100;
+                int left = Math.max(0, (width - side) / 2);
+                int top = Math.max(0, (height - side) / 2);
+                PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
+                        yData, width, height, left, top, side, side, false);
+                BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+                try {
+                    Result result = qrReader.decode(bitmap, decodeHints);
+                    handleDecodedText(result.getText());
+                } catch (NotFoundException ignored) {
+                    // No QR code detected in current frame; wait for next frame.
+                } catch (Exception ignored) {
+                    // Corrupted candidate frame; reset reader and continue scanning.
+                } finally {
+                    qrReader.reset();
+                }
+            } catch (IllegalStateException ignored) {
+                // ImageReader closed concurrently during teardown.
             }
         }
     }
@@ -461,24 +508,33 @@ public final class LanDropScannerActivity extends Activity {
     }
 
     private void closeCamera() {
-        try {
-            if (captureSession != null) {
-                captureSession.close();
-                captureSession = null;
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (cameraDevice != null) {
-                cameraDevice.close();
-                cameraDevice = null;
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (imageReader != null) {
-                imageReader.close();
-                imageReader = null;
-            }
-        } catch (Exception ignored) {}
+        synchronized (cameraLock) {
+            cameraOpening = false;
+            try {
+                if (captureSession != null) {
+                    captureSession.close();
+                    captureSession = null;
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (cameraDevice != null) {
+                    cameraDevice.close();
+                    cameraDevice = null;
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (imageReader != null) {
+                    imageReader.close();
+                    imageReader = null;
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (previewSurface != null) {
+                    previewSurface.release();
+                    previewSurface = null;
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private void finishCancelled() {

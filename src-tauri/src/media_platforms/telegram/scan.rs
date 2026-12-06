@@ -62,7 +62,15 @@ pub(super) async fn get_html(
         .timeout(Duration::from_secs(10))
         .send()
         .await
-        .map_err(|_| NETWORK)?;
+        .map_err(|err| {
+            tracing::warn!(
+                timeout = err.is_timeout(),
+                connect = err.is_connect(),
+                request = err.is_request(),
+                "telegram public html request failed"
+            );
+            NETWORK
+        })?;
     match response.status().as_u16() {
         200 => super::public_post_http::html(response, limit)
             .await

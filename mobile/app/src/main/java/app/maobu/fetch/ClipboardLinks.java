@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
 
 /** Reads link text only while the user is in the foreground window. */
 final class ClipboardLinks {
-    private static final Pattern LINKS = Pattern.compile("(?i)(?:https?://|magnet:\\?|tg://(?:resolve|privatepost)\\?)[^\\s<>\"“”《》，。；、【】]+");
+    private static final Pattern LINKS = Pattern.compile(
+            "(?i)(?:https?://|magnet:\\?|tg://(?:resolve|privatepost)\\?|(?<![A-Za-z0-9_.@/-])(?:t\\.me|telegram\\.me)/)[^\\s<>\"“”《》，。；、【】]+");
     private static final Pattern MAGNET_XT = Pattern.compile("(?i)^magnet:\\?(?:.*&)?xt=[^&\\s]+");
     private static final Pattern SHARE_PASS_CODE = Pattern.compile(
             "(?i)(?:提取[码碼]|密[码碼]|访[问問][码碼]|取件[码碼]|口令|\\b(?:passcode|password|pwd|code)\\b)\\s*[:：=]?\\s*[A-Za-z0-9]{3,16}");
@@ -21,6 +22,7 @@ final class ClipboardLinks {
     private final SharedPreferences prefs;
     private boolean watching;
     private boolean skipCurrentClip;
+    private String ignoredOwnPayload;
     private String unstampedLinks;
     private long observedStamp = Long.MIN_VALUE;
     private final ClipboardManager.OnPrimaryClipChangedListener changes = this::inspect;
@@ -37,7 +39,11 @@ final class ClipboardLinks {
         focus(activity.hasWindowFocus());
     }
     void sharedIntent() { skipCurrentClip = true; }
-    void stopped() { focus(false); skipCurrentClip = false; }
+    void ignoreCopiedText(String text) {
+        String p = payload(text);
+        if (!p.isEmpty()) ignoredOwnPayload = p;
+    }
+    void stopped() { focus(false); skipCurrentClip = false; ignoredOwnPayload = null; }
 
     void focus(boolean focused) {
         boolean wanted = focused && enabled() && MainActivity.visible;
@@ -79,6 +85,11 @@ final class ClipboardLinks {
                 if (links.equals(unstampedLinks)) return;
                 unstampedLinks=links;
             }
+            if (ignoredOwnPayload != null && ignoredOwnPayload.equals(links)) {
+                ignoredOwnPayload = null;
+                return;
+            }
+            ignoredOwnPayload = null;
             if (!skip && !links.isEmpty()) activity.onClipboardLinks(links);
         } catch (SecurityException denied) {
             // Android may revoke access between focus notification and reading the clip.
@@ -110,6 +121,10 @@ final class ClipboardLinks {
         Matcher matcher = LINKS.matcher(input);
         while (matcher.find() && urls.size() < 100) {
             String raw = trimTrailingPunctuation(matcher.group());
+            if (raw.regionMatches(true, 0, "t.me/", 0, 5)
+                    || raw.regionMatches(true, 0, "telegram.me/", 0, 12)) {
+                raw = "https://" + raw;
+            }
             try {
                 URI uri = URI.create(raw);
                 boolean http = "https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme());

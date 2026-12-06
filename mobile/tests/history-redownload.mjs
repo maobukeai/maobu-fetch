@@ -64,8 +64,8 @@ export async function checkHistoryRedownload({ page, locale = "zh-CN", includeAr
     await clickButton(text.search);
     await page.locator(`input[aria-label="${text.query}"]`).fill("history-bulk");
     await page.waitForFunction(title => [...document.querySelectorAll(".taskMain .taskTitle")].every(label => label.textContent !== title), {}, hidden.file_name);
-    const selectVisible = ".selectBar .between button:not([aria-label])";
-    assert.equal(await page.$eval(selectVisible, button => button.innerText.trim()), text.selectVisible);
+    const selectVisible = '.selectBar button[data-select-toggle="true"]';
+    assert.equal(await page.$eval(selectVisible, button => button.getAttribute("aria-label")), text.selectVisible);
     await page.locator(selectVisible).click();
     assert.equal(await page.$eval(action, button => button.innerText.trim()), text.action);
     await page.locator(action).click();

@@ -21,6 +21,7 @@
   "selection.sendToDesktopAria": "投递所选链接到电脑",
   "selection.exportLinks": "导出链接",
   "selection.exportLinksAria": "导出链接",
+  "selection.more": "更多已选操作",
   "selection.remove": "移除",
   "status.queued": "排队中",
   "status.downloading": "下载中",
@@ -61,5 +62,6 @@
   "task.pauseSchedule": "暂停计划",
   "speed.currentAria": "当前速度 {speed}/s",
   "speed.chart": "实时速率曲线",
-  "speed.currentAndPeak": "当前 {speed}/s · 峰值 {peak}/s"
+  "speed.currentAndPeak": "当前 {speed}/s · 峰值 {peak}/s",
+  "speed.peakOnly": "峰值 {peak}/s"
 }

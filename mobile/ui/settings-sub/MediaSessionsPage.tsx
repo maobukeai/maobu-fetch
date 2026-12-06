@@ -19,6 +19,7 @@ type SessionFilter = "all" | "signed" | "media" | "drive";
 
 const SITE_BADGES: Record<string, { mono: string; color: string }> = {
   douyin: { mono: "抖", color: "#18181b" },
+  tiktok: { mono: "TT", color: "#111827" },
   twitter: { mono: "X", color: "#0f172a" },
   x: { mono: "X", color: "#0f172a" },
   bilibili: { mono: "B", color: "#fb7299" },
@@ -31,6 +32,7 @@ const SITE_BADGES: Record<string, { mono: string; color: string }> = {
   quark: { mono: "夸", color: "#2563eb" },
   pikpak: { mono: "P", color: "#4f46e5" },
   pan123: { mono: "123", color: "#0f766e" },
+  lanzou: { mono: "蓝", color: "#0ea5e9" },
 };
 
 function siteBadge(key: string, name: string): { mono: string; color: string } {

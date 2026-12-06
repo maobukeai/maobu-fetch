@@ -24,6 +24,8 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     private boolean ready;
     private boolean destroyed;
     private boolean handledTelegramShare;
+    private boolean handledLaunchIntent;
+    private final java.util.List<android.app.Dialog> activeDialogs = new java.util.ArrayList<>();
     private String themeMode = "system";
     private boolean immersiveMode;
     static final int REQ_LAN_QR_SCAN = 4401;
@@ -58,10 +60,28 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
         colors();
         shell.root.requestApplyInsets();
         handledTelegramShare = state != null && state.getBoolean("handledTelegramShare");
+        handledLaunchIntent = state != null && state.getBoolean("handledLaunchIntent");
         if (state != null && state.containsKey("incomingLanDrop")) onLanDropUri(state.getString("incomingLanDrop"));
         else if (state != null && state.containsKey("incomingText")) onSharedText(state.getString("incomingText"));
-        else if (!handledTelegramShare) acceptIntent(getIntent());
+        else if (!handledTelegramShare && !handledLaunchIntent) {
+            acceptIntent(getIntent());
+            handledLaunchIntent = true;
+        }
         web.loadUrl(LocalPage.HOME);
+    }
+
+    public void trackDialog(android.app.Dialog dialog) {
+        if (dialog == null) return;
+        synchronized (activeDialogs) {
+            activeDialogs.add(dialog);
+        }
+    }
+
+    public void untrackDialog(android.app.Dialog dialog) {
+        if (dialog == null) return;
+        synchronized (activeDialogs) {
+            activeDialogs.remove(dialog);
+        }
     }
 
     public WebView primaryWebView() { return web; }
@@ -145,13 +165,17 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
             try { events(new JSONArray().put(NativeEngine.args("name", "snapshot", "payload", TransferRuntime.snapshot()))); }
             catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
             TransferRuntime.refreshNetwork();
+            if (clipLinks != null) clipLinks.focus(hasWindowFocus());
         }
         TransferService.onQueueChanged(this);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (ready && !destroyed) evaluate("window.dispatchEvent(new Event('maobu-notification-resumed'))");
+        if (ready && !destroyed) {
+            evaluate("window.dispatchEvent(new Event('maobu-notification-resumed'))");
+            if (clipLinks != null) clipLinks.focus(hasWindowFocus());
+        }
     }
 
     @Override protected void onPause() {
@@ -184,13 +208,22 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
         documents.save(state);
         telegramImports.save(state);
         if (handledTelegramShare) state.putBoolean("handledTelegramShare", true);
+        if (handledLaunchIntent) state.putBoolean("handledLaunchIntent", true);
         JSONObject entry = incoming.restorable();
         if (entry != null && entry.has("lanDrop")) state.putString("incomingLanDrop", entry.optString("lanDrop"));
         else if (entry != null && entry.has("text")) state.putString("incomingText", entry.optString("text"));
     }
     @Override protected void onDestroy() {
         destroyed = true;
-        if (nativePlayer != null) nativePlayer.release(-1);
+        java.util.List<android.app.Dialog> toDismiss;
+        synchronized (activeDialogs) {
+            toDismiss = new java.util.ArrayList<>(activeDialogs);
+            activeDialogs.clear();
+        }
+        for (android.app.Dialog dialog : toDismiss) {
+            try { if (dialog.isShowing()) dialog.dismiss(); } catch (Exception ignored) {}
+        }
+        if (nativePlayer != null) nativePlayer.releaseImmediate();
         documents.close();
         LocalPage.clearPreviews();
         commands.close();
@@ -429,15 +462,20 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     }
 
     String clipboardText() {
-        ClipboardManager manager = getSystemService(ClipboardManager.class);
-        android.content.ClipData data = manager.getPrimaryClip();
-        if (data == null || data.getItemCount() == 0) return "";
-        CharSequence text = data.getItemAt(0).getText();
-        return text == null ? "" : text.toString();
+        try {
+            ClipboardManager manager = getSystemService(ClipboardManager.class);
+            if (manager == null) return "";
+            android.content.ClipData data = manager.getPrimaryClip();
+            if (data == null || data.getItemCount() == 0) return "";
+            CharSequence text = data.getItemAt(0).getText();
+            return text == null ? "" : text.toString();
+        } catch (SecurityException denied) {
+            return "";
+        }
     }
 
     void copyText(String label, String text) {
-        if (clipLinks != null) clipLinks.sharedIntent();
+        if (clipLinks != null) clipLinks.ignoreCopiedText(text);
         ClipboardManager manager = getSystemService(ClipboardManager.class);
         if (manager != null) manager.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
     }

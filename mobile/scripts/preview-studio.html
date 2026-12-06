@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>猫步下载器 · 手机端 UI 审核工作台</title>
+  <style>
+    :root {
+      --bg: #eceff4;
+      --bar: #ffffff;
+      --ink: #1a1d22;
+      --muted: #5c6370;
+      --line: #d9dfe8;
+      --soft: #eef2f7;
+      --blue: #0866be;
+      --blue-soft: #e6f0fc;
+      --bezel: #181c22;
+      --bezel-ring: #323945;
+      --shadow: 0 18px 48px rgba(15, 23, 42, .18), 0 4px 12px rgba(15, 23, 42, .08);
+    }
+    html[data-studio-theme="dark"] {
+      --bg: #0f1217;
+      --bar: #171b22;
+      --ink: #f1f4f8;
+      --muted: #98a1b0;
+      --line: #2a313e;
+      --soft: #222834;
+      --blue: #7ab8ff;
+      --blue-soft: #1a314c;
+      --bezel: #090b0f;
+      --bezel-ring: #384152;
+      --shadow: 0 22px 54px rgba(0, 0, 0, .62), 0 4px 14px rgba(0, 0, 0, .38);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--ink); }
+    body { display: flex; flex-direction: column; overflow: hidden; }
+    .toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 8px 14px; background: var(--bar); border-bottom: 1px solid var(--line);
+      font-size: 12.5px; flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; margin-right: 4px; }
+    .brand small { font-weight: 400; color: var(--muted); }
+    .group { display: inline-flex; align-items: center; gap: 4px; padding: 2px; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; }
+    .group button {
+      border: 0; background: transparent; color: var(--muted); padding: 4px 9px; border-radius: 6px;
+      font: inherit; cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+    }
+    .group button:hover { color: var(--ink); }
+    .group button.active { background: var(--bar); color: var(--blue); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    .btn {
+      border: 1px solid var(--line); background: var(--bar); color: var(--ink);
+      padding: 5px 10px; border-radius: 7px; font: inherit; cursor: pointer; white-space: nowrap;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .btn:hover { background: var(--soft); }
+    .btn.on { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+    .spacer { flex: 1; }
+    .status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .stage {
+      flex: 1; min-height: 0; overflow: auto;
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+    }
+    .device-stage-slot {
+      position: relative; flex-shrink: 0;
+    }
+    .device-scaler {
+      width: max-content;
+      transform-origin: top left;
+      transition: transform .22s cubic-bezier(.22, 1, .36, 1);
+    }
+    .phone-shell {
+      width: max-content;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 12px; border-radius: 34px; background: var(--bezel);
+      border: 2px solid var(--bezel-ring); box-shadow: var(--shadow);
+      transition: border-radius .2s ease, padding .2s ease;
+    }
+    .phone-shell[data-device="tablet"],
+    .phone-shell[data-device="fold"] {
+      padding: 14px; border-radius: 26px;
+    }
+    .phone-screen {
+      position: relative; overflow: hidden; border-radius: 24px; background: #000;
+      width: 390px; height: 844px;
+      transition: width .22s cubic-bezier(.22, 1, .36, 1), height .22s cubic-bezier(.22, 1, .36, 1), border-radius .2s ease;
+    }
+    .phone-shell[data-device="tablet"] .phone-screen,
+    .phone-shell[data-device="fold"] .phone-screen {
+      border-radius: 16px;
+    }
+    iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">猫步下载器 <small>手机端 UI 预览</small></div>
+
+    <div class="group" id="size-group" role="group" aria-label="设备尺寸">
+      <button type="button" data-w="390" data-h="844" data-device="phone" class="active">390×844 主流</button>
+      <button type="button" data-w="360" data-h="800" data-device="phone">360×800 标准</button>
+      <button type="button" data-w="320" data-h="568" data-device="phone">320×568 小屏</button>
+      <button type="button" data-w="430" data-h="932" data-device="phone">430×932 大屏</button>
+      <button type="button" data-w="673" data-h="841" data-device="fold">673×841 折叠屏</button>
+      <button type="button" data-w="768" data-h="1024" data-device="tablet">768×1024 平板</button>
+      <button type="button" data-w="1180" data-h="820" data-device="tablet" data-orient="landscape">1180×820 大平板</button>
+    </div>
+
+    <div class="group" id="orient-group" role="group" aria-label="屏幕方向">
+      <button type="button" data-orient="portrait" class="active">竖屏</button>
+      <button type="button" data-orient="landscape">横屏</button>
+    </div>
+
+    <div class="group" id="theme-group" role="group" aria-label="深浅色">
+      <button type="button" data-theme="light" class="active">浅色</button>
+      <button type="button" data-theme="dark">深色</button>
+    </div>
+
+    <div class="group" id="scene-group" role="group" aria-label="数据场景">
+      <button type="button" data-scene="demo" class="active">完整演示</button>
+      <button type="button" data-scene="empty">空状态</button>
+      <button type="button" data-scene="recovery">中断恢复</button>
+    </div>
+
+    <button type="button" class="btn on" id="btn-autofit">自适应：开</button>
+    <button type="button" class="btn on" id="btn-tick">动态进度：开</button>
+    <button type="button" class="btn" id="btn-landrop">模拟扫码传链</button>
+    <button type="button" class="btn" id="btn-update">模拟新版提示</button>
+    <button type="button" class="btn" id="btn-rebuild">重新编译刷新</button>
+    <a class="btn" id="btn-standalone" href="/app.html?scene=demo&theme=light" target="_blank" rel="noopener">独立全屏打开</a>
+
+    <div class="spacer"></div>
+    <span class="status" id="studio-status">390×844 · 浅色 · v0.10.32.1</span>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="device-stage-slot" id="stage-slot">
+      <div class="device-scaler" id="device-scaler">
+        <div class="phone-shell" id="phone-shell" data-device="phone">
+          <div class="phone-screen" id="phone-screen">
+            <iframe id="phone-frame" title="猫步下载器移动端预览" src="/app.html?scene=demo&theme=light"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const state = {
+      baseW: 390,
+      baseH: 844,
+      w: 390,
+      h: 844,
+      device: "phone",
+      orient: "portrait",
+      autoFit: true,
+      scale: 1,
+      theme: "light",
+      scene: "demo",
+      tick: true,
+      update: false,
+    };
+    const stageEl = document.getElementById("stage");
+    const slotEl = document.getElementById("stage-slot");
+    const scalerEl = document.getElementById("device-scaler");
+    const shellEl = document.getElementById("phone-shell");
+    const screenEl = document.getElementById("phone-screen");
+    const frame = document.getElementById("phone-frame");
+    const statusEl = document.getElementById("studio-status");
+    const standaloneLink = document.getElementById("btn-standalone");
+    const btnAutoFit = document.getElementById("btn-autofit");
+    const btnTick = document.getElementById("btn-tick");
+    const btnUpdate = document.getElementById("btn-update");
+    const btnRebuild = document.getElementById("btn-rebuild");
+
+    function buildAppUrl() {
+      const q = new URLSearchParams({ scene: state.scene, theme: state.theme });
+      if (state.update) q.set("update", "1");
+      return "/app.html?" + q.toString();
+    }
+
+    function syncStatus() {
+      const orientText = state.orient === "landscape" ? "横屏" : "竖屏";
+      const scalePct = Math.round(state.scale * 100);
+      const scalePart = scalePct < 100 ? ` · 缩放 ${scalePct}%` : "";
+      statusEl.textContent = `${state.w}×${state.h} · ${orientText}${scalePart} · ${state.theme === "dark" ? "深色" : "浅色"} · v0.10.32.1`;
+      standaloneLink.href = buildAppUrl();
+    }
+
+    function applyViewport() {
+      const shortSide = Math.min(state.baseW, state.baseH);
+      const longSide = Math.max(state.baseW, state.baseH);
+      state.w = state.orient === "landscape" ? longSide : shortSide;
+      state.h = state.orient === "landscape" ? shortSide : longSide;
+
+      shellEl.dataset.device = state.device;
+      screenEl.style.width = state.w + "px";
+      screenEl.style.height = state.h + "px";
+
+      const bezelExtra = (state.device === "tablet" || state.device === "fold") ? 32 : 28;
+      const shellW = state.w + bezelExtra;
+      const shellH = state.h + bezelExtra;
+      const availW = Math.max(240, stageEl.clientWidth - 36);
+      const availH = Math.max(240, stageEl.clientHeight - 36);
+      state.scale = state.autoFit ? Math.min(1, availW / shellW, availH / shellH) : 1;
+
+      scalerEl.style.transform = state.scale < 1 ? `scale(${state.scale.toFixed(4)})` : "none";
+      slotEl.style.width = Math.round(shellW * state.scale) + "px";
+      slotEl.style.height = Math.round(shellH * state.scale) + "px";
+
+      for (const b of document.querySelectorAll("#orient-group button")) {
+        b.classList.toggle("active", b.dataset.orient === state.orient);
+      }
+      try { frame.contentWindow?.dispatchEvent(new Event("resize")); } catch {}
+      syncStatus();
+    }
+
+    function reloadFrame() {
+      frame.src = buildAppUrl();
+      syncStatus();
+    }
+
+    document.getElementById("size-group").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-w]");
+      if (!btn) return;
+      state.baseW = Number(btn.dataset.w);
+      state.baseH = Number(btn.dataset.h);
+      state.device = btn.dataset.device || "phone";
+      state.orient = btn.dataset.orient || (state.baseW > state.baseH ? "landscape" : "portrait");
+      for (const b of document.querySelectorAll("#size-group button")) b.classList.toggle("active", b === btn);
+      applyViewport();
+    });
+
+    document.getElementById("orient-group").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-orient]");
+      if (!btn) return;
+      state.orient = btn.dataset.orient;
+      applyViewport();
+    });
+
+    btnAutoFit.addEventListener("click", () => {
+      state.autoFit = !state.autoFit;
+      btnAutoFit.classList.toggle("on", state.autoFit);
+      btnAutoFit.textContent = state.autoFit ? "自适应：开" : "1:1 原尺寸";
+      applyViewport();
+    });
+
+    window.addEventListener("resize", applyViewport);
+
+    document.getElementById("theme-group").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-theme]");
+      if (!btn) return;
+      state.theme = btn.dataset.theme;
+      document.documentElement.dataset.studioTheme = state.theme;
+      for (const b of document.querySelectorAll("#theme-group button")) b.classList.toggle("active", b === btn);
+      try { frame.contentWindow?.__previewSetTheme?.(state.theme); } catch {}
+      syncStatus();
+    });
+
+    document.getElementById("scene-group").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-scene]");
+      if (!btn) return;
+      state.scene = btn.dataset.scene;
+      for (const b of document.querySelectorAll("#scene-group button")) b.classList.toggle("active", b === btn);
+      reloadFrame();
+    });
+
+    btnTick.addEventListener("click", () => {
+      state.tick = !state.tick;
+      btnTick.classList.toggle("on", state.tick);
+      btnTick.textContent = state.tick ? "动态进度：开" : "动态进度：停";
+      try { frame.contentWindow?.__previewToggleLiveTick?.(state.tick); } catch {}
+    });
+
+    document.getElementById("btn-landrop").addEventListener("click", () => {
+      try { frame.contentWindow?.__previewTriggerLanDrop?.(); } catch {}
+    });
+
+    btnUpdate.addEventListener("click", () => {
+      state.update = !state.update;
+      btnUpdate.classList.toggle("on", state.update);
+      reloadFrame();
+    });
+
+    btnRebuild.addEventListener("click", async () => {
+      btnRebuild.disabled = true;
+      btnRebuild.textContent = "编译中…";
+      try {
+        const res = await fetch("/__rebuild", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "编译失败");
+        reloadFrame();
+      } catch (err) {
+        statusEl.textContent = "编译失败：" + (err?.message || err);
+      } finally {
+        btnRebuild.disabled = false;
+        btnRebuild.textContent = "重新编译刷新";
+      }
+    });
+
+    frame.addEventListener("load", () => {
+      try {
+        frame.contentWindow?.__previewSetTheme?.(state.theme);
+        frame.contentWindow?.__previewToggleLiveTick?.(state.tick);
+      } catch {}
+    });
+
+    applyViewport();
+  </script>
+</body>
+</html>

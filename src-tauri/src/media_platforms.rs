@@ -143,6 +143,7 @@ impl MediaPlatform {
             Self::Kuaishou => &[
                 "kuaishou.com",
                 "v.kuaishou.com",
+                "gifshow.com",
                 "m.gifshow.com",
                 "chenzhongtech.com",
                 "v.m.chenzhongtech.com",
@@ -184,11 +185,8 @@ pub fn extract_host(url: &str) -> String {
 /// 未命中返回 `Unknown`。`Unknown` 不阻止 yt-dlp 通用流程，
 /// 仅影响错误提示的平台特定中文文案。
 pub fn detect_platform(url: &str) -> MediaPlatform {
-    if let Ok(mut input) = url::Url::parse(url) {
-        input.set_fragment(None);
-        if telegram::official(&input) {
-            return MediaPlatform::Telegram;
-        }
+    if telegram::normalize_official_url(url).is_some() {
+        return MediaPlatform::Telegram;
     }
     let host = extract_host(url);
     if host.is_empty() {
@@ -292,6 +290,7 @@ pub fn detect_platform(url: &str) -> MediaPlatform {
         || host == "xhslink.cn"
         || host == "www.xhslink.cn"
         || host.ends_with(".xiaohongshu.com")
+        || host.ends_with(".rednote.com")
         || host.ends_with(".redbook.com")
         || host.ends_with(".xhslink.com")
         || host.ends_with(".xhslink.cn")
@@ -363,6 +362,7 @@ const KNOWN_SHORT_DOMAINS: &[&str] = &[
     "b23.tv",
     "bili2233.cn",
     "t.cn",
+    "iesdouyin.com",
     "url.cn",
     "dwz.cn",
     "bit.ly",
@@ -520,7 +520,9 @@ pub fn is_douyin_gallery(url: &str) -> bool {
 /// （抖音号也可能是字母）。
 pub fn is_douyin_live(url: &str) -> bool {
     url::Url::parse(url).ok().is_some_and(|u| {
-        u.host_str() == Some("live.douyin.com") || douyin_guest_live::share_id(&u).is_some()
+        matches!(u.host_str(), Some("live.douyin.com" | "douyinliving.com"))
+            || u.host_str().is_some_and(|h| h.ends_with(".douyinliving.com"))
+            || douyin_guest_live::share_id(&u).is_some()
     })
 }
 

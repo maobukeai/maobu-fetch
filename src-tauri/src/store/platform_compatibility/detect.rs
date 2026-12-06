@@ -33,20 +33,7 @@ fn host_matches(host: &str, suffix: &str) -> bool {
 }
 
 fn is_lanzou_host(host: &str) -> bool {
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 || !labels.last().is_some_and(|tld| *tld == "com") {
-        return false;
-    }
-    let Some(base) = labels.get(labels.len().saturating_sub(2)) else {
-        return false;
-    };
-    if let Some(rest) = base.strip_prefix("lanzou") {
-        return rest.is_empty() || (rest.len() == 1 && rest.bytes().all(|b| b.is_ascii_lowercase()));
-    }
-    if let Some(rest) = base.strip_prefix("lanzo") {
-        return rest.is_empty() || (rest.len() == 1 && rest.bytes().all(|b| b.is_ascii_lowercase()));
-    }
-    false
+    crate::lanzou::is_lanzou_host(host)
 }
 
 pub(crate) fn detect_platform_key(url: &str) -> Option<&'static str> {
@@ -67,7 +54,7 @@ pub(crate) fn detect_platform_key(url: &str) -> Option<&'static str> {
         .iter().any(|s| host_matches(&host, s)) { return Some("bilibili"); }
     if ["douyin.com", "iesdouyin.com", "douyinliving.com", "amemv.com", "douyinvod.com", "douyinpic.com"]
         .iter().any(|s| host_matches(&host, s)) { return Some("douyin"); }
-    if ["twitter.com", "x.com", "t.co", "twimg.com"]
+    if ["twitter.com", "x.com", "t.co", "twimg.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com"]
         .iter().any(|s| host_matches(&host, s)) { return Some("twitter"); }
     if ["youtube.com", "youtu.be", "googlevideo.com"]
         .iter().any(|s| host_matches(&host, s)) { return Some("youtube"); }
@@ -84,11 +71,10 @@ pub(crate) fn detect_platform_key(url: &str) -> Option<&'static str> {
     if host_matches(&host, "ixigua.com") { return Some("xigua"); }
     if ["pan.quark.cn", "drive.quark.cn", "quark.cn"]
         .iter().any(|s| host_matches(&host, s)) { return Some("quark"); }
-    if ["pan.baidu.com", "yun.baidu.com", "baidupcs.com"]
+    if ["pan.baidu.com", "yun.baidu.com", "baidupcs.com", "pcs.baidu.com"]
         .iter().any(|s| host_matches(&host, s)) { return Some("baidupan"); }
     if is_lanzou_host(&host) { return Some("lanzou"); }
-    if ["123pan.com", "123pan.cn", "123684.com", "123685.com", "123865.com", "123912.com", "123952.com"]
-        .iter().any(|s| host_matches(&host, s)) { return Some("pan123"); }
+    if crate::pan123::is_pan123_host(&host) { return Some("pan123"); }
     if ["mypikpak.com", "mypikpak.net", "pikpak.me"]
         .iter().any(|s| host_matches(&host, s)) { return Some("pikpak"); }
     None

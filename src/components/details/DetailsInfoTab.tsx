@@ -175,27 +175,38 @@ export function DetailsInfoTab({
     }
 
     let cancelled = false;
+    let seq = 0;
+    let debounceTimer: number | null = null;
     const unlistens: Array<() => void> = [];
 
     const fetchReason = () => {
       if (cancelled) return;
+      const mySeq = ++seq;
       api
         .getWaitReason(taskId)
         .then((reason) => {
-          if (!cancelled) setWaitReason(reason);
+          if (!cancelled && mySeq === seq) setWaitReason(reason);
         })
         .catch(() => {
-          if (!cancelled) setWaitReason(null);
+          if (!cancelled && mySeq === seq) setWaitReason(null);
         });
+    };
+
+    const scheduleFetch = () => {
+      if (cancelled || debounceTimer !== null) return;
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        fetchReason();
+      }, 250);
     };
 
     fetchReason();
 
     if (isDesktop()) {
       Promise.all([
-        listen<DownloadTask>("task-updated", fetchReason),
-        listen<DownloadTask>("task-created", fetchReason),
-        listen<string>("task-removed", fetchReason),
+        listen<DownloadTask>("task-updated", scheduleFetch),
+        listen<DownloadTask>("task-created", scheduleFetch),
+        listen<string>("task-removed", scheduleFetch),
       ]).then((fns) => {
         if (cancelled) {
           fns.forEach((fn) => fn());
@@ -207,6 +218,7 @@ export function DetailsInfoTab({
 
     return () => {
       cancelled = true;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       unlistens.forEach((fn) => fn());
     };
   }, [taskId, taskStatus, isWaiting]);

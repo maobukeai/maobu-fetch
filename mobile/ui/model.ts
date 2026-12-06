@@ -329,7 +329,11 @@ export function platform(url: string) {
   try {
     const parsed = new URL(url);
     host = parsed.hostname.toLowerCase();
-    if (host === "t.me" || host === "telegram.me" || host === "telegram.dog" || host === "www.t.me") return "Telegram";
+    if (
+      host === "t.me" || host === "www.t.me"
+      || host === "telegram.me" || host === "www.telegram.me"
+      || host === "telegram.dog" || host === "www.telegram.dog"
+    ) return "Telegram";
     if (/\.(mp4|mp3|mov|m4a|webm|m3u8|mpd|zip|apk|pdf|torrent|jpg|png|webp)$/i.test(parsed.pathname)) return "";
     pikPakShare = /^\/s\/[a-z0-9_-]+(?:\/|$)/i.test(parsed.pathname);
     if (/(^|\.)(x|twitter)\.com$/.test(host) && parsed.pathname.startsWith("/i/spaces/")) return "X Spaces";

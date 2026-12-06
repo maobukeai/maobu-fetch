@@ -126,5 +126,15 @@ assertEqual(
   undefined,
   "unknown domain returns undefined"
 );
+assertEqual(
+  extractShareInfo("链接: https://pan.baidu.com/s/1AbCdEfG123 解压密码：9999 提取码：ab12"),
+  { platform: "baidu", url: "https://pan.baidu.com/s/1AbCdEfG123", passCode: "ab12" },
+  "ignore archive password and keep share passcode"
+);
+assertEqual(
+  extractPassCodeFromText("压缩包密码：9999"),
+  undefined,
+  "archive password alone is ignored"
+);
 
 console.log("✔ share-passcode 单元测试全部通过");

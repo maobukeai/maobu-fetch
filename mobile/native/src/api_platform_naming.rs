@@ -180,14 +180,23 @@ fn known_page_id(page: &url::Url, platform: MediaPlatform) -> Option<String> {
         | MediaPlatform::TikTok
         | MediaPlatform::Twitter
         | MediaPlatform::Bilibili => segments.windows(2).find_map(|pair| {
-            matches!(pair[0], "video" | "note" | "status" | "spaces").then_some(pair[1])
+            matches!(pair[0], "video" | "note" | "slides" | "photo" | "status" | "spaces").then_some(pair[1])
         })?,
         MediaPlatform::YouTube if page.host_str() == Some("youtu.be") => *segments.last()?,
         MediaPlatform::YouTube => {
-            return page.query_pairs().find_map(|(key, value)| {
+            if let Some(v) = page.query_pairs().find_map(|(key, value)| {
                 (key == "v" && valid_id(&value)).then(|| value.into_owned())
-            })
+            }) {
+                return Some(v);
+            }
+            segments.windows(2).find_map(|pair| {
+                matches!(pair[0], "shorts" | "live" | "embed").then_some(pair[1])
+            })?
         }
+        MediaPlatform::Kuaishou => segments
+            .windows(2)
+            .find_map(|pair| matches!(pair[0], "short-video" | "photo" | "f").then_some(pair[1]))
+            .or_else(|| segments.last().copied())?,
         MediaPlatform::Telegram
         | MediaPlatform::Xiaohongshu
         | MediaPlatform::Xigua

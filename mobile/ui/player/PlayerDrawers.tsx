@@ -1,6 +1,7 @@
 import { useMediaText } from "../media-text";
+import { CustomSelect } from "../components/CustomSelect";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Camera, Copy, Download, ExternalLink, FolderOpen, Minus, Repeat, Repeat1, Shuffle, Upload, X } from "lucide-react";
+import { Camera, Copy, Download, ExternalLink, ListFilter, Minus, Plus, Repeat, Repeat1, Search, Shuffle, SkipForward, Upload, X } from "lucide-react";
 import type { PlayerItem } from "./local-videos";
 import { mediaFileFolder, taskMediaKey } from "../task-media-file";
 import { bytes } from "../model";
@@ -107,6 +108,8 @@ export function PlayerDrawers({
   const viewText = useMediaText();
   const [queueSearch, setQueueSearch] = useState("");
   const [queueSort, setQueueSort] = useState<PlaylistSortType>("default");
+  const [queueFilterOpen, setQueueFilterOpen] = useState(false);
+  const [subtitleTab, setSubtitleTab] = useState<"tracks" | "style">("tracks");
   const visibleQueue = useMemo(() => filterPlayerQueue(playlist, queueSearch, queueSort), [playlist, queueSearch, queueSort]);
   const popRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<PopPlacement>({ style: {}, fromRail: false });
@@ -121,6 +124,18 @@ export function PlayerDrawers({
 
     if (drawer === "actions") {
       setPlacement({ style: { top: 48, right: 10, bottom: "auto", left: "auto" }, fromRail: false });
+      return;
+    }
+
+    if (drawer === "playlist" && isLandscape) {
+      const dock = overlay.querySelector(".mpDock");
+      const dockBottom = dock
+        ? Math.max(72, Math.round(oRect.bottom - dock.getBoundingClientRect().top + 8))
+        : 88;
+      setPlacement({
+        style: { top: 10, right: 10, bottom: dockBottom, left: "auto" },
+        fromRail: true,
+      });
       return;
     }
 
@@ -158,11 +173,16 @@ export function PlayerDrawers({
   }, [drawer, isLandscape, origin, overlayRef]);
 
   useLayoutEffect(() => {
+    if (drawer === "subtitle") setSubtitleTab("tracks");
+    if (drawer === "playlist") setQueueFilterOpen(Boolean(queueSearch) || queueSort !== "default");
+  }, [drawer]);
+
+  useLayoutEffect(() => {
     if (!drawer) return;
     updatePlacement();
     window.addEventListener("resize", updatePlacement);
     return () => window.removeEventListener("resize", updatePlacement);
-  }, [drawer, updatePlacement, playlist.length]);
+  }, [drawer, updatePlacement, playlist.length, subtitleTab, queueFilterOpen]);
 
   if (!drawer) return null;
 
@@ -190,209 +210,396 @@ export function PlayerDrawers({
     });
   }
 
-  const drawerCls = `mpDrawer ${POP_CLASS[drawer]}${placement.fromRail ? " mpPopFromRail" : ""}${drawer === "actions" ? " mpPopFromTop" : ""}`;
+  const activeRateIndex = Math.max(0, PLAYBACK_RATES.findIndex(r => Math.abs(playbackRate - r) < 0.01));
+  const isDefaultRate = Math.abs(playbackRate - 1) < 0.01;
+  const isPlaylistSide = drawer === "playlist" && isLandscape;
+  const drawerCls = `mpDrawer ${POP_CLASS[drawer]}${isPlaylistSide ? " mpPopSideSheet" : ""}${placement.fromRail ? " mpPopFromRail" : ""}${drawer === "actions" ? " mpPopFromTop" : ""}`;
 
   return (
     <div className="mpDrawerMask" role="dialog" aria-label={titles[drawer]} onClick={close}>
       <div ref={popRef} className={drawerCls} style={placement.style} onClick={event => event.stopPropagation()}>
-        <div className="mpDrawerHead">
-          <strong>{titles[drawer]}</strong>
-          <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={16} /></button>
-        </div>
+        {drawer !== "actions" && <div className="mpDrawerHead">
+          {drawer === "speed" ? (
+            <>
+              <div className="mpSpeedHeadLeft">
+                <strong>{titles.speed}</strong>
+                {!isDefaultRate && (
+                  <button
+                    type="button"
+                    className="mpSpeedResetBtn"
+                    onClick={() => {
+                      onRateChange(1);
+                      close();
+                    }}
+                  >
+                    1.0x
+                  </button>
+                )}
+              </div>
+              <div className="mpSpeedHeadRight">
+                {playMode && onCyclePlayMode && (
+                  <button type="button" className="mpSpeedModeBtn" onClick={onCyclePlayMode}>
+                    {playMode === "single" ? <Repeat1 size={12} aria-hidden="true" /> : playMode === "shuffle" ? <Shuffle size={12} aria-hidden="true" /> : <Repeat size={12} aria-hidden="true" />}
+                    <span>{playModeLabel(playMode, viewText)}</span>
+                  </button>
+                )}
+                <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={13} /></button>
+              </div>
+            </>
+          ) : drawer === "subtitle" ? (
+            <>
+              <div
+                className="mpSubTabs"
+                role="tablist"
+                aria-label={titles.subtitle}
+                style={{ "--mp-sub-tab": subtitleTab === "style" ? 1 : 0 } as CSSProperties}
+              >
+                <span className="mpSubTabThumb" aria-hidden="true" />
+                <button
+                  type="button"
+                  role="tab"
+                  className={`mpSubTab${subtitleTab === "tracks" ? " isActive" : ""}`}
+                  aria-selected={subtitleTab === "tracks"}
+                  onClick={() => setSubtitleTab("tracks")}
+                >
+                  {viewText("drawer.subTabTracks")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className={`mpSubTab${subtitleTab === "style" ? " isActive" : ""}`}
+                  aria-selected={subtitleTab === "style"}
+                  onClick={() => setSubtitleTab("style")}
+                >
+                  {viewText("drawer.subTabStyle")}
+                </button>
+              </div>
+              <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={13} /></button>
+            </>
+          ) : drawer === "skip" ? (
+            <>
+              <div className="mpSkipHeadLeft">
+                <strong title={resolvedSkip.sourceLabel}>{viewText("drawer.skipShort")}</strong>
+                <ToggleSwitch
+                  checked={skipConfig.enabled}
+                  ariaLabel={viewText("drawer.skipEnable")}
+                  className="mpSkipMiniSwitch"
+                  onChange={checked => onUpdateSkip({ ...skipConfig, enabled: checked })}
+                />
+              </div>
+              <div className="mpSkipHeadRight">
+                <button
+                  type="button"
+                  className={`mpSkipNextBtn${skipConfig.autoPlayNextOnOutro ? " isOn" : ""}`}
+                  aria-label={viewText("drawer.autoNext")}
+                  aria-pressed={skipConfig.autoPlayNextOnOutro}
+                  disabled={!skipConfig.enabled}
+                  onClick={() => onUpdateSkip({ ...skipConfig, autoPlayNextOnOutro: !skipConfig.autoPlayNextOnOutro })}
+                >
+                  <SkipForward size={11} aria-hidden="true" />
+                  <span>{viewText("drawer.autoNextShort")}</span>
+                </button>
+                <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={13} /></button>
+              </div>
+            </>
+          ) : drawer === "playlist" ? (
+            <>
+              <div className="mpQueueHeadLeft">
+                <strong>{viewText("drawer.playlistTab")}</strong>
+                <span className="mpQueueCount" role="status" aria-live="polite">{playlist.length}</span>
+              </div>
+              <div className="mpQueueHeadRight">
+                {onPickLocalVideos && (
+                  <button
+                    type="button"
+                    className="mpQueueIconBtn isAccent"
+                    aria-label={viewText("drawer.addVideos")}
+                    title={pickingLocalVideos ? viewText("drawer.pickingVideos") : viewText("drawer.addVideos")}
+                    disabled={pickingLocalVideos}
+                    onClick={onPickLocalVideos}
+                  >
+                    <Plus size={13} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`mpQueueIconBtn${queueFilterOpen || queueSearch || queueSort !== "default" ? " isActive" : ""}`}
+                  aria-label={viewText("drawer.searchAndSort")}
+                  aria-pressed={queueFilterOpen}
+                  title={viewText("drawer.searchAndSort")}
+                  onClick={() => setQueueFilterOpen(open => !open)}
+                >
+                  <Search size={12.5} aria-hidden="true" />
+                </button>
+                {queueActions && (
+                  <button
+                    type="button"
+                    className="mpQueueIconBtn"
+                    aria-label={viewText("drawer.keepCurrent")}
+                    title={viewText("drawer.keepCurrent")}
+                    disabled={playlist.length <= 1}
+                    onClick={queueActions.keepCurrent}
+                  >
+                    <ListFilter size={12.5} aria-hidden="true" />
+                  </button>
+                )}
+                {queueActions?.restore && (
+                  <button
+                    type="button"
+                    className="mpQueueRestoreBtn"
+                    aria-label={viewText("drawer.restoreQueue")}
+                    onClick={queueActions.restore}
+                  >
+                    {viewText("drawer.restoreShort")}
+                  </button>
+                )}
+                <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={13} /></button>
+              </div>
+            </>
+          ) : (
+            <>
+              <strong>{titles[drawer]}</strong>
+              <button type="button" className="mpBtn" aria-label={viewText("drawer.close")} onClick={close}><X size={14} /></button>
+            </>
+          )}
+        </div>}
 
         <div className="mpDrawerBody">
-          {drawer === "actions" && <div className="mpActionList">
-            {onCapture && <button type="button" onClick={onCapture}><Camera size={18} />{viewText("drawer.saveFrame")}</button>}
-            {onCopyFrame && <button type="button" onClick={onCopyFrame}><Copy size={18} />{viewText("drawer.copyFrame")}</button>}
-            {onExport && <button type="button" onClick={onExport}><Download size={18} />{viewText("drawer.export")}</button>}
-            {onOpenExternal && <button type="button" onClick={onOpenExternal}><ExternalLink size={18} />{viewText("drawer.openExternal")}</button>}
-          </div>}
+          {drawer === "actions" && (
+            <div className="mpActionList" role="menu" aria-label={titles.actions}>
+              {onCapture && <button type="button" role="menuitem" onClick={onCapture}><Camera size={14} aria-hidden="true" /><span>{viewText("drawer.saveFrame")}</span></button>}
+              {onCopyFrame && <button type="button" role="menuitem" onClick={onCopyFrame}><Copy size={14} aria-hidden="true" /><span>{viewText("drawer.copyFrame")}</span></button>}
+              {(onCapture || onCopyFrame) && (onExport || onOpenExternal) && <span className="mpActionSep" aria-hidden="true" />}
+              {onExport && <button type="button" role="menuitem" onClick={onExport}><Download size={14} aria-hidden="true" /><span>{viewText("drawer.export")}</span></button>}
+              {onOpenExternal && <button type="button" role="menuitem" onClick={onOpenExternal}><ExternalLink size={14} aria-hidden="true" /><span>{viewText("drawer.openExternal")}</span></button>}
+            </div>
+          )}
           {drawer === "playlist" && <>
-            {onPickLocalVideos && <button type="button" className="mpChip" disabled={pickingLocalVideos} onClick={onPickLocalVideos}>
-              <FolderOpen size={15} />{pickingLocalVideos ? viewText("drawer.pickingVideos") : viewText("drawer.addVideos")}
-            </button>}
-            <div className="mpQueueFilters">
-              <label>{viewText("drawer.searchQueue")}<input type="search" placeholder={viewText("drawer.searchQueueHint")} value={queueSearch}
-                onChange={event => setQueueSearch(event.currentTarget.value)} /></label>
-              <label>{viewText("drawer.sort")}<select value={queueSort} onChange={event => setQueueSort(event.currentTarget.value as PlaylistSortType)}>
-                <option value="default">{viewText("drawer.sortDefault")}</option>
-                <option value="name-asc">{viewText("drawer.nameAscending")}</option><option value="name-desc">{viewText("drawer.nameDescending")}</option>
-                <option value="size-asc">{viewText("drawer.sizeAscending")}</option><option value="size-desc">{viewText("drawer.sizeDescending")}</option>
-              </select></label>
-            </div>
-            {queueActions && <div className="mpQueueActions">
-              <small role="status" aria-live="polite">{viewText("drawer.items", { count: playlist.length })}</small>
-              <button type="button" disabled={playlist.length <= 1} onClick={queueActions.keepCurrent}>{viewText("drawer.keepCurrent")}</button>
-              <button type="button" disabled={!queueActions.restore} onClick={queueActions.restore}>{viewText("drawer.restoreQueue")}</button>
-            </div>}
-            {visibleQueue.length === 0 && <p className="mpQueueEmpty" role="status">{viewText("drawer.noQueueMatches")}</p>}
-            {visibleQueue.map(item => {
-              const key = taskMediaKey(item.id, item.fileRelative);
-              const current = key === currentKey;
-              const size = item.total_bytes || item.downloaded_bytes;
-              const folder = mediaFileFolder(item.fileRelative);
-              return <div className="mpQueueRow" key={key}>
-                <button
-                  type="button"
-                  className={`mpQueueItem${current ? " active" : ""}`}
-                  aria-current={current ? "true" : undefined}
-                  title={item.fileRelative || item.file_name}
-                  onClick={() => { onPickTask(item); close(); }}
-                >
-                  <span className="mpQueueText">
-                    <span>{item.file_name}</span>
-                    {(folder || size > 0) && <small>{[folder, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}</small>}
-                  </span>
-                  {current && <small>{viewText("drawer.nowPlaying")}</small>}
-                </button>
-                {queueActions && !current && <button type="button" className="mpQueueRemove"
-                  aria-label={viewText("drawer.removeNamed", { name: item.fileRelative || item.file_name })} onClick={() => queueActions.remove(key)}>
-                  <Minus size={18} aria-hidden="true" />
-                </button>}
+            {queueFilterOpen && (
+              <div className="mpQueueFilters">
+                <div className="mpQueueSearchBox">
+                  <Search size={11.5} aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label={viewText("drawer.searchQueue")}
+                    placeholder={viewText("drawer.searchShort")}
+                    value={queueSearch}
+                    onChange={event => setQueueSearch(event.currentTarget.value)}
+                  />
+                </div>
+                <CustomSelect
+                  tone="dark"
+                  ariaLabel={viewText("drawer.sort")}
+                  value={queueSort}
+                  onChange={next => setQueueSort(next as PlaylistSortType)}
+                  options={[
+                    { value: "default", label: viewText("drawer.sortDefault") },
+                    { value: "name-asc", label: viewText("drawer.nameAscending") },
+                    { value: "name-desc", label: viewText("drawer.nameDescending") },
+                    { value: "size-asc", label: viewText("drawer.sizeAscending") },
+                    { value: "size-desc", label: viewText("drawer.sizeDescending") },
+                  ]}
+                />
               </div>
-            })}
-          </>}
-
-          {drawer === "speed" && <>
-            <div className="mpChipRow">
-              {PLAYBACK_RATES.map(rate => (
-                <button
-                  key={rate}
-                  type="button"
-                  className="mpChip"
-                  aria-pressed={Math.abs(playbackRate - rate) < 0.01}
-                  onClick={() => { onRateChange(rate); close(); }}
-                >
-                  {rate === 1 ? viewText("drawer.normalSpeed") : `${rate}x`}
-                </button>
-              ))}
-            </div>
-            {playMode && onCyclePlayMode && (
-              <div className="mpSkipField">
-                <span>{viewText("drawer.playMode")}</span>
-                <button type="button" className="mpChip" onClick={onCyclePlayMode}>
-                  {playMode === "single" ? <Repeat1 size={15} /> : playMode === "shuffle" ? <Shuffle size={15} /> : <Repeat size={15} />}
-                  {playModeLabel(playMode, viewText)}
-                </button>
+            )}
+            {visibleQueue.length === 0 ? (
+              <p className="mpQueueEmpty" role="status">{viewText("drawer.noQueueMatches")}</p>
+            ) : (
+              <div className="mpQueueList">
+                {visibleQueue.map((item, idx) => {
+                  const key = taskMediaKey(item.id, item.fileRelative);
+                  const current = key === currentKey;
+                  const size = item.total_bytes || item.downloaded_bytes;
+                  const folder = mediaFileFolder(item.fileRelative);
+                  return (
+                    <div className={`mpQueueRow${current ? " isCurrent" : ""}`} key={key}>
+                      <button
+                        type="button"
+                        className={`mpQueueItem${current ? " active" : ""}`}
+                        aria-current={current ? "true" : undefined}
+                        title={item.fileRelative || item.file_name}
+                        onClick={() => { onPickTask(item); close(); }}
+                      >
+                        <span className="mpQueueIndex" aria-hidden="true">{String(idx + 1).padStart(2, "0")}</span>
+                        <span className="mpQueueText">
+                          <span>{item.file_name}</span>
+                          {(folder || size > 0) && <small>{[folder, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}</small>}
+                        </span>
+                        {current && <small className="mpQueueNow">{viewText("drawer.nowPlaying")}</small>}
+                      </button>
+                      {queueActions && !current && (
+                        <button
+                          type="button"
+                          className="mpQueueRemove"
+                          aria-label={viewText("drawer.removeNamed", { name: item.fileRelative || item.file_name })}
+                          onClick={() => queueActions.remove(key)}
+                        >
+                          <Minus size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </>}
 
+          {drawer === "speed" && (
+            <div
+              className="mpSpeedRail"
+              role="group"
+              aria-label={viewText("player.speed")}
+              style={{ "--mp-speed-idx": activeRateIndex } as CSSProperties}
+            >
+              <span className="mpSpeedThumb" aria-hidden="true" />
+              {PLAYBACK_RATES.map(rate => (
+                <button
+                  key={rate}
+                  type="button"
+                  className="mpChip mpSpeedStop"
+                  aria-pressed={Math.abs(playbackRate - rate) < 0.01}
+                  aria-label={rate === 1 ? viewText("drawer.normalSpeed") : `${rate}x`}
+                  onClick={() => { onRateChange(rate); close(); }}
+                >
+                  {rate === 1 ? "1.0x" : `${rate}x`}
+                </button>
+              ))}
+            </div>
+          )}
+
           {drawer === "subtitle" && (() => {
             const grouped = groupNativeTracks(nativeTracks);
             const showNativeTracks = hasSwitchableNativeTracks(nativeTracks);
-            return <>
-              {showNativeTracks && (
-                <div className="mpTrackSection" role="region" aria-label={viewText("drawer.tracks")}>
-                  {grouped.audio.length > 0 && <>
-                    <span className="mpTrackLabel">{viewText("drawer.audioTracks")}</span>
-                    <div className="mpChipRow">
-                      {grouped.audio.map(track => (
-                        <button
-                          key={`audio-${track.index}`}
-                          type="button"
-                          className="mpChip"
-                          aria-pressed={track.selected}
-                          onClick={() => onSelectNativeTrack?.(track)}
-                        >
-                          {track.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>}
-                  {grouped.subtitle.length > 0 && <>
-                    <span className="mpTrackLabel">{viewText("drawer.embeddedSubs")}</span>
-                    <div className="mpChipRow">
-                      {grouped.subtitle.map(track => (
-                        <button
-                          key={`sub-${track.index}`}
-                          type="button"
-                          className="mpChip"
-                          aria-pressed={track.selected}
-                          onClick={() => onSelectNativeTrack?.(track)}
-                        >
-                          {track.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>}
+            const formattedOffset = `${subtitleOffset >= 0 ? "+" : ""}${subtitleOffset.toFixed(1)}s`;
+            if (subtitleTab === "style") {
+              return (
+                <div className="mpSubPane" role="tabpanel">
+                  <SubtitleAppearance value={subtitleAppearance} cue={activeCue} onChange={onSubtitleAppearanceChange} />
                 </div>
-              )}
-              <span className="mpTrackLabel">{viewText("drawer.externalSubs")}</span>
-              <div className="mpChipRow">
-                <button
-                  type="button"
-                  className="mpChip"
-                  aria-pressed={!activeSubtitleId}
-                  onClick={() => onSelectSubtitle(null)}
-                >
-                  {viewText("drawer.subsOff")}
-                </button>
-                {subtitles.map(track => (
+              );
+            }
+            return (
+              <div className="mpSubPane" role="tabpanel">
+                {showNativeTracks && (
+                  <div className="mpTrackSection" role="region" aria-label={viewText("drawer.tracks")}>
+                    {grouped.audio.length > 0 && <>
+                      <span className="mpTrackLabel">{viewText("drawer.audioTracks")}</span>
+                      <div className="mpChipRow">
+                        {grouped.audio.map(track => (
+                          <button
+                            key={`audio-${track.index}`}
+                            type="button"
+                            className="mpChip"
+                            aria-pressed={track.selected}
+                            onClick={() => onSelectNativeTrack?.(track)}
+                          >
+                            {track.label}
+                          </button>
+                        ))}
+                      </div>
+                    </>}
+                    {grouped.subtitle.length > 0 && <>
+                      <span className="mpTrackLabel">{viewText("drawer.embeddedSubs")}</span>
+                      <div className="mpChipRow">
+                        {grouped.subtitle.map(track => (
+                          <button
+                            key={`sub-${track.index}`}
+                            type="button"
+                            className="mpChip"
+                            aria-pressed={track.selected}
+                            onClick={() => onSelectNativeTrack?.(track)}
+                          >
+                            {track.label}
+                          </button>
+                        ))}
+                      </div>
+                    </>}
+                  </div>
+                )}
+                <div className="mpChipRow" role="group" aria-label={viewText("drawer.externalSubs")}>
                   <button
-                    key={track.id}
                     type="button"
                     className="mpChip"
-                    aria-pressed={activeSubtitleId === track.id}
-                    onClick={() => onSelectSubtitle(track)}
+                    aria-label={viewText("drawer.subsOff")}
+                    aria-pressed={!activeSubtitleId}
+                    onClick={() => onSelectSubtitle(null)}
                   >
-                    {track.name}
+                    {viewText("drawer.subsOffShort")}
                   </button>
-                ))}
-              </div>
-              <button type="button" className="mpChip" disabled={pickingLocalSubtitle} onClick={onPickLocalSubtitle}>
-                <Upload size={15} />{viewText(pickingLocalSubtitle ? "drawer.pickingSubs" : "drawer.importSubs")}
-              </button>
-              <div className="mpSkipField">
-                <span>{viewText("drawer.timeOffset", { offset: (subtitleOffset >= 0 ? "+" : "") + subtitleOffset.toFixed(1) + "s" })}</span>
-                <div className="mpControlGroup">
-                  <button type="button" className="mpChip" onClick={() => onOffsetChange(Number((subtitleOffset - 0.5).toFixed(1)))}>-0.5s</button>
-                  <button type="button" className="mpChip" onClick={() => onOffsetChange(0)}>{viewText("drawer.reset")}</button>
-                  <button type="button" className="mpChip" onClick={() => onOffsetChange(Number((subtitleOffset + 0.5).toFixed(1)))}>+0.5s</button>
+                  {subtitles.map(track => (
+                    <button
+                      key={track.id}
+                      type="button"
+                      className="mpChip"
+                      aria-pressed={activeSubtitleId === track.id}
+                      onClick={() => onSelectSubtitle(track)}
+                    >
+                      {track.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="mpChip mpSubImportPill"
+                    aria-label={viewText("drawer.importSubs")}
+                    title={viewText("drawer.importSubs")}
+                    disabled={pickingLocalSubtitle}
+                    onClick={onPickLocalSubtitle}
+                  >
+                    <Upload size={11} aria-hidden="true" />
+                    <span>{viewText(pickingLocalSubtitle ? "drawer.pickingSubs" : "drawer.importShort")}</span>
+                  </button>
+                </div>
+                <div className="mpSkipField mpSubOffsetRow">
+                  <span className="mpSubOffsetLabel">
+                    {viewText("drawer.timeOffsetShort")}
+                    <strong className={`mpSubOffsetVal${Math.abs(subtitleOffset) > 0.01 ? " isNonZero" : ""}`}>{formattedOffset}</strong>
+                  </span>
+                  <div className="mpControlGroup mpOffsetGroup">
+                    <button type="button" className="mpChip" onClick={() => onOffsetChange(Number((subtitleOffset - 0.5).toFixed(1)))}>-0.5s</button>
+                    <button type="button" className="mpChip" onClick={() => onOffsetChange(0)}>{viewText("drawer.reset")}</button>
+                    <button type="button" className="mpChip" onClick={() => onOffsetChange(Number((subtitleOffset + 0.5).toFixed(1)))}>+0.5s</button>
+                  </div>
                 </div>
               </div>
-              <SubtitleAppearance value={subtitleAppearance} cue={activeCue} onChange={onSubtitleAppearanceChange} />
-            </>;
+            );
           })()}
 
-          {drawer === "skip" && <>
-            <ToggleSwitch
-              label={viewText("drawer.skipEnable")}
-              hint={resolvedSkip.sourceLabel}
-              checked={skipConfig.enabled}
-              onChange={checked => onUpdateSkip({ ...skipConfig, enabled: checked })}
-            />
-            <label className="mpSkipField">
-              <span>{viewText("drawer.introSeconds")}</span>
-              <input
-                type="number"
-                min={0}
-                max={600}
-                value={resolvedSkip.introSeconds}
-                disabled={!skipConfig.enabled}
-                onChange={event => updateSeriesSkip(Number(event.target.value), resolvedSkip.outroSeconds)}
-              />
-            </label>
-            <label className="mpSkipField">
-              <span>{viewText("drawer.outroSeconds")}</span>
-              <input
-                type="number"
-                min={0}
-                max={600}
-                value={resolvedSkip.outroSeconds}
-                disabled={!skipConfig.enabled}
-                onChange={event => updateSeriesSkip(resolvedSkip.introSeconds, Number(event.target.value))}
-              />
-            </label>
-            <ToggleSwitch
-              label={viewText("drawer.autoNext")}
-              checked={skipConfig.autoPlayNextOnOutro}
-              disabled={!skipConfig.enabled}
-              onChange={checked => onUpdateSkip({ ...skipConfig, autoPlayNextOnOutro: checked })}
-            />
-          </>}
+          {drawer === "skip" && (
+            <div className={`mpSkipRail${skipConfig.enabled ? "" : " isDisabled"}`}>
+              <label className="mpSkipCell">
+                <span className="mpSkipCellLabel">{viewText("drawer.introShort")}</span>
+                <span className="mpSkipCellInput">
+                  <input
+                    type="number"
+                    min={0}
+                    max={600}
+                    aria-label={viewText("drawer.introSeconds")}
+                    value={resolvedSkip.introSeconds}
+                    disabled={!skipConfig.enabled}
+                    onChange={event => updateSeriesSkip(Number(event.target.value), resolvedSkip.outroSeconds)}
+                  />
+                  <span className="mpSkipUnit" aria-hidden="true">s</span>
+                </span>
+              </label>
+              <label className="mpSkipCell">
+                <span className="mpSkipCellLabel">{viewText("drawer.outroShort")}</span>
+                <span className="mpSkipCellInput">
+                  <input
+                    type="number"
+                    min={0}
+                    max={600}
+                    aria-label={viewText("drawer.outroSeconds")}
+                    value={resolvedSkip.outroSeconds}
+                    disabled={!skipConfig.enabled}
+                    onChange={event => updateSeriesSkip(resolvedSkip.introSeconds, Number(event.target.value))}
+                  />
+                  <span className="mpSkipUnit" aria-hidden="true">s</span>
+                </span>
+              </label>
+            </div>
+          )}
         </div>
-        {drawer !== "actions" && (placement.fromRail || placement.caretLeft !== undefined) && (
+        {drawer !== "actions" && !isPlaylistSide && (placement.fromRail || placement.caretLeft !== undefined) && (
           <span
             className="mpPopCaret"
             aria-hidden="true"

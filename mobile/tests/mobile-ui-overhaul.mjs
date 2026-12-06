@@ -418,15 +418,16 @@ async function checkWorkspaceDialogs({ page, click, has }) {
 
   // 1. BatchActionsDialog -> ClearCompletedDialog with filename preview
   await click("批量操作");
-  await page.waitForSelector(".sheet", { timeout: 5000 });
-  const batchText = await page.$eval(".sheet", el => el.innerText);
+  await page.waitForSelector('.wsBatchDialog[data-state="open"]', { timeout: 5000 });
+  assert.equal(await page.$(".sheet"), null, "BatchActionsDialog must render as anchored popover without modal sheet");
+  const batchText = await page.$eval(".wsBatchDialog", el => el.innerText);
   assert.ok(batchText.includes("局域网"), "BatchActionsDialog should expose LAN Drop entry");
   assert.ok(batchText.includes("导出全部链接"), "BatchActionsDialog should expose Export All Links entry");
   assert.ok(batchText.includes("全部暂停"), "BatchActionsDialog should expose Pause All entry");
   assert.ok(batchText.includes("全部继续"), "BatchActionsDialog should expose Resume All entry");
   assert.ok(batchText.includes("清理已完成"), "BatchActionsDialog should expose Clear Completed entry");
 
-  await clickButtonIn(page, ".sheet", /清理已完成/, "Clear Completed inside BatchActionsDialog");
+  await clickButtonIn(page, ".wsBatchDialog", /清理已完成/, "Clear Completed inside BatchActionsDialog");
   await page.waitForFunction(() => {
     const sheet = document.querySelector(".sheet");
     return Boolean(sheet && sheet.innerText.includes("确认清理"));

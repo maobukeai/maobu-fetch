@@ -571,8 +571,22 @@ pub async fn build_or_load_manifest(
                             modified = true;
                         }
                     }
+                    // 从当前任务实时恢复认证凭据，绝不依赖明文磁盘清单中的凭据
+                    if existing.pin.is_none() || existing.qr_token.is_none() {
+                        if let Ok((_, _, _, fresh_pin, fresh_token)) = parse_batch_request(task) {
+                            if existing.pin.is_none() {
+                                existing.pin = fresh_pin;
+                            }
+                            if existing.qr_token.is_none() {
+                                existing.qr_token = fresh_token;
+                            }
+                        }
+                    }
                     if modified {
-                        if let Ok(json_str) = serde_json::to_string_pretty(&existing) {
+                        let mut sanitized = existing.clone();
+                        sanitized.pin = None;
+                        sanitized.qr_token = None;
+                        if let Ok(json_str) = serde_json::to_string_pretty(&sanitized) {
                             let _ = fs::write(&manifest_path, json_str).await;
                         }
                     }
@@ -906,7 +920,11 @@ pub async fn build_or_load_manifest(
         buckets,
     };
 
-    if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
+    // 落盘清单剥离 pin / qr_token，禁止将认证凭据明文写入磁盘（AGENTS.md §3）
+    let mut sanitized_manifest = manifest.clone();
+    sanitized_manifest.pin = None;
+    sanitized_manifest.qr_token = None;
+    if let Ok(json_str) = serde_json::to_string_pretty(&sanitized_manifest) {
         let _ = fs::write(&manifest_path, json_str).await;
     }
 
@@ -1448,7 +1466,35 @@ async fn execute_bucket_download(
                 ));
             }
 
-            // 若服务端未返回 206（极少数回退情况且 offset == 0），从头写入
+            // 严格遵守 AGENTS.md §3：非 0 偏移请求必须收到 HTTP 206 且校验 Content-Range 起止偏移
+            if range_start > 0 && !is_partial {
+                return Err(format!(
+                    "服务端忽略了 Range 分片请求 ({remote_path}，期望 HTTP 206，实际 HTTP {})",
+                    resp.status()
+                ));
+            }
+            if is_partial {
+                let cr = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                let valid_range = cr
+                    .trim()
+                    .strip_prefix("bytes ")
+                    .and_then(|rest| rest.split('/').next())
+                    .and_then(|span| span.split_once('-'))
+                    .and_then(|(s, e)| Some((s.trim().parse::<u64>().ok()?, e.trim().parse::<u64>().ok()?)))
+                    .is_some_and(|(actual_start, actual_end)| {
+                        actual_start == range_start && actual_end >= range_start
+                    });
+                if !valid_range {
+                    return Err(format!(
+                        "服务端返回了不匹配的 Content-Range ({remote_path}：{cr})"
+                    ));
+                }
+            }
+
             let append_mode = existing > 0 && is_partial;
             if existing > 0 && !is_partial {
                 progress_bytes.fetch_sub(existing, Ordering::Relaxed);
@@ -1487,7 +1533,10 @@ async fn execute_bucket_download(
                 let len_u64 = slice.len() as u64;
                 let per_limit = runtime_options.speed_limit.load(Ordering::Relaxed);
                 if per_limit > 0 {
-                    task_limiter.acquire(len_u64, per_limit).await;
+                    task_limiter.acquire_with_cancel(len_u64, per_limit, token).await;
+                    if token.is_cancelled() {
+                        break;
+                    }
                 }
                 bandwidth_scheduler.acquire(task_id, len_u64, 0, token).await;
 
@@ -1619,7 +1668,10 @@ async fn execute_bucket_download(
                 let len_u64 = chunk.len() as u64;
                 let per_limit = runtime_options.speed_limit.load(Ordering::Relaxed);
                 if per_limit > 0 {
-                    task_limiter.acquire(len_u64, per_limit).await;
+                    task_limiter.acquire_with_cancel(len_u64, per_limit, token).await;
+                    if token.is_cancelled() {
+                        break;
+                    }
                 }
                 bandwidth_scheduler.acquire(task_id, len_u64, 0, token).await;
 
@@ -1715,7 +1767,7 @@ pub fn assemble_final_zip(
     let mut seen_entries: HashSet<String> = HashSet::new();
 
     // 1. 按 `zip_entry_name` 聚合所有 SingleFileChunk 分桶并按 chunk_index 顺序写入
-    let mut single_files_map: HashMap<String, Vec<(usize, usize, u64)>> = HashMap::new();
+    let mut single_files_map: HashMap<String, Vec<(usize, usize, u64, u64)>> = HashMap::new();
     let mut single_files_order: Vec<String> = Vec::new();
 
     for bucket in &manifest.buckets {
@@ -1723,6 +1775,7 @@ pub fn assemble_final_zip(
             zip_entry_name,
             chunk_index,
             total_file_size,
+            length,
             ..
         } = &bucket.kind
         {
@@ -1733,21 +1786,44 @@ pub fn assemble_final_zip(
                 *chunk_index,
                 bucket.index,
                 *total_file_size,
+                *length,
             ));
         }
     }
 
+    let sanitize_zip_rel = |raw: &str| -> Option<String> {
+        let normalized = raw.replace('\\', "/");
+        let mut parts = Vec::new();
+        for seg in normalized.split('/') {
+            let s = seg.trim();
+            if s.is_empty() || s == "." {
+                continue;
+            }
+            if s == ".." || s.contains(':') || s.chars().any(char::is_control) {
+                return None;
+            }
+            parts.push(s);
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("/"))
+        }
+    };
+
     let mut copy_buf = vec![0u8; 256 * 1024];
     for entry_name in single_files_order {
-        let clean_name = entry_name.trim_matches('/').replace('\\', "/");
-        if clean_name.is_empty() || !seen_entries.insert(clean_name.clone()) {
+        let Some(clean_name) = sanitize_zip_rel(&entry_name) else {
+            return Err(format!("检测到不安全的归档路径，已中止合并：{entry_name}"));
+        };
+        if !seen_entries.insert(clean_name.clone()) {
             continue;
         }
         let Some(mut chunks) = single_files_map.remove(&entry_name) else {
             continue;
         };
-        chunks.sort_by_key(|(chunk_idx, _, _)| *chunk_idx);
-        let total_size = chunks.first().map(|(_, _, sz)| *sz).unwrap_or(0);
+        chunks.sort_by_key(|(chunk_idx, _, _, _)| *chunk_idx);
+        let total_size = chunks.first().map(|(_, _, sz, _)| *sz).unwrap_or(0);
 
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)
@@ -1756,13 +1832,22 @@ pub fn assemble_final_zip(
             .start_file(&clean_name, options)
             .map_err(|e| format!("写入 ZIP 条目头失败 ({clean_name}): {e}"))?;
 
-        for (_chunk_idx, bucket_index, _) in chunks {
+        for (_chunk_idx, bucket_index, _, expected_chunk_len) in chunks {
             let raw_path = bucket_raw_path(temp_dir, bucket_index);
             if total_size == 0 && !raw_path.exists() {
                 continue;
             }
             let mut raw_file = StdFile::open(&raw_path)
                 .map_err(|e| format!("读取已完成分片失败 ({:?}): {e}", raw_path))?;
+            let actual_len = raw_file
+                .metadata()
+                .map_err(|e| format!("读取分片大小失败 ({:?}): {e}", raw_path))?
+                .len();
+            if actual_len != expected_chunk_len {
+                return Err(format!(
+                    "分片长度不完整（期望 {expected_chunk_len} 字节，实际 {actual_len} 字节），已拒绝合并"
+                ));
+            }
             loop {
                 let n = raw_file
                     .read(&mut copy_buf)
@@ -1792,7 +1877,10 @@ pub fn assemble_final_zip(
                     .map_err(|e| format!("读取分桶压缩包条目失败: {e}"))?;
                 let raw_entry_name = entry.name().to_string();
                 let is_dir = entry.is_dir();
-                let target_name = join_zip_prefix(zip_prefix, &raw_entry_name);
+                let Some(safe_entry) = sanitize_zip_rel(&raw_entry_name) else {
+                    return Err(format!("分桶压缩包包含不安全路径（Zip Slip）：{raw_entry_name}"));
+                };
+                let target_name = join_zip_prefix(zip_prefix, &safe_entry);
                 let normalized_name = if is_dir && !target_name.ends_with('/') {
                     format!("{target_name}/")
                 } else {

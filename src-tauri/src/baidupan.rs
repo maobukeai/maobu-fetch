@@ -22,7 +22,7 @@ static RE_BAIDU_SURL: LazyLock<Regex> = LazyLock::new(|| {
         .expect("RE_BAIDU_SURL regex compile")
 });
 static RE_BAIDU_PASS_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:(?:pwd|code|提取码|密码)[：:\s=]*([a-zA-Z0-9]{4}))")
+    Regex::new(r"(?i)(?:(?:pwd|passcode|pass_code|code|提取码|密码)[：:\s=]*([a-zA-Z0-9]{4}))")
         .expect("RE_BAIDU_PASS_CODE regex compile")
 });
 static RE_SHARE_UK: LazyLock<Regex> = LazyLock::new(|| {

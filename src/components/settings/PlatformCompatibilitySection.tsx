@@ -26,7 +26,13 @@ export function PlatformCompatibilitySection({ items, appVersion }: { items: Pla
     void listen<PlatformCompatibility>("platform-compatibility-updated", (event) => {
       if (!active || !event.payload?.platform) return;
       setRows((prev) => prev.map((r) => (r.platform === event.payload.platform ? event.payload : r)));
-    }).then((fn) => { unlisten = fn; }).catch(() => {});
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    }).catch(() => {});
     return () => { active = false; unlisten?.(); };
   }, []);
 

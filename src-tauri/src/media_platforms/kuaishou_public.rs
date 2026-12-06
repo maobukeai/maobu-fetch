@@ -45,7 +45,11 @@ fn official(url: &Url) -> bool {
                     | "www.kuaishou.com"
                     | "m.kuaishou.com"
                     | "v.kuaishou.com"
+                    | "gifshow.com"
+                    | "www.gifshow.com"
                     | "m.gifshow.com"
+                    | "kwai.com"
+                    | "www.kwai.com"
                     | "chenzhongtech.com"
                     | "v.m.chenzhongtech.com"
             ) || share_alias(host) && work_id(url.path(), "/fw/photo/").is_some()

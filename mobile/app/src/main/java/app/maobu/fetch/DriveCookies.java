@@ -16,8 +16,29 @@ final class DriveCookies {
             return CookieManager.getInstance().getCookie("https://pan.baidu.com/");
         }
         if (provider.equals("pan123") && isPan123Host(host)) {
-            // Read the existing API session from its own origin, including for alternate share hosts.
-            return CookieManager.getInstance().getCookie("https://www.123684.com/api/share/download/info");
+            // Merge API session cookies across 123Pan mirror hosts so login/LAN-sync on any mirror works.
+            CookieManager cm = CookieManager.getInstance();
+            java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
+            String[] origins = new String[]{
+                    "https://www.123684.com/api/share/download/info",
+                    "https://www.123pan.com/",
+                    "https://www.123pan.cn/",
+                    "https://" + host + "/"
+            };
+            for (String origin : origins) {
+                String raw = cm.getCookie(origin);
+                if (raw == null || raw.trim().isEmpty()) continue;
+                for (String part : raw.split(";")) {
+                    int eq = part.indexOf('=');
+                    if (eq <= 0) continue;
+                    String name = part.substring(0, eq).trim();
+                    if (!name.isEmpty() && !merged.containsKey(name)) {
+                        merged.put(name, part.trim());
+                    }
+                }
+            }
+            if (merged.isEmpty()) return null;
+            return String.join("; ", merged.values());
         }
         if (provider.equals("quark") && (host.equals("pan.quark.cn") || host.equals("drive.quark.cn"))) {
             StringBuilder jar = new StringBuilder();
@@ -55,7 +76,8 @@ final class DriveCookies {
 
     private static boolean isPan123PassParam(String name) {
         return "pwd".equalsIgnoreCase(name) || "p".equalsIgnoreCase(name)
-                || "passcode".equalsIgnoreCase(name) || "sharepwd".equalsIgnoreCase(name);
+                || "passcode".equalsIgnoreCase(name) || "pass_code".equalsIgnoreCase(name)
+                || "sharepwd".equalsIgnoreCase(name) || "code".equalsIgnoreCase(name);
     }
 
     private static URI secureShare(String share) {

@@ -62,12 +62,18 @@ public final class OfficialPage {
         actions.addView(back);actions.addView(retry);content.addView(actions);
         dialog.setContentView(content,new ViewGroup.LayoutParams(-1,-1));
         dialog.setOnDismissListener(d -> {
+            if (activity instanceof app.maobu.fetch.MainActivity) {
+                ((app.maobu.fetch.MainActivity) activity).untrackDialog(dialog);
+            }
             CookieManager.getInstance().flush();
             web.stopLoading();
             content.removeView(web);
             web.destroy();
             finished.accept(confirmed[0]);
         });
+        if (activity instanceof app.maobu.fetch.MainActivity) {
+            ((app.maobu.fetch.MainActivity) activity).trackDialog(dialog);
+        }
         dialog.show();
         if (dialog.getWindow()!=null) {
             dialog.getWindow().setLayout(-1,-1);

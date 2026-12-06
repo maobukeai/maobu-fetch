@@ -13,6 +13,10 @@ const PLATFORM_LABELS: Array<[string, string]> = [
   ["youtube", "YouTube"],
   ["bilibili", "哔哩哔哩"],
   ["weibo", "微博"],
+  ["xiaohongshu", "小红书"],
+  ["kuaishou", "快手"],
+  ["xigua", "西瓜视频"],
+  ["telegram", "Telegram"],
   ["unknown", "未知平台"],
 ];
 

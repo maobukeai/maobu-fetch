@@ -52,6 +52,13 @@ export function selectBridgeMediaFormat(result, preference = "best") {
     if (selected) return selected;
     throw new Error("未找到可下载的音轨，请检查媒体权限与组件状态");
   }
+  const PUBLIC_DIRECT_AUDIO_UNKNOWN_EXTRACTORS = new Set([
+    "TikTokPublic",
+    "KuaishouPublic",
+    "Xiaohongshu",
+    "XiguaPublic",
+    "WeiboPublic",
+  ]);
   const audible = formats.filter((item) => item.has_video && item.has_audio && !item.audio_unknown);
   const candidates = audible.filter((item) => ffmpegAvailable || !item.requires_ffmpeg).sort(quality);
   const heightCap = preference === "1080" ? 1080 : preference === "720" ? 720 : 0;
@@ -60,6 +67,16 @@ export function selectBridgeMediaFormat(result, preference = "best") {
     if (withinCap.length) return withinCap[0];
   }
   if (candidates.length) return candidates[0];
+  if (PUBLIC_DIRECT_AUDIO_UNKNOWN_EXTRACTORS.has(String(result?.extractor || ""))) {
+    const publicDirect = formats
+      .filter((item) => item.has_video && item.audio_unknown && !item.requires_ffmpeg && item.url)
+      .sort(quality);
+    if (heightCap > 0) {
+      const withinCap = publicDirect.filter((item) => Number(item.height || 0) <= heightCap);
+      if (withinCap.length) return withinCap[0];
+    }
+    if (publicDirect.length) return publicDirect[0];
+  }
   if (audible.some((item) => item.requires_ffmpeg)) throw new Error("当前有声画质需要 FFmpeg 合并组件，请在桌面端设置中安装后重试");
   if (formats.some((item) => item.audio_unknown)) throw new Error("来源未确认音轨，未自动下载；请在桌面端手动选择‘音轨未确认’原文件，或更新组件后重新分析");
   throw new Error("未找到已确认带音轨的视频格式，请在桌面端检查并明确选择确定无声视频或纯音频");

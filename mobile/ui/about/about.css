@@ -546,8 +546,204 @@
   border-radius: 9px;
   background: var(--soft);
 }
-.updateDialog .updateNotesBox,
-.updateDialog .updateAssetBox,
+/* UpdateModal Scheme A: Aurora Precision Card */
+.updateDialog .sheetHead {
+  align-items: flex-start;
+  padding: 13px 13px 10px;
+  gap: 10px;
+  border-bottom: 0;
+}
+.updateDialog .sheetTitleIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+}
+.updateDialog .updateHeroIcon {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.updateDialog .sheetTitles {
+  gap: 3px;
+}
+.updateDialog .sheetTitles h2 {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.updateDialog .sheetClose {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+.updateDialog .sheetClose svg {
+  width: 15px;
+  height: 15px;
+}
+.updateDialog .updateMetaChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.updateDialog .updateVerJump {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-size: 10.5px;
+  font-weight: 650;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.updateDialog .updateAbiTag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+}
+.updateDialog .sheetBody {
+  padding: 0 14px 12px;
+  grid-gap: 10px;
+}
+.updateDialog .filterSection {
+  gap: 5px;
+}
+.updateDialog .filterSection h3 {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  padding-left: 2px;
+}
+.updateDialog .updateNotesBox {
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--soft);
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.updateDialog .updateNoteItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+.updateDialog .updateNoteDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--blue);
+  margin-top: 7px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.updateDialog .updateAssetBox {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+}
+.updateDialog .updateAssetTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  min-width: 0;
+}
+.updateDialog .updateFileName {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.updateDialog .updateFileName svg {
+  width: 14px;
+  height: 14px;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.updateDialog .updateFileName strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--ink);
+}
+.updateDialog .updateSizePill {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  background: var(--soft);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.updateDialog .updateHashRow {
+  min-width: 0;
+  padding: 6px 8px 6px 10px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--soft) 55%, var(--surface));
+  gap: 8px;
+}
+.updateDialog .updateHashText {
+  flex: 1 1 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.updateDialog .updateCopyBtn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--blue) 26%, var(--line));
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 650;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.updateDialog .updateCopyBtn svg {
+  width: 12px;
+  height: 12px;
+}
+.updateDialog .updateCopyBtn.isCopied {
+  background: var(--okSoft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
+}
+.updateDialog .updateMissingSha {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
 .updateDialog .updateProgressBox {
   background: var(--soft);
   border-color: var(--line);
@@ -557,6 +753,99 @@
   background: var(--okSoft);
   border-color: color-mix(in srgb, var(--ok) 36%, var(--line));
   padding: 9px 11px;
+}
+.updateDialog .updateSecurityHint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
+}
+.updateDialog .updateSecurityHint svg {
+  width: 12.5px;
+  height: 12.5px;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.updateDialog .sheetFooter {
+  padding: 10px 14px 10px;
+  border-top: 1px solid var(--line);
+  background: transparent;
+}
+.updateDialog .updateActions {
+  display: grid;
+  gap: 6px;
+}
+.updateDialog .updatePrimaryBtn {
+  height: 40px;
+  min-height: 40px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.updateDialog .updatePrimaryBtn:not(:disabled) {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.updateDialog .updatePrimaryBtn.isSuccess {
+  background: var(--ok);
+  border-color: transparent;
+}
+.updateDialog .updatePrimaryBtn.isSuccess:not(:disabled) {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--ok) 26%, transparent);
+}
+:root[data-theme="dark"] .updateDialog .updatePrimaryBtn.isSuccess {
+  color: #0c1b13;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .updateDialog .updatePrimaryBtn.isSuccess {
+    color: #0c1b13;
+  }
+}
+.updateDialog .updateSubLinks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.updateDialog .updateSubSep {
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+  flex-shrink: 0;
+}
+.updateDialog .updateTextLink {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+  white-space: nowrap;
+}
+.updateDialog .updateTextLink svg {
+  width: 12.5px;
+  height: 12.5px;
+}
+.updateDialog .updateTextLink:not(:disabled):hover,
+.updateDialog .updateTextLink:not(:disabled):active {
+  background: var(--soft);
+  color: var(--ink);
+}
+@media (max-width: 340px) {
+  .updateDialog .sheetHead { padding: 11px 11px 8px; gap: 8px; }
+  .updateDialog .sheetTitleIcon { width: 34px; height: 34px; border-radius: 9px; }
+  .updateDialog .sheetTitles h2 { font-size: 14.5px; }
+  .updateDialog .sheetBody { padding: 0 11px 10px; grid-gap: 8px; }
+  .updateDialog .sheetFooter { padding: 8px 11px 9px; }
 }
 .updateDialog .updateNotesBox {
   max-height: 22vh;

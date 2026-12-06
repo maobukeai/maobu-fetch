@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CustomSelect } from "./components/CustomSelect";
 import {
   AlertCircle, ArrowUpToLine, ChevronDown, CircleStop, Copy, Eye, ExternalLink,
-  FolderOutput, Gauge, Info, LoaderCircle, MoreHorizontal, Pause, Pencil, Play, RotateCw, Share2, ShieldCheck, SlidersHorizontal, Trash2,
+  FolderOutput, Gauge, Info, Link2, LoaderCircle, MoreHorizontal, Pause, Pencil, Play, RotateCw, Share2, ShieldCheck, SlidersHorizontal, Trash2,
 } from "lucide-react";
 import { MAX_PRIORITY, MIN_PRIORITY, TASK_PRIORITY_PRESETS } from "../../src/priority";
 import {
@@ -56,7 +57,7 @@ function initialProxyChoice(override: string | null | undefined): TaskProxyChoic
 
 export function TaskDetail({
   task: t, initialRestart = false, queueKey, allTags, taskTags, onTagsChanged, onTagCreated,
-  onOpenPlayer, onOpenViewer, systemMediaOpen, onOpenBtPreview, onOpenHttpPreview, onOpenSettings, onCopyLink, onSendToDesktop, onNotify, close, remove,
+  onOpenPlayer, onOpenViewer, systemMediaOpen, onOpenBtPreview, onOpenHttpPreview, onOpenSettings, onCopyLink, onSendToDesktop, onNotify, close, remove, backRef,
 }: {
   task: DownloadTask; initialRestart?: boolean; queueKey: string; allTags: Tag[]; taskTags: Tag[];
   onTagsChanged: (taskId: string, tags: Tag[]) => void;
@@ -67,6 +68,7 @@ export function TaskDetail({
   onOpenHttpPreview?: (task: DownloadTask) => void;
   onOpenSettings: () => void; onCopyLink: () => void; onSendToDesktop?: () => void; onNotify?: (msg: string) => void;
   close: () => void; remove: () => void;
+  backRef?: { current: (() => boolean) | null };
 }) {
   const detailText = useTaskDetailText();
   const taskText = useTaskText();
@@ -293,7 +295,11 @@ export function TaskDetail({
   }
 
   const safeClose = () => { if (!busy) { if (restart) setRestart(false); else close(); } };
-  window.maobuBack = () => { safeClose(); return true; };
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => { safeClose(); return true; };
+    return () => { backRef.current = null; };
+  });
 
   const host = taskDomain(t);
   const templateHost = !bt && !telegramImport && /^https?:\/\//i.test(t.url) && !host.includes(":") ? host : "";
@@ -307,8 +313,6 @@ export function TaskDetail({
   const percent = !t.media?.is_live && t.total_bytes > 0
     ? Math.max(0, Math.min(100, Math.floor((t.downloaded_bytes * 100) / t.total_bytes))) : null;
   const eta = working ? formatTaskDetailEta(t.eta_seconds, detailText) : "";
-  const rate = bytes(t.speed);
-  const transferRate = eta ? detailText("detail.speedEta", { rate, eta }) : rate + "/s";
   const hasRespMeta = t.response_status != null || !!t.content_type || !!t.etag || t.accepts_ranges != null || !!t.destination;
   const systemOpen = <button className={systemMediaOpen || !mediaKind ? "primary" : ""} disabled={busy || !readyFile}
     onClick={() => act("open", { relative })}><ExternalLink />{detailText("detail.openFile")}</button>;
@@ -332,11 +336,22 @@ export function TaskDetail({
 
   const showSpark = working && !fetchingMeta;
   const showSegments = !bt && Boolean(t.segments && t.segments.length > 0);
+  const isFailedStatus = t.status === "failed" || t.status === "interrupted" || t.status === "remote-changed";
   const statusBadgeText = t.media?.is_live && working
     ? detailText("detail.recording")
     : fetchingMeta
       ? detailText("detail.fetchingMagnet")
       : taskStatusLabel(t.status, taskText);
+  const etaPart = working && !fetchingMeta && eta ? detailText("detail.etaRemaining", { eta }) : "";
+  const connPart = bt && t.bt_runtime
+    ? detailText("detail.peerCountShort", { count: t.bt_runtime.num_peers })
+    : (!bt && (t.active_connections > 0 || t.connection_count > 0)
+      ? (t.active_connections > 0
+        ? detailText("detail.activeConnections", { active: t.active_connections, total: t.connection_count || t.active_connections })
+        : detailText("detail.connectionCount", { count: t.connection_count }))
+      : "");
+  const datePart = !working && t.created_at && !connPart ? new Date(t.created_at).toLocaleDateString(locale) : "";
+  const statMeta = [etaPart, connPart, datePart].filter(Boolean).join(" · ");
 
   const detailFooter = (
     <div className="detailFooterWrap">
@@ -364,6 +379,11 @@ export function TaskDetail({
               aria-label={detailText("detail.saveCopy")} title={detailText("detail.saveCopy")}
               onClick={() => act("export", { relative }, detailText("detail.savedCopy"))}><FolderOutput size={16} /></button>
           </>}
+          {!(done || hasRetainedFile) && Boolean(t.url) && (
+            <button type="button" className="detailIconBtn" disabled={busy}
+              aria-label={detailText("detail.copyDownloadLink")} title={detailText("detail.copyDownloadLink")}
+              onClick={onCopyLink}><Link2 size={16} /></button>
+          )}
           <button type="button" className="detailIconBtn dangerBtn" disabled={busy}
             aria-label={detailText("detail.remove")} title={detailText("detail.remove")}
             onClick={remove}><Trash2 size={16} /></button>
@@ -372,9 +392,25 @@ export function TaskDetail({
     </div>
   );
 
-  return <Sheet key="details" variant="dialog" className="taskDetailSheet" title={detailText("detail.title")} subtitle={taskTitle(t, taskText)} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy} footer={detailFooter}>
-    <SegmentedSlider options={DETAIL_TABS.map(option => ({ ...option, label: detailText(option.label), disabled: busy }))}
-      value={tab} onChange={setTab} variant="pill" size="sm" role="tablist" ariaLabel={detailText("detail.views")} />
+  const detailSubheader = (
+    <SegmentedSlider
+      options={DETAIL_TABS.map(option => ({ ...option, label: detailText(option.label), disabled: busy }))}
+      value={tab}
+      onChange={setTab}
+      variant="pill"
+      size="sm"
+      role="tablist"
+      ariaLabel={detailText("detail.views")}
+    />
+  );
+
+  const hasExportError = Boolean(exportError && Object.prototype.hasOwnProperty.call(AUTO_EXPORT_ERRORS, exportError));
+  const hasScheduledStart = Boolean(t.status === "scheduled" && t.scheduled_at);
+  const hasFactRows = done || Boolean(savedLocation) || hasExportError || hasScheduledStart || Boolean(source) || bt;
+  const hasSettingsItems = !done || canRename || canEditCompletion || (canRefreshUrl && !isFailedStatus)
+    || canRefreshUrl || Boolean(templateHost) || hasRespMeta || canRedownloadCompletedTask(t);
+
+  return <Sheet key="details" variant="sheet" className="taskDetailSheet" title={taskTitle(t, taskText)} subheader={detailSubheader} close={safeClose} closeLabel={detailText("detail.close")} dismissible={!busy} footer={detailFooter}>
     <TaskWaitReason task={t} queueKey={queueKey} />
     {t.has_temporary_headers && <aside className="taskAuthContext" aria-label={detailText("detail.tempAuthTitle")}>
       <ShieldCheck size={17} aria-hidden="true" />
@@ -383,28 +419,23 @@ export function TaskDetail({
 
     {tab === "progress" && <div key="progress" className="detailPane">
       <div className="statusSummary">
-        <div className="between">
-          <span className={`detailStatusPill${working ? " isActive" : t.status === "failed" || t.status === "interrupted" || t.status === "remote-changed" ? " isFailed" : ""}`}>{statusBadgeText}</span>
-          <strong className="num detailPctText">{fetchingMeta ? detailText("detail.searchingPeers") : percent !== null ? `${percent}%` : bytes(t.downloaded_bytes)}</strong>
+        <div className="detailHeroRow">
+          <div className="detailHeroLeft">
+            {working && !fetchingMeta && t.speed > 0 && (
+              <strong className="detailHeroSpeed num">{bytes(t.speed)}/s</strong>
+            )}
+            <span className={`detailStatusPill${working ? " isActive" : isFailedStatus ? " isFailed" : ""}`}>{statusBadgeText}</span>
+          </div>
+          <strong className={`num detailPctText${isFailedStatus ? " isFailed" : t.status.startsWith("paused") ? " isPaused" : ""}`}>{fetchingMeta ? detailText("detail.searchingPeers") : percent !== null ? `${percent}%` : bytes(t.downloaded_bytes)}</strong>
         </div>
-        {!done && percent !== null && (
-          <span className={`progress${working ? " isActive" : t.status === "failed" || t.status === "interrupted" || t.status === "remote-changed" ? " isFailed" : t.status.startsWith("paused") ? " isPaused" : ""}`}>
+        {percent !== null && (
+          <span className={`progress${done ? " isDone" : working ? " isActive" : isFailedStatus ? " isFailed" : t.status.startsWith("paused") ? " isPaused" : ""}`}>
             <i style={{ width: percent + "%" }} />
           </span>
         )}
-        <div className="detailMetricsStrip num">
-          <div className="detailMetricCell">
-            <small>{detailText("detail.size")}</small>
-            <strong>{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</strong>
-          </div>
-          <div className="detailMetricCell">
-            <small>{working && !fetchingMeta ? (eta || detailText("detail.progress")) : detailText("detail.status")}</small>
-            <strong>{working && !fetchingMeta ? transferRate : t.created_at ? new Date(t.created_at).toLocaleDateString(locale) : statusBadgeText}</strong>
-          </div>
-          <div className="detailMetricCell">
-            <small>{detailText("detail.connections")}</small>
-            <strong>{bt && t.bt_runtime ? `${t.bt_runtime.num_peers} peers` : (t.active_connections > 0 ? `${t.active_connections}/${t.connection_count || t.active_connections}` : `${t.connection_count || 1}`)}</strong>
-          </div>
+        <div className="detailStatRow num">
+          <strong className="detailStatSize">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</strong>
+          {statMeta && <span className="detailStatMeta">{statMeta}</span>}
         </div>
         {fetchingMeta && <p className="mutedSmall" role="status" style={{ display: "flex", alignItems: "flex-start", gap: 6, margin: "4px 0 0" }}>
           <LoaderCircle size={14} className="spin" aria-hidden="true" style={{ width: 14, height: 14, flexShrink: 0, marginTop: 2 }} />
@@ -415,15 +446,12 @@ export function TaskDetail({
             {detailText("detail.buffering", { size: bytes(t.bt_runtime!.fetched_bytes!) })}
           </p>
         )}
-      </div>
-
-      {(showSpark || showSegments) && (
-        <section className="detailTelemetryCard">
-          {showSpark && <SpeedSpark speed={t.speed} active={working} variant="panel" />}
-          {showSpark && showSegments && <div className="detailTelemetrySep" aria-hidden="true" />}
+        {(showSpark || showSegments) && <>
+          <div className="detailTelemetrySep" aria-hidden="true" />
+          {showSpark && <SpeedSpark speed={t.speed} active={working} variant="panel" peakOnly />}
           {showSegments && <SegmentBar task={t} />}
-        </section>
-      )}
+        </>}
+      </div>
       {httpPreviewReady && onOpenHttpPreview && <div className="tools">
         <button type="button" disabled={busy} onClick={() => onOpenHttpPreview(t)}><Play size={16} />{detailText("detail.playWhileDownloading")}</button>
       </div>}
@@ -496,139 +524,157 @@ export function TaskDetail({
     </div>}
 
     {tab === "info" && <div key="info" className="detailPane">
-      <div className="detailKpiGrid">
-        <div className="detailKpiCard">
-          <small>{detailText("detail.size")}</small>
-          <strong className="num">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</strong>
-        </div>
-        <div className="detailKpiCard">
-          <small>{!bt && (t.active_connections > 0 || t.connection_count > 0) ? detailText("detail.connections") : detailText("detail.status")}</small>
-          <strong className="num">
-            {!bt && (t.active_connections > 0 || t.connection_count > 0)
-              ? (t.active_connections > 0
-                  ? detailText("detail.activeConnections", { active: t.active_connections, total: t.connection_count || t.active_connections })
-                  : detailText("detail.connectionCount", { count: t.connection_count }))
-              : (fetchingMeta ? detailText("detail.metadataStatus") : taskStatusLabel(t.status, taskText))}
-          </strong>
-        </div>
-      </div>
-
-      <div className="detailFactsCard">
+      {hasFactRows && <div className="detailFactsCard">
         <dl className="facts">
-        <div><dt>{detailText("detail.status")}</dt><dd>{fetchingMeta ? detailText("detail.metadataStatus") : taskStatusLabel(t.status, taskText)}</dd></div>
-        <div><dt>{detailText("detail.size")}</dt><dd className="num">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</dd></div>
+        {done && <div><dt>{detailText("detail.status")}</dt><dd>{fetchingMeta ? detailText("detail.metadataStatus") : taskStatusLabel(t.status, taskText)}</dd></div>}
+        {done && <div><dt>{detailText("detail.size")}</dt><dd className="num">{bytes(t.downloaded_bytes)} / {t.total_bytes ? bytes(t.total_bytes) : detailText("detail.pending")}</dd></div>}
         {savedLocation && <div><dt>{detailText("detail.savedLocation")}</dt><dd className="hash">{savedLocation}</dd></div>}
-        {exportError && Object.prototype.hasOwnProperty.call(AUTO_EXPORT_ERRORS, exportError) && (
+        {hasExportError && exportError && (
           <div><dt>{detailText("detail.exportFailed")}</dt><dd role="status">{detailText(AUTO_EXPORT_ERRORS[exportError])}</dd></div>
         )}
-        {t.status === "scheduled" && t.scheduled_at && <div><dt>{detailText("detail.scheduledStart")}</dt><dd>{new Date(t.scheduled_at).toLocaleString(locale)}</dd></div>}
+        {hasScheduledStart && t.scheduled_at && <div><dt>{detailText("detail.scheduledStart")}</dt><dd>{new Date(t.scheduled_at).toLocaleString(locale)}</dd></div>}
         {source && <div><dt>{detailText("detail.source")}</dt><dd className="factAction"><span>{source}</span>
           {t.url && <button type="button" className="miniBtn" disabled={busy} aria-label={detailText("detail.copyLink")} onClick={onCopyLink}><Copy />{detailText("detail.copy")}</button>}
           {t.url && onSendToDesktop && <button type="button" className="miniBtn" disabled={busy} aria-label={detailText("detail.sendToDesktop")} onClick={onSendToDesktop}>{detailText("detail.sendToDesktop")}</button>}
         </dd></div>}
-        {!bt && (t.active_connections > 0 || t.connection_count > 0) && <div><dt>{detailText("detail.connections")}</dt>
+        {done && !bt && (t.active_connections > 0 || t.connection_count > 0) && <div><dt>{detailText("detail.connections")}</dt>
           <dd>{t.active_connections > 0 ? detailText("detail.activeConnections", { active: t.active_connections, total: t.connection_count || t.active_connections })
             : detailText("detail.connectionCount", { count: t.connection_count })}</dd></div>}
         {bt && <BtTaskFacts task={t} onCopyHash={(label, hash, success) => void copy(label, hash, success)} />}
         <TaskIntegrityRow key={`integrity:${t.id}`} task={t} busy={busy} onVerify={() => void act("task_verify", {}, detailText("detail.verified"))}
           onCopy={(label, digest) => void copy(label, digest, detailText("detail.copiedNamed", { label }))} />
         </dl>
-      </div>
-
-      {hasRespMeta && <details><summary><Info size={15} aria-hidden="true" />{detailText("detail.responseMetadata")}</summary>
-        <dl className="facts metaFacts">
-          {t.response_status != null && <div><dt>{detailText("detail.httpStatus")}</dt><dd className="num">{t.response_status}</dd></div>}
-          {t.content_type && <div><dt>Content-Type</dt><dd className="hash">{t.content_type}</dd></div>}
-          {t.etag && <div><dt>ETag</dt><dd className="hash">{t.etag}</dd></div>}
-          {t.accepts_ranges != null && <div><dt>{detailText("detail.resumeSupport")}</dt><dd>{t.accepts_ranges ? detailText("detail.rangeSupported") : detailText("detail.noSegments")}</dd></div>}
-          {t.destination && <div><dt>{detailText("detail.destination")}</dt><dd className="hash">{t.destination}</dd></div>}
-          {t.collision_policy && <div><dt>{detailText("detail.collisionPolicy")}</dt><dd>{Object.prototype.hasOwnProperty.call(COLLISION_LABELS, t.collision_policy) ? detailText(COLLISION_LABELS[t.collision_policy]) : t.collision_policy}</dd></div>}
-        </dl>
-      </details>}
+      </div>}
 
       <TaskTagEditor taskId={t.id} allTags={allTags} taskTags={taskTags} busy={busy} onBusyChange={setBusy}
         onTagsChanged={onTagsChanged} onTagCreated={onTagCreated} />
 
-      {canRename && <details><summary><Pencil size={15} aria-hidden="true" />{detailText("detail.rename")}</summary>
-        <label className="field">{detailText("detail.newFilename")}<input value={renameText} onChange={e => setRenameText(e.target.value)} placeholder={detailText("detail.newFilenameHint")} /></label>
-        <div className="tools"><button type="button" disabled={busy || !renameText.trim() || renameText.trim() === taskName(t)}
-          onClick={() => act("task_rename", { file_name: renameText.trim(), new_filename: renameText.trim() }, detailText("detail.filenameSaved"))}>{detailText("detail.saveFilename")}</button></div>
-      </details>}
-
-      {templateHost && <TaskTemplateSection key={`template:${t.id}:${templateHost}`} host={templateHost} task={t} busy={busy}
-        onSave={name => act("domain_template_from_task", { name }, detailText("detail.domainTemplateSaved"))} />}
-
-      {canRefreshUrl && <TaskRefreshSection key={`refresh:${t.id}`} autoOpen={["failed", "interrupted", "remote-changed"].includes(t.status)}
+      {canRefreshUrl && isFailedStatus && <TaskRefreshSection key={`refresh:${t.id}`} autoOpen
         taskId={t.id} originalUrl={t.url}
         busy={busy} working={working} url={refreshUrl} onUrlChange={setRefreshUrl} onSubmit={submitRefreshUrl}
         onError={setError} onNotice={setNotice} />}
 
-      {canRefreshUrl && <TaskPrecheckSection key={`precheck:${t.id}:${t.url}`} id={t.id} disabled={busy || working} />}
-
-      {canEditCompletion && <TaskCompletionSection key={`completion:${t.id}`} id={t.id} busy={busy}
-        onSave={action => act("task_completion_action_set", { action }, detailText("detail.completionSaved"))} />}
-
-      {!done && !bt && !telegramImport && <TaskRetrySection key={`retry:${t.id}`} policy={t.retry_policy_override} busy={busy}
-        onSave={policy => act("task_update_advanced", { retry_policy: policy }, policy ? detailText("detail.retrySaved") : detailText("detail.retryReset"))} />}
-
-      {!done && <details><summary><Gauge size={15} aria-hidden="true" />{detailText("detail.transferOptions")}</summary>
-        <label className="field">{detailText("detail.limitRate")}<input type="number" min="0" value={limit} onChange={e => setLimit(e.target.value)} /><small>{detailText("detail.limitRateHint")}</small></label>
-        <div className="tools">
-          <button disabled={busy || Number(limit) < 0} onClick={() => act("task_set_limit", { bytesPerSecond: Math.round(Number(limit) * 1024) }, detailText("detail.limitRateSaved"))}>{detailText("detail.limitApply")}</button>
-          {t.status !== "cancelled" && <button disabled={busy} onClick={() => act("task_action", { action: "cancel" })}>{detailText("detail.cancelDownload")}</button>}
-        </div>
-        {!bt && <>
-          <label className="field">{detailText("detail.taskConnections")}<select value={connections} disabled={busy || working} onChange={e => setConnections(e.target.value)}>
-            {[1, 2, 4, 8, 16, 32].map(n => <option key={n} value={n}>{detailText("detail.connectionCount", { count: n })}</option>)}</select>
-            <small>{working ? detailText("detail.pauseBeforeConnections") : detailText("detail.newSegmentsHint")}</small></label>
-          <div className="tools"><button disabled={busy || working} onClick={() => act("task_set_connections", { connections: Number(connections) }, detailText("detail.connectionsSaved"))}>{detailText("detail.connectionApply")}</button></div>
-        </>}
-      </details>}
-
-      {!done && !telegramImport && <details><summary><SlidersHorizontal size={15} aria-hidden="true" />{detailText("detail.advancedQueue")}</summary>
-        <div className="pair">
-          <label className="field">{detailText("detail.priority")}<input aria-label={detailText("detail.priority")} type="number" step={1}
-            min={MIN_PRIORITY} max={MAX_PRIORITY} value={priority} onChange={e => setPriority(e.target.value)} />
-            <small>{detailText("detail.priorityHint")}</small></label>
-          <label className="field">{detailText("detail.maxRetries")}<input aria-label={detailText("detail.maxRetries")} type="number" min="0" max="32" placeholder={detailText("detail.useGlobal")}
-            value={maxRetries} onChange={e => setMaxRetries(e.target.value)} /></label>
-        </div>
-        <div className="chipWrap" role="group" aria-label={detailText("detail.priorityPresets")}>
-          {PRIORITY_CHOICES.map(([value, label]) => <button type="button" key={value}
-            className={priority === String(value) ? "chipBtn active" : "chipBtn"} aria-pressed={priority === String(value)}
-            onClick={() => setPriority(String(value))}>{detailText(label)}</button>)}
-        </div>
-        <label className="field">{detailText("detail.conflictHandling")}<select aria-label={detailText("detail.taskConflictPolicy")} value={collision} onChange={e => setCollision(e.target.value as CollisionPolicy)}>
-          <option value="rename">{detailText("detail.renamePolicy")}</option><option value="skip">{detailText("detail.skipPolicy")}</option><option value="overwrite">{detailText("detail.overwritePolicy")}</option></select></label>
-        <label className="field">{detailText("detail.taskProxyOverride")}<select aria-label={detailText("detail.taskProxyOverride")} value={proxyChoice} onChange={e => setProxyChoice(e.target.value as TaskProxyChoice)}>
-          <option value="global">{detailText("detail.useGlobalSettings")}</option><option value="direct">{detailText("detail.directProxy")}</option><option value="custom">{detailText("detail.customProxy")}</option></select></label>
-        {proxyChoice === "custom" && <label className="field">{detailText("detail.taskProxyAddress")}<input autoCapitalize="none" spellCheck={false}
-          placeholder="http://127.0.0.1:7890" value={proxyUrl} onChange={e => setProxyUrl(e.target.value)} /></label>}
-        {proxyChoice === "custom" && <div className="taskProxyAuth">
-          {proxyHasAuth && <small>{detailText("detail.keepProxyAuth")}</small>}
-          <div className="taskNetworkGrid">
-            <label className="field">{detailText("detail.proxyUsername")}<input autoCapitalize="none" autoComplete="off" spellCheck={false}
-              value={proxyUser} disabled={busy || clearProxyAuth} onChange={e => setProxyUser(e.target.value)} /></label>
-            <label className="field">{detailText("detail.proxyPassword")}<input type="password" autoComplete="off"
-              value={proxyPassword} disabled={busy || clearProxyAuth} onChange={e => setProxyPassword(e.target.value)} /></label>
+      {hasSettingsItems && <div className="detailSettingsGroup">
+        {!done && <details><summary><Gauge size={15} aria-hidden="true" />{detailText("detail.transferOptions")}</summary>
+          <label className="field">{detailText("detail.limitRate")}<input type="number" min="0" value={limit} onChange={e => setLimit(e.target.value)} /><small>{detailText("detail.limitRateHint")}</small></label>
+          <div className="tools">
+            <button disabled={busy || Number(limit) < 0} onClick={() => act("task_set_limit", { bytesPerSecond: Math.round(Number(limit) * 1024) }, detailText("detail.limitRateSaved"))}>{detailText("detail.limitApply")}</button>
+            {t.status !== "cancelled" && <button disabled={busy} onClick={() => act("task_action", { action: "cancel" })}>{detailText("detail.cancelDownload")}</button>}
           </div>
-          {proxyHasAuth && <label className="taskProxyClear"><input type="checkbox" checked={clearProxyAuth} disabled={busy}
-            onChange={e => setClearProxyAuth(e.target.checked)} />{detailText("detail.clearTaskProxyAuth")}</label>}
-          <TaskProxyTest key={t.id} id={t.id} draft={proxyDraft} disabled={busy} />
-        </div>}
-        <div className="tools">
-          <button type="button" disabled={busy} onClick={() => void saveAdvanced(false)}>{detailText("detail.saveAdvanced")}</button>
-          <button type="button" disabled={busy} onClick={() => void saveAdvanced(true)}><ArrowUpToLine />{detailText("detail.pinToQueueTop")}</button>
-        </div>
-      </details>}
+          {!bt && <>
+            <label className="field">{detailText("detail.taskConnections")}<CustomSelect
+              value={connections}
+              disabled={busy || working}
+              onChange={next => setConnections(String(next))}
+              options={[1, 2, 4, 8, 16, 32].map(n => ({ value: String(n), label: detailText("detail.connectionCount", { count: n }) }))}
+            />
+              <small>{working ? detailText("detail.pauseBeforeConnections") : detailText("detail.newSegmentsHint")}</small></label>
+            <div className="tools"><button disabled={busy || working} onClick={() => act("task_set_connections", { connections: Number(connections) }, detailText("detail.connectionsSaved"))}>{detailText("detail.connectionApply")}</button></div>
+          </>}
+        </details>}
 
-      {canRedownloadCompletedTask(t) && <details><summary><MoreHorizontal size={15} aria-hidden="true" />{detailText("detail.moreActions")}</summary>
-        <button disabled={busy} onClick={() => setRestart(true)}>{detailText("detail.redownload")}</button></details>}
+        {!done && !telegramImport && <details><summary><SlidersHorizontal size={15} aria-hidden="true" />{detailText("detail.advancedQueue")}</summary>
+          <div className="pair">
+            <label className="field">{detailText("detail.priority")}<input aria-label={detailText("detail.priority")} type="number" step={1}
+              min={MIN_PRIORITY} max={MAX_PRIORITY} value={priority} onChange={e => setPriority(e.target.value)} />
+              <small>{detailText("detail.priorityHint")}</small></label>
+            <label className="field">{detailText("detail.maxRetries")}<input aria-label={detailText("detail.maxRetries")} type="number" min="0" max="32" placeholder={detailText("detail.useGlobal")}
+              value={maxRetries} onChange={e => setMaxRetries(e.target.value)} /></label>
+          </div>
+          <div className="chipWrap" role="group" aria-label={detailText("detail.priorityPresets")}>
+            {PRIORITY_CHOICES.map(([value, label]) => <button type="button" key={value}
+              className={priority === String(value) ? "chipBtn active" : "chipBtn"} aria-pressed={priority === String(value)}
+              onClick={() => setPriority(String(value))}>{detailText(label)}</button>)}
+          </div>
+          <div className="pair">
+            <label className="field">{detailText("detail.conflictHandling")}<CustomSelect
+              ariaLabel={detailText("detail.taskConflictPolicy")}
+              value={collision}
+              onChange={next => setCollision(next as CollisionPolicy)}
+              options={[
+                { value: "rename", label: detailText("detail.renamePolicy") },
+                { value: "skip", label: detailText("detail.skipPolicy") },
+                { value: "overwrite", label: detailText("detail.overwritePolicy") },
+              ]}
+            /></label>
+            <label className="field">{detailText("detail.taskProxyOverride")}<CustomSelect
+              ariaLabel={detailText("detail.taskProxyOverride")}
+              value={proxyChoice}
+              onChange={next => setProxyChoice(next as TaskProxyChoice)}
+              options={[
+                { value: "global", label: detailText("detail.useGlobalSettings") },
+                { value: "direct", label: detailText("detail.directProxy") },
+                { value: "custom", label: detailText("detail.customProxy") },
+              ]}
+            /></label>
+          </div>
+          {proxyChoice === "custom" && <label className="field">{detailText("detail.taskProxyAddress")}<input autoCapitalize="none" spellCheck={false}
+            placeholder="http://127.0.0.1:7890" value={proxyUrl} onChange={e => setProxyUrl(e.target.value)} /></label>}
+          {proxyChoice === "custom" && <div className="taskProxyAuth">
+            {proxyHasAuth && <small>{detailText("detail.keepProxyAuth")}</small>}
+            <div className="taskNetworkGrid">
+              <label className="field">{detailText("detail.proxyUsername")}<input autoCapitalize="none" autoComplete="off" spellCheck={false}
+                value={proxyUser} disabled={busy || clearProxyAuth} onChange={e => setProxyUser(e.target.value)} /></label>
+              <label className="field">{detailText("detail.proxyPassword")}<input type="password" autoComplete="off"
+                value={proxyPassword} disabled={busy || clearProxyAuth} onChange={e => setProxyPassword(e.target.value)} /></label>
+            </div>
+            {proxyHasAuth && <label className="taskProxyClear"><input type="checkbox" checked={clearProxyAuth} disabled={busy}
+              onChange={e => setClearProxyAuth(e.target.checked)} />{detailText("detail.clearTaskProxyAuth")}</label>}
+            <TaskProxyTest key={t.id} id={t.id} draft={proxyDraft} disabled={busy} />
+          </div>}
+          <div className="tools">
+            <button type="button" disabled={busy} onClick={() => void saveAdvanced(false)}>{detailText("detail.saveAdvanced")}</button>
+            <button type="button" disabled={busy} onClick={() => void saveAdvanced(true)}><ArrowUpToLine />{detailText("detail.pinToQueueTop")}</button>
+          </div>
+        </details>}
+
+        {canRename && <details><summary><Pencil size={15} aria-hidden="true" />{detailText("detail.rename")}</summary>
+          <label className="field">{detailText("detail.newFilename")}<input value={renameText} onChange={e => setRenameText(e.target.value)} placeholder={detailText("detail.newFilenameHint")} /></label>
+          <div className="tools"><button type="button" disabled={busy || !renameText.trim() || renameText.trim() === taskName(t)}
+            onClick={() => act("task_rename", { file_name: renameText.trim(), new_filename: renameText.trim() }, detailText("detail.filenameSaved"))}>{detailText("detail.saveFilename")}</button></div>
+        </details>}
+
+        {canRefreshUrl && !isFailedStatus && <TaskRefreshSection key={`refresh:${t.id}`} autoOpen={false}
+          taskId={t.id} originalUrl={t.url}
+          busy={busy} working={working} url={refreshUrl} onUrlChange={setRefreshUrl} onSubmit={submitRefreshUrl}
+          onError={setError} onNotice={setNotice} />}
+
+        {canRefreshUrl && <TaskPrecheckSection key={`precheck:${t.id}:${t.url}`} id={t.id} disabled={busy || working} />}
+
+        {canEditCompletion && <TaskCompletionSection key={`completion:${t.id}`} id={t.id} busy={busy}
+          onSave={action => act("task_completion_action_set", { action }, detailText("detail.completionSaved"))} />}
+
+        {!done && !bt && !telegramImport && <TaskRetrySection key={`retry:${t.id}`} policy={t.retry_policy_override} busy={busy}
+          onSave={policy => act("task_update_advanced", { retry_policy: policy }, policy ? detailText("detail.retrySaved") : detailText("detail.retryReset"))} />}
+
+        {templateHost && <TaskTemplateSection key={`template:${t.id}:${templateHost}`} host={templateHost} task={t} busy={busy}
+          onSave={name => act("domain_template_from_task", { name }, detailText("detail.domainTemplateSaved"))} />}
+
+        {hasRespMeta && <details><summary><Info size={15} aria-hidden="true" />{detailText("detail.responseMetadata")}</summary>
+          <dl className="facts metaFacts">
+            {t.response_status != null && <div><dt>{detailText("detail.httpStatus")}</dt><dd className="num">{t.response_status}</dd></div>}
+            {t.content_type && <div><dt>Content-Type</dt><dd className="hash">{t.content_type}</dd></div>}
+            {t.etag && <div><dt>ETag</dt><dd className="hash">{t.etag}</dd></div>}
+            {t.accepts_ranges != null && <div><dt>{detailText("detail.resumeSupport")}</dt><dd>{t.accepts_ranges ? detailText("detail.rangeSupported") : detailText("detail.noSegments")}</dd></div>}
+            {t.destination && <div><dt>{detailText("detail.destination")}</dt><dd className="hash">{t.destination}</dd></div>}
+            {t.collision_policy && <div><dt>{detailText("detail.collisionPolicy")}</dt><dd>{Object.prototype.hasOwnProperty.call(COLLISION_LABELS, t.collision_policy) ? detailText(COLLISION_LABELS[t.collision_policy]) : t.collision_policy}</dd></div>}
+          </dl>
+        </details>}
+
+        {canRedownloadCompletedTask(t) && <details><summary><MoreHorizontal size={15} aria-hidden="true" />{detailText("detail.moreActions")}</summary>
+          <button disabled={busy} onClick={() => setRestart(true)}>{detailText("detail.redownload")}</button></details>}
+      </div>}
     </div>}
 
-    {done && bt && (selectedFiles.length > 0 ? <label className="field">{detailText("detail.chooseDownloaded")}<select aria-label={detailText("detail.chooseDownloaded")} value={chosenFile?.path ?? ""} onChange={e => setChosen(e.target.value)}>
-      {selectedFiles.length > 1 && <option value="" disabled>{detailText("detail.chooseFile")}</option>}
-      {selectedFiles.map(f => <option key={f.index} value={f.path}>{f.path}</option>)}</select></label>
+    {done && bt && (selectedFiles.length > 0 ? <label className="field">{detailText("detail.chooseDownloaded")}<CustomSelect
+      ariaLabel={detailText("detail.chooseDownloaded")}
+      value={chosenFile?.path ?? ""}
+      onChange={next => setChosen(String(next))}
+      options={[
+        ...(selectedFiles.length > 1 ? [{ value: "", label: detailText("detail.chooseFile"), disabled: true }] : []),
+        ...selectedFiles.map(f => ({ value: f.path, label: f.path })),
+      ]}
+    /></label>
       : btFileReading.failed ? <div className="tools wrap">
         <small role="status">{btFileText("failed")}</small>
         <button type="button" disabled={busy} onClick={btFileReading.refresh}>{btFileText("retry")}</button>

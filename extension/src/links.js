@@ -72,17 +72,35 @@ export function isXMirrorPostUrl(value) {
   }
 }
 
-/// 将 X 第三方预览镜像帖子链接归一化为标准 `https://x.com/...`，其余链接原样返回。
+/// 将 X 第三方预览镜像帖子链接与 B 站移动端/多语言视频链接归一化，其余链接原样返回。
 export function normalizeMediaPageUrl(value) {
   const raw = String(value || "").trim();
-  if (!isXMirrorPostUrl(raw)) return raw;
+  if (isXMirrorPostUrl(raw)) {
+    try {
+      const parsed = new URL(raw);
+      const normalizedPath = parsed.pathname
+        .replace(/\/statuses\/(\d{1,20})/, "/status/$1")
+        .replace(/(\/status\/\d{1,20}(?:\/(?:video|photo)\/\d+)?)\/[a-z]{2}\/?$/, "$1");
+      return `https://x.com${normalizedPath}${parsed.search}`;
+    } catch {
+      return raw;
+    }
+  }
   try {
     const parsed = new URL(raw);
-    const normalizedPath = parsed.pathname.replace(/\/statuses\/(\d{1,20})/, "/status/$1");
-    return `https://x.com${normalizedPath}${parsed.search}`;
-  } catch {
-    return raw;
-  }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      ["http:", "https:"].includes(parsed.protocol)
+      && !parsed.username && !parsed.password && !parsed.port
+      && (host === "m.bilibili.com" || host === "www.bilibili.com" || host === "bilibili.com")
+    ) {
+      const match = /^\/(?:zh-(?:Hans|Hant)\/)?video\/(BV[0-9A-Za-z]{10}|av\d+)\/?$/.exec(parsed.pathname);
+      if (match && (host === "m.bilibili.com" || parsed.pathname.startsWith("/zh-"))) {
+        return `https://www.bilibili.com/video/${match[1]}${parsed.search}`;
+      }
+    }
+  } catch {}
+  return raw;
 }
 
 // 剥离句尾标点：ASCII 与中文全角（。，、；：！？）都常见于正文粘贴。

@@ -57,6 +57,8 @@ final class AppUpdater {
     private static final SiteDef[] SITES = new SiteDef[]{
             new SiteDef("douyin", "抖音", "media", "douyin.com", "https://www.douyin.com/",
                     "https://www.douyin.com", "https://live.douyin.com"),
+            new SiteDef("tiktok", "TikTok", "media", "tiktok.com", "https://www.tiktok.com/login",
+                    "https://www.tiktok.com", "https://m.tiktok.com"),
             new SiteDef("x", "X / Twitter", "media", "x.com", "https://x.com/i/flow/login",
                     "https://x.com", "https://twitter.com"),
             new SiteDef("bilibili", "B站", "media", "bilibili.com", "https://m.bilibili.com/",
@@ -74,11 +76,13 @@ final class AppUpdater {
             new SiteDef("baidupan", "百度网盘", "drive", "pan.baidu.com", "https://pan.baidu.com/",
                     "https://pan.baidu.com", "https://passport.baidu.com"),
             new SiteDef("quark", "夸克网盘", "drive", "pan.quark.cn", "https://pan.quark.cn/",
-                    "https://pan.quark.cn", "https://drive-pc.quark.cn"),
+                    "https://pan.quark.cn", "https://drive.quark.cn", "https://drive-pc.quark.cn"),
             new SiteDef("pan123", "123云盘", "drive", "123pan.com", "https://www.123684.com/",
-                    "https://www.123684.com", "https://www.123pan.com"),
+                    "https://www.123684.com", "https://www.123pan.com", "https://www.123pan.cn"),
             new SiteDef("pikpak", "PikPak", "drive", "mypikpak.com", "https://mypikpak.com/",
                     "https://mypikpak.com", "https://api-drive.mypikpak.com"),
+            new SiteDef("lanzou", "蓝奏云", "drive", "lanzoux.com", "https://up.woozooo.com/",
+                    "https://up.woozooo.com", "https://www.lanzoux.com", "https://www.lanzoui.com"),
     };
 
     private AppUpdater() {}
@@ -155,6 +159,15 @@ final class AppUpdater {
                 "total_downloaded_bytes", downloaded);
     }
 
+    private static volatile String verifiedApkCanonicalPath;
+
+    static void rememberVerifiedApk(String rawPath) {
+        if (rawPath == null || rawPath.trim().isEmpty()) return;
+        try {
+            verifiedApkCanonicalPath = new File(rawPath.trim()).getCanonicalPath();
+        } catch (IOException ignored) {}
+    }
+
     static JSONObject installApk(MainActivity activity, String rawPath) throws Exception {
         if (rawPath == null || rawPath.trim().isEmpty()) throw new IOException("缺少安装包路径");
         File updatesRoot = new File(DownloadProvider.directory(activity), "updates").getCanonicalFile();
@@ -164,8 +177,12 @@ final class AppUpdater {
         }
         File canonical = rawFile.getCanonicalFile();
         String prefix = updatesRoot.getPath() + File.separator;
+        String lowerName = canonical.getName().toLowerCase(Locale.ROOT);
+        boolean matchesVerified = verifiedApkCanonicalPath != null
+                && verifiedApkCanonicalPath.equals(canonical.getPath());
         if (!canonical.getPath().startsWith(prefix)
-                || !canonical.getName().toLowerCase(Locale.ROOT).endsWith(".apk")
+                || !lowerName.endsWith(".apk")
+                || (!matchesVerified && !lowerName.startsWith("maobu-fetch-"))
                 || canonical.length() <= 0) {
             throw new IOException("仅允许安装经校验的猫步下载器更新 APK");
         }
@@ -173,7 +190,13 @@ final class AppUpdater {
             Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + activity.getPackageName()))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.runOnUiThread(() -> activity.startActivity(perm));
+            if (perm.resolveActivity(activity.getPackageManager()) == null) {
+                throw new IOException("无法打开系统安装未知应用设置，请手动前往系统设置开启");
+            }
+            activity.runOnUiThread(() -> {
+                try { activity.startActivity(perm); }
+                catch (RuntimeException e) { activity.documentNotice("无法打开系统安装权限设置页面"); }
+            });
             return NativeEngine.args("started", false, "launched", false, "needs_permission", true,
                     "message", "请先在系统设置中允许猫步下载器安装未知应用，返回后再次点击安装");
         }
@@ -181,7 +204,13 @@ final class AppUpdater {
         Intent install = new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(contentUri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        activity.runOnUiThread(() -> activity.startActivity(install));
+        if (install.resolveActivity(activity.getPackageManager()) == null) {
+            throw new IOException("未检测到系统应用安装器，请前往下载目录手动安装 APK");
+        }
+        activity.runOnUiThread(() -> {
+            try { activity.startActivity(install); }
+            catch (RuntimeException e) { activity.documentNotice("无法调起系统安装器，请稍后重试"); }
+        });
         return NativeEngine.args("started", true, "launched", true, "needs_permission", false);
     }
 
@@ -193,7 +222,13 @@ final class AppUpdater {
         }
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        activity.runOnUiThread(() -> activity.startActivity(intent));
+        if (intent.resolveActivity(activity.getPackageManager()) == null) {
+            throw new IOException("未找到可用的系统浏览器打开该链接");
+        }
+        activity.runOnUiThread(() -> {
+            try { activity.startActivity(intent); }
+            catch (RuntimeException e) { activity.documentNotice("无法打开系统浏览器"); }
+        });
         return true;
     }
 
@@ -260,21 +295,55 @@ final class AppUpdater {
 
     private static final String[][] DOMAIN_ALIASES = new String[][]{
             {"twitter.com", "x"},
+            {"tiktok.com", "tiktok"},
+            {"vm.tiktok.com", "tiktok"},
+            {"vt.tiktok.com", "tiktok"},
             {"rednote.com", "xiaohongshu"},
             {"redbook.com", "xiaohongshu"},
+            {"xhslink.com", "xiaohongshu"},
+            {"xhslink.cn", "xiaohongshu"},
             {"123684.com", "pan123"},
+            {"123685.com", "pan123"},
+            {"123865.com", "pan123"},
+            {"123912.com", "pan123"},
+            {"123952.com", "pan123"},
+            {"123592.com", "pan123"},
             {"123pan.cn", "pan123"},
             {"iesdouyin.com", "douyin"},
+            {"douyinliving.com", "douyin"},
+            {"amemv.com", "douyin"},
             {"weibo.cn", "weibo"},
             {"baidu.com", "baidupan"},
             {"quark.cn", "quark"},
             {"bilibili.com", "bilibili"},
+            {"b23.tv", "bilibili"},
+            {"bili2233.cn", "bilibili"},
             {"youtube.com", "youtube"},
             {"youtu.be", "youtube"},
             {"kuaishou.com", "kuaishou"},
+            {"gifshow.com", "kuaishou"},
+            {"kwai.com", "kuaishou"},
+            {"chenzhongtech.com", "kuaishou"},
             {"ixigua.com", "xigua"},
             {"mypikpak.com", "pikpak"},
+            {"mypikpak.net", "pikpak"},
+            {"pikpak.me", "pikpak"},
             {"pikpakdrive.com", "pikpak"},
+            {"lanzou.com", "lanzou"},
+            {"lanzoux.com", "lanzou"},
+            {"lanzoui.com", "lanzou"},
+            {"lanzouy.com", "lanzou"},
+            {"lanzouv.com", "lanzou"},
+            {"lanzoup.com", "lanzou"},
+            {"lanzouq.com", "lanzou"},
+            {"lanzouw.com", "lanzou"},
+            {"lanzoul.com", "lanzou"},
+            {"lanzouo.com", "lanzou"},
+            {"lanzoum.com", "lanzou"},
+            {"lanzoun.com", "lanzou"},
+            {"ilanzou.com", "lanzou"},
+            {"ilanzou.cn", "lanzou"},
+            {"woozooo.com", "lanzou"},
     };
 
     /**
@@ -350,6 +419,18 @@ final class AppUpdater {
 
     private static boolean applySiteCookies(CookieManager cookies, SiteDef site, String rawCookie) {
         String baseDomain = cookieDomainForHost(site.host);
+        String trimmed = rawCookie.trim();
+        if ("pan123".equals(site.id) && !trimmed.isEmpty()
+                && (!trimmed.contains("=") || trimmed.startsWith("Bearer ") || trimmed.startsWith("bearer "))) {
+            String tok = trimmed.replaceFirst("(?i)^Bearer\\s+", "").trim();
+            if (!tok.isEmpty() && !hasControlChars(tok) && tok.indexOf(';') < 0) {
+                for (String cookieUrl : site.cookieUrls) {
+                    cookies.setCookie(cookieUrl, "token=" + tok + "; Path=/; Secure");
+                }
+                return true;
+            }
+            return false;
+        }
         boolean wrote = false;
         for (String part : rawCookie.split(";")) {
             if (hasControlChars(part)) continue;
@@ -403,6 +484,14 @@ final class AppUpdater {
             if (baseHost != null && !baseHost.isEmpty()) {
                 cookies.setCookie(url, expired + "; Domain=" + baseHost);
                 cookies.setCookie(url, expired + "; Domain=." + baseHost);
+                int firstDot = baseHost.indexOf('.');
+                if (firstDot > 0) {
+                    String parent = baseHost.substring(firstDot + 1);
+                    if (parent.indexOf('.') > 0) {
+                        cookies.setCookie(url, expired + "; Domain=" + parent);
+                        cookies.setCookie(url, expired + "; Domain=." + parent);
+                    }
+                }
             }
         }
     }

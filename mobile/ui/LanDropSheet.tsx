@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDownToLine, CheckCircle2, ClipboardPaste, History, KeyRound, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck, X,
+  ArrowDownToLine, ClipboardPaste, History, KeyRound, Laptop, LoaderCircle, ScanLine, Send, ShieldCheck, X,
 } from "lucide-react";
 import {
   call, message,
@@ -101,12 +101,14 @@ export function LanDropSheet({
   onPullLinks,
   onSessionsSynced,
   close,
+  backRef,
 }: {
   initialUri?: string;
   initialSendText?: string;
   onPullLinks: (pulled: string[], device: string) => void;
   onSessionsSynced?: (summary: LanDropSyncedSessions) => void;
   close: () => void;
+  backRef?: { current: (() => boolean) | null };
 }) {
   const t = useWorkspaceText();
   const isEn = useMobileLocale() === "en";
@@ -316,16 +318,37 @@ export function LanDropSheet({
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => {
+      if (!busy && !scanning) close();
+      return true;
+    };
+    return () => { backRef.current = null; };
+  }, [backRef, busy, scanning, close]);
+
   return (
     <Sheet
       variant="dialog"
       title={t("lan.title")}
       className="lanDropDialog"
+      dismissible={!busy && !scanning}
       close={() => { if (!busy && !scanning) close(); }}
     >
       <div className="lanConnBlock">
+        {targetReady && (
+          <div className="lanConnectedBanner" role="status">
+            <span className="lanLiveDot" aria-hidden="true" />
+            <span>{t("lan.connectedBadge", { addr: addr.trim() })}</span>
+          </div>
+        )}
         <div className="lanScanActions">
-          <button type="button" className="primary" disabled={busy || scanning} onClick={() => void scanQrCode()}>
+          <button
+            type="button"
+            className={targetReady ? "lanScanBtn isSecondary" : "primary lanScanBtn"}
+            disabled={busy || scanning}
+            onClick={() => void scanQrCode()}
+          >
             {scanning ? <LoaderCircle className="spin" /> : <ScanLine />}
             <span>{scanning ? t("lan.scanning") : t("lan.scanQr")}</span>
           </button>
@@ -362,12 +385,6 @@ export function LanDropSheet({
             >
               <X size={14} aria-hidden="true" />
             </button>
-          </div>
-        )}
-        {targetReady && (
-          <div className="lanConnectedBanner" role="status">
-            <CheckCircle2 size={14} aria-hidden="true" />
-            <span>{t("lan.connectedBadge", { addr: addr.trim() })}</span>
           </div>
         )}
         <div className="lanFields">
@@ -407,7 +424,7 @@ export function LanDropSheet({
       />
 
       {tab === "receive" ? (
-        <div className="lanTabPanel">
+        <div key="receive" className="lanTabPanel mbFadeLift">
           <button
             type="button"
             className="primary full"
@@ -434,7 +451,7 @@ export function LanDropSheet({
           )}
         </div>
       ) : (
-        <div className="lanTabPanel">
+        <div key="send" className="lanTabPanel mbFadeLift">
           <div className="field">
             <div className="lanSendHead">
               <label htmlFor="lan-send-textarea">{t("lan.outgoingLinks")}</label>

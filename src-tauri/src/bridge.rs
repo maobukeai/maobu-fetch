@@ -385,16 +385,10 @@ async fn task_action(
 
 /// 打开任务目标文件（SubTask 13.2 辅助函数）。
 ///
-/// 与 `lib.rs::task_open_file` 行为一致：通过 `open::that` 调用系统默认程序。
-/// 错误统一返回 `String`，由调用方包装为 `ActionResponse.error`。
+/// 复用 `task_file_actions::open_completed_task`，确保已完成状态、安全路径、
+/// 符号链接检查以及 BT 多文件目录解析一致生效。
 async fn open_file_for_task(state: &BridgeState, id: &str) -> Result<(), String> {
-    let task = match state.manager.store.get_task(id).await {
-        Ok(Some(task)) => task,
-        Ok(None) => return Err("任务不存在".into()),
-        Err(error) => return Err(error),
-    };
-    open::that(std::path::PathBuf::from(task.destination).join(task.file_name))
-        .map_err(|e| e.to_string())
+    crate::task_file_actions::open_completed_task(&state.manager, id, false, || Ok(())).await
 }
 /// `POST /v1/focus`。
 ///

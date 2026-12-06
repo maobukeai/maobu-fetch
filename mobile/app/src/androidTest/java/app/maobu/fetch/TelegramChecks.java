@@ -108,9 +108,11 @@ final class TelegramChecks {
         report.putString("attachment_kinds",String.join(",",kinds));
         if (standard) {
             JSONObject document = scan(new JSONArray().put(DOCUMENT)).getJSONArray("posts").getJSONObject(0);
+            String docError = document.optString("error");
             EngineSmokeRunner.check(document.getJSONArray("attachments").length() == 0
-                    && DOCUMENT.equals(document.optString("official_url")) && document.optString("error").contains("文件名"),
-                    "只公开文件名的 Telegram 文档未保留官方入口");
+                    && DOCUMENT.equals(document.optString("official_url"))
+                    && (docError.contains("tdlib.zip") || docError.contains("文件名")),
+                    "只公开文件名的 Telegram 文档未保留官方入口：" + docError);
             report.putBoolean("document_official_handoff",true);
         }
         String scope = options.getString("scope_url", standard ? "https://t.me/TelegramTips/314" : "");
@@ -159,10 +161,17 @@ final class TelegramChecks {
 
     private static void verifyLinks() {
         for (String link : new String[]{SAMPLE,"https://t.me/s/TelegramTips/298","https://telegram.me/TelegramTips/298",
+                "http://t.me/TelegramTips/298","t.me/TelegramTips/298",
                 "https://telegram.dog/PublicGroup/3/10?thread=3&t=5",PRIVATE_FORUM,COMMENT}) {
             EngineSmokeRunner.check(TelegramPosts.isMessage(link), "Telegram 消息链接未识别：" + link);
         }
-        for (String link : new String[]{"https://t.me/TelegramTips","https://t.me/+notAMessage","http://t.me/TelegramTips/298",
+        EngineSmokeRunner.check("tg://resolve?domain=TelegramTips&post=298".equals(
+                TelegramPosts.tgSchemeIntent(SAMPLE).getDataString()), "公开消息 tg:// 深链构造异常");
+        EngineSmokeRunner.check("tg://privatepost?channel=123456&thread=7&post=9&t=5".equals(
+                TelegramPosts.tgSchemeIntent(PRIVATE_FORUM).getDataString()), "私有话题 tg:// 深链构造异常");
+        EngineSmokeRunner.check("tg://resolve?domain=TelegramTips".equals(
+                TelegramPosts.tgSchemeIntent("https://t.me/TelegramTips").getDataString()), "频道主页 tg:// 深链构造异常");
+        for (String link : new String[]{"https://t.me/TelegramTips","https://t.me/+notAMessage",
                 "https://t.me:444/TelegramTips/298","https://name@t.me/TelegramTips/298","https://t.me/login/2478",
                 "https://t.me.example.org/TelegramTips/298","https://t.me/TelegramTips/298%2F9",
                 "https://t.me/TelegramTips/2147483648","https://t.me/c/9223372036854775808/1"}) {

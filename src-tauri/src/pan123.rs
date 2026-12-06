@@ -52,7 +52,8 @@ pub fn parse_pan123_url(raw: &str) -> Option<ParsedPan123Url> {
 
     let mut pass_code = None;
     for (k, v) in parsed.query_pairs() {
-        if k == "pwd" || k == "p" || k == "passcode" || k == "SharePwd" {
+        let lower = k.to_ascii_lowercase();
+        if matches!(lower.as_str(), "pwd" | "p" | "passcode" | "pass_code" | "sharepwd" | "code") {
             let trimmed = v.trim();
             if !trimmed.is_empty() {
                 pass_code = Some(trimmed.to_string());

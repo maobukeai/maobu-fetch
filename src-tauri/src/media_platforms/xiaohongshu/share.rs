@@ -23,6 +23,8 @@ pub(super) fn official(url: &Url) -> bool {
                     | "www.xiaohongshu.com"
                     | "rednote.com"
                     | "www.rednote.com"
+                    | "redbook.com"
+                    | "www.redbook.com"
                     | "xhslink.com"
                     | "www.xhslink.com"
                     | "xhslink.cn"

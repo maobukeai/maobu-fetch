@@ -558,6 +558,15 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         });
     }
 
+    /** Synchronous teardown called from MainActivity.onDestroy() before WebView destruction. */
+    void releaseImmediate() {
+        loadTicket.incrementAndGet();
+        main.removeCallbacksAndMessages(null);
+        ++generation;
+        pendingReply = -1;
+        cleanupMedia(false);
+    }
+
     JSONObject stateSnapshot() {
         if (!seek.pending() && !waitingForFrame && !pausedFrame.isVisible()) refreshPosition();
         try {

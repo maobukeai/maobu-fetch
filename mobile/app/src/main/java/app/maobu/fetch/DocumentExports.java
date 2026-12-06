@@ -205,7 +205,8 @@ final class DocumentExports {
             done.put(MediaStore.Downloads.IS_PENDING, 0);
             if (cr.update(item, done, null, null) != 1) throw new IOException("无法发布已另存的文件");
         } catch (Exception e) { cr.delete(item, null, null); throw e; }
-        return relPath + finalName;
+        String actualName = queryDisplayName(context, item, finalName);
+        return relPath + actualName;
     }
 
     static String copyToSafTree(Context context, Uri treeUri, String label, String sub, File src, String name, String collision) throws Exception {
@@ -227,8 +228,9 @@ final class DocumentExports {
         if (created == null) throw new IOException("无法在目标目录创建文件");
         try { copyStream(src, cr.openOutputStream(created, "wt")); }
         catch (Exception e) { try { DocumentsContract.deleteDocument(cr, created); } catch (Exception ignored) {} throw e; }
-        scanExportedMedia(context, created, finalName);
-        return formatSavedLocation(label, sub, finalName);
+        String actualName = queryDisplayName(context, created, finalName);
+        scanExportedMedia(context, created, actualName);
+        return formatSavedLocation(label, sub, actualName);
     }
 
     private static String ensureSafSubdir(ContentResolver cr, Uri treeUri, String parentId, String sub) throws Exception {

@@ -1,5 +1,6 @@
 import { useSettingsText } from "../settings-text";
 import { useState } from "react";
+import { SearchCheck, Trash2 } from "lucide-react";
 import { call, message } from "../bridge";
 import { bytes } from "../model";
 
@@ -52,8 +53,8 @@ export function DownloadCacheSettings({ disabled, onNotify, onCleared, onReview 
 
   return <>
     <div className="tools">
-      <button type="button" disabled={unavailable} onClick={clearThumbnails}>{text("clearThumbnails")}</button>
-      <button type="button" disabled={unavailable || !!inspection?.review} onClick={inspect}>{text("inspectCache")}</button>
+      <button type="button" disabled={unavailable} onClick={clearThumbnails}><Trash2 size={13.5} aria-hidden="true" />{text("clearThumbnails")}</button>
+      <button type="button" disabled={unavailable || !!inspection?.review} onClick={inspect}><SearchCheck size={13.5} aria-hidden="true" />{text("inspectCache")}</button>
     </div>
     {inspection?.review && <div className="confirmStrip cacheReview" role="group" aria-label={text("confirmResidue")}>
       <span>{text("residueFound", { count: inspection.file_count, size: bytes(inspection.total_bytes) })}</span>

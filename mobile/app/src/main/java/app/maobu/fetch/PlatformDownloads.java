@@ -256,6 +256,10 @@ final class PlatformDownloads {
 
     private void verifyAtlas(String page,String request,Operation op,JSONObject capture,PlatformMedia.Callback callback) {
         if(operations.get(request)!=op || activity.isDestroyed()) return;
+        if(capture==null && (domain(page,"kwai.com") || domain(page,"gifshow.com"))) {
+            enhanced(page,request,op,callback);
+            return;
+        }
         if(capture==null || capture.optBoolean("access")) {
             callback.access(page,"快手未返回可下载媒体。请在官方原帖确认访问权限，或重新复制完整分享链接。");
             return;

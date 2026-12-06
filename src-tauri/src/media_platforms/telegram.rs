@@ -68,7 +68,8 @@ pub(crate) fn media(url: &Url) -> bool {
         });
     let file = url.path().strip_prefix("/file/");
     cdn.is_some_and(|value| {
-        (1..=3).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
+        let digits = value.strip_prefix('-').unwrap_or(value);
+        (1..=3).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
     }) && file.is_some_and(|value| {
         !value.is_empty()
             && value
@@ -142,7 +143,7 @@ fn strip_trailing_punctuation(raw: &str) -> &str {
     })
 }
 
-pub(super) fn normalize_official_url(input: &str) -> Option<Url> {
+pub(crate) fn normalize_official_url(input: &str) -> Option<Url> {
     let cleaned = strip_trailing_punctuation(input);
     if cleaned.is_empty() || cleaned.len() > 8192 {
         return None;
@@ -150,7 +151,25 @@ pub(super) fn normalize_official_url(input: &str) -> Option<Url> {
     if cleaned.starts_with("tg://") || cleaned.starts_with("TG://") {
         return normalize_tg_scheme(cleaned);
     }
-    let mut url = Url::parse(cleaned).ok()?;
+    let prefixed;
+    let candidate = if !cleaned.contains("://") {
+        let lower = cleaned.to_ascii_lowercase();
+        if lower.starts_with("t.me/")
+            || lower.starts_with("www.t.me/")
+            || lower.starts_with("telegram.me/")
+            || lower.starts_with("www.telegram.me/")
+            || lower.starts_with("telegram.dog/")
+            || lower.starts_with("www.telegram.dog/")
+        {
+            prefixed = format!("https://{cleaned}");
+            prefixed.as_str()
+        } else {
+            cleaned
+        }
+    } else {
+        cleaned
+    };
+    let mut url = Url::parse(candidate).ok()?;
     url.set_fragment(None);
     if !url.username().is_empty() || url.password().is_some() {
         return None;
@@ -300,7 +319,15 @@ pub(crate) async fn inspect(client: &Client, input: &str) -> Result<Option<Value
         .timeout(Duration::from_secs(12))
         .send()
         .await
-        .map_err(|_| NETWORK.to_owned())?;
+        .map_err(|err| {
+            tracing::warn!(
+                timeout = err.is_timeout(),
+                connect = err.is_connect(),
+                request = err.is_request(),
+                "telegram public widget inspect request failed"
+            );
+            NETWORK.to_owned()
+        })?;
     let code = response.status().as_u16();
     match code {
         200 => (),

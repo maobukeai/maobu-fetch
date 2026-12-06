@@ -27,6 +27,9 @@ const extDir = path.join(repoRoot, "extension", "src");
 const svgIconPath = path.join(repoRoot, "src-tauri", "icons", "app-icon.svg");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 与 src-tauri/tauri.conf.json (main) 及 src-tauri/src/lib.rs (media player) 默认窗口尺寸保持一致
+const DEFAULT_WINDOW = { width: 1024, height: 720 };
+const PLAYER_WINDOW = { width: 960, height: 580 };
 
 function resolveBrowserExecutable() {
   const candidates = [
@@ -84,7 +87,7 @@ async function waitAppReady(page, url) {
 }
 
 async function captureHeroWorkspace(browser, viteBase, theme, withDetails = true) {
-  const page = await openThemePage(browser, { width: 1280, height: 800, theme });
+  const page = await openThemePage(browser, { ...DEFAULT_WINDOW, theme });
   await waitAppReady(page, `${viteBase}/__readme-app.html?theme=${theme}`);
   await page.click(".task-row .name-cell");
   await sleep(250);
@@ -105,7 +108,7 @@ async function captureHeroWorkspace(browser, viteBase, theme, withDetails = true
 
 async function captureComposerAndFilter(browser, viteBase, theme) {
   // 1) 新建任务弹窗
-  const pModal = await openThemePage(browser, { width: 1080, height: 740, theme });
+  const pModal = await openThemePage(browser, { ...DEFAULT_WINDOW, theme });
   await waitAppReady(pModal, `${viteBase}/__readme-app.html?theme=${theme}`);
   await pModal.click(".action-btn-primary");
   await pModal.waitForSelector(".modal-layer .dialog", { timeout: 5000 });
@@ -120,7 +123,7 @@ async function captureComposerAndFilter(browser, viteBase, theme) {
   await pModal.close();
 
   // 2) 高级筛选 + 摘要栏
-  const pFilter = await openThemePage(browser, { width: 1080, height: 740, theme });
+  const pFilter = await openThemePage(browser, { ...DEFAULT_WINDOW, theme });
   await waitAppReady(pFilter, `${viteBase}/__readme-app.html?theme=${theme}`);
   await pFilter.click('button[title="高级筛选"]');
   await pFilter.waitForSelector(".advanced-filter-panel", { timeout: 5000 });
@@ -287,7 +290,7 @@ async function captureExtensionSuite(browser, extBase, theme) {
 
 async function capturePlayerAndViewer(browser, viteBase) {
   // 1) 影院播放器 + 播放列表抽屉 + 双语字幕
-  const pPlay = await openThemePage(browser, { width: 960, height: 620, theme: "dark" });
+  const pPlay = await openThemePage(browser, { ...PLAYER_WINDOW, theme: "dark" });
   await pPlay.goto(`${viteBase}/__readme-player.html`, { waitUntil: "networkidle0" });
   await pPlay.waitForSelector(".maobu-player-root");
   await sleep(600);
@@ -301,7 +304,7 @@ async function capturePlayerAndViewer(browser, viteBase) {
   await pPlay.close();
 
   // 2) 原生石墨灰看图器 + 信息抽屉 + 缩略图胶卷
-  const pView = await openThemePage(browser, { width: 960, height: 620, theme: "dark" });
+  const pView = await openThemePage(browser, { ...PLAYER_WINDOW, theme: "dark" });
   await pView.goto(`${viteBase}/__readme-viewer.html`, { waitUntil: "networkidle0" });
   await pView.waitForSelector(".maobu-viewer-image");
   await sleep(500);
@@ -347,7 +350,7 @@ async function captureFloatingAndCompletion(browser, viteBase, theme) {
 }
 
 async function captureSettingsSection(browser, viteBase, theme, sectionText) {
-  const page = await openThemePage(browser, { width: 1280, height: 800, theme });
+  const page = await openThemePage(browser, { ...DEFAULT_WINDOW, theme });
   await waitAppReady(page, `${viteBase}/__readme-app.html?theme=${theme}`);
   await page.click(".nav-settings");
   await page.waitForSelector(".settings-page", { timeout: 5000 });
@@ -414,8 +417,8 @@ export async function runReadmeScreenshots() {
       await composeFramedSingle(browser, {
         buffer: heroBuf,
         theme,
-        width: 1320,
-        height: 840,
+        width: DEFAULT_WINDOW.width + 40,
+        height: DEFAULT_WINDOW.height + 40,
         outPath: path.join(outputDir, `01_hero_workspace_${theme}.webp`),
       });
       console.log(`Generated 01_hero_workspace_${theme}.webp`);
@@ -429,7 +432,7 @@ export async function runReadmeScreenshots() {
         rightFlex: 1,
         theme,
         width: 1400,
-        height: 540,
+        height: 544,
         fit: "contain",
         outPath: path.join(outputDir, `02_composer_and_filter_${theme}.webp`),
       });
@@ -464,8 +467,8 @@ export async function runReadmeScreenshots() {
       await composeFramedSingle(browser, {
         buffer: dlSettingsBuf,
         theme,
-        width: 1320,
-        height: 840,
+        width: DEFAULT_WINDOW.width + 40,
+        height: DEFAULT_WINDOW.height + 40,
         outPath: path.join(outputDir, `06_settings_workbench_${theme}.webp`),
       });
       console.log(`Generated 06_settings_workbench_${theme}.webp`);
@@ -481,7 +484,7 @@ export async function runReadmeScreenshots() {
         rightFlex: 1,
         theme,
         width: 1400,
-        height: 520,
+        height: 544,
         fit: "contain",
         outPath: path.join(outputDir, `07_platform_matrix_${theme}.webp`),
       });
@@ -497,7 +500,7 @@ export async function runReadmeScreenshots() {
       rightFlex: 1,
       theme: "dark",
       width: 1400,
-      height: 520,
+      height: 480,
       fit: "contain",
       outPath: path.join(outputDir, "04_player_and_viewer.webp"),
     });

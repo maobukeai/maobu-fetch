@@ -2,7 +2,7 @@ import { signedFetch, signedGet, compatFetch, focusDesktop, PROBE_TIMEOUT_MS } f
 import { interceptBrowserDownload, evaluateDownload, skipUnpairedDownload, notifyThrottled, recoverStuckTakeovers, recordIgnoredDownload, takeoverRecordUrl, markPendingTakeover, releaseBrowserDownload } from "./interceptor.js";
 import { bridgeMediaTask } from "./media-selection.js";
 import { requestPageWithTrackingFallback } from "./rules.js";
-import { buildCookieHeader } from "./auth-download.js";
+import { buildCookieHeader, readQuarkCredentialJar } from "./auth-download.js";
 import { readTargetCookies } from "./cookie-context.js";
 import { validateLanDiskRequest } from "./landisk-security.js";
 import { createLanDiskApproval } from "./landisk-approval.js";
@@ -134,7 +134,8 @@ async function openResourceGrabberForTab(tab) {
     notify("本页暂无资源", "未在当前页面探测到音视频、图片或下载链接");
     return;
   }
-  const selectionUrl = chrome.runtime.getURL(`src/selection.html#${encodeURIComponent(JSON.stringify(items))}`);
+  const payload = { items, tabId: tab.id, pageUrl: tab.url || "" };
+  const selectionUrl = chrome.runtime.getURL(`src/selection.html#${encodeURIComponent(JSON.stringify(payload))}`);
   try {
     if (chrome.windows?.create) {
       await chrome.windows.create({
@@ -157,13 +158,16 @@ async function openResourceGrabberForTab(tab) {
 
 // 为已知媒体平台提供规范 Referer（避免防盗链 / 412 / 403）。
 const MEDIA_PROBE_REFERERS = [
-  [["bilibili.com", "b23.tv"], "https://www.bilibili.com/"],
-  [["xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com"], "https://www.xiaohongshu.com/"],
-  [["kuaishou.com", "gifshow.com", "kwai.com"], "https://www.kuaishou.com/"],
+  [["bilibili.com", "b23.tv", "bili2233.cn"], "https://www.bilibili.com/"],
+  [["xiaohongshu.com", "rednote.com", "redbook.com", "xhslink.com", "xhslink.cn"], "https://www.xiaohongshu.com/"],
+  [["kuaishou.com", "gifshow.com", "kwai.com", "chenzhongtech.com"], "https://www.kuaishou.com/"],
   [["ixigua.com"], "https://www.ixigua.com/"],
-  [["douyin.com", "iesdouyin.com"], "https://www.douyin.com/"],
-  [["weibo.com", "weibo.cn"], "https://weibo.com/"],
-  [["x.com", "twitter.com"], "https://x.com/"],
+  [["douyin.com", "iesdouyin.com", "douyinliving.com", "webcast.amemv.com"], "https://www.douyin.com/"],
+  [["tiktok.com"], "https://www.tiktok.com/"],
+  [["youtube.com", "youtu.be"], "https://www.youtube.com/"],
+  [["weibo.com", "weibo.cn", "t.cn"], "https://weibo.com/"],
+  [["x.com", "twitter.com", "t.co"], "https://x.com/"],
+  [["t.me", "telegram.me", "telegram.dog"], "https://t.me/"],
 ];
 
 export function mediaProbeReferer(url) {
@@ -217,7 +221,14 @@ async function sendPageMedia(url, title, tab) {
     return;
   }
 
-  await sendTask(probeUrl, task.fileName, { media: task.media });
+  const mediaHeaders = {};
+  if (pageCookie) mediaHeaders.Cookie = pageCookie;
+  if (referer) mediaHeaders.Referer = referer;
+  if (userAgent) mediaHeaders["User-Agent"] = userAgent;
+  await sendTask(probeUrl, task.fileName, {
+    media: task.media,
+    ...(Object.keys(mediaHeaders).length > 0 ? { headers: mediaHeaders } : {}),
+  });
 }
 
 /// 从媒体 URL 推导规范文件名（特别针对 ChatGPT 生成图片从 id 参数推导）。
@@ -444,10 +455,10 @@ if (typeof chrome !== "undefined" && chrome.downloads?.onDeterminingFilename?.ad
       determiningWaiters.delete(item.id);
       waiter(info);
     }
-    // 异步安全超时：最多挂起 15 秒，避免未处理下载被永久悬挂
+    // 异步安全超时：最多挂起 25 秒（必须大于 ask 浮层 20 秒确认超时，避免中途弹出原生另存为）
     const timer = setTimeout(() => {
       resolveDetermining(item.id);
-    }, 15_000);
+    }, 25_000);
     pendingDetermining.set(item.id, { suggest, timer });
     return true; // 告知 Chromium 异步处理，在此期间绝对不弹出“另存为”对话框！
   });
@@ -465,10 +476,30 @@ chrome.downloads.onCreated.addListener(async (item) => {
       settings.minSizeMb = Math.max(Number(settings.minSizeMb || 0), gateMinSize);
     }
   }
-  const evalResult = evaluateDownload(item, settings, chrome.runtime.id, swStartTime);
+  let evalItem = item;
+  let evalResult = evaluateDownload(evalItem, settings, chrome.runtime.id, swStartTime);
+  // 若因 onCreated 时文件名/体积尚未就绪而被 extension / size-unknown 拒绝，等待 onDeterminingFilename 补齐后再判定一次
+  if (
+    !evalResult.eligible
+    && (evalResult.reason === "extension" || evalResult.reason === "size-unknown")
+    && typeof chrome !== "undefined"
+    && chrome.downloads?.onDeterminingFilename?.addListener
+    && (!evalItem.filename || !(Number(evalItem.totalBytes) > 0))
+  ) {
+    const det = await waitForDetermining(item.id, 1200);
+    if (det) {
+      evalItem = {
+        ...evalItem,
+        filename: det.filename || evalItem.filename,
+        finalUrl: det.finalUrl || evalItem.finalUrl,
+        totalBytes: det.totalBytes > 0 ? det.totalBytes : evalItem.totalBytes,
+      };
+      evalResult = evaluateDownload(evalItem, settings, chrome.runtime.id, swStartTime);
+    }
+  }
   if (!evalResult.eligible) {
     resolveDetermining(item.id);
-    await recordIgnoredDownload(item, evalResult.reason);
+    await recordIgnoredDownload(evalItem, evalResult.reason);
     return;
   }
   // 配对预检：未配对时不进入浮层与接管流程，直接由浏览器下载。
@@ -657,7 +688,8 @@ export async function prepareSendTaskExtra(message, sender = {}, deps = {}) {
   const cookiesApi = deps.cookies ?? (typeof chrome !== "undefined" ? chrome?.cookies : undefined);
   const getTab = deps.getTab ?? ((id) => chrome.tabs?.get?.(id));
   let targetTab = sender?.tab || null;
-  if (!targetTab && Number.isInteger(message?.tabId) && message.tabId >= 0) {
+  const senderIsExtensionPage = Boolean(targetTab?.url && /^chrome-extension:|^moz-extension:/i.test(targetTab.url));
+  if ((!targetTab || senderIsExtensionPage) && Number.isInteger(message?.tabId) && message.tabId >= 0) {
     try { targetTab = await getTab(message.tabId); } catch {}
   }
 
@@ -1003,10 +1035,20 @@ function fingerprintCookieHeader(cookieHeader) {
   return `${cookieHeader.length}:${hash >>> 0}`;
 }
 
+const PAN123_HOST_RE = /(?:^|\.)(?:123pan\.(?:com|cn)|123(?:684|685|865|912|952|592)\.com)$/;
+
 function credentialSyncTargetUrl(baseDomain, pageUrl) {
   if (baseDomain === "pan.baidu.com") return "https://pan.baidu.com/";
   if (baseDomain === "pan.quark.cn") return "https://pan.quark.cn/";
-  if (baseDomain === "123pan.com") return "https://www.123pan.com/";
+  if (baseDomain === "123pan.com") {
+    try {
+      const parsed = new URL(pageUrl);
+      if (PAN123_HOST_RE.test(parsed.hostname.toLowerCase())) {
+        return `${parsed.origin}/`;
+      }
+    } catch {}
+    return "https://www.123pan.com/";
+  }
   return pageUrl;
 }
 
@@ -1050,7 +1092,23 @@ async function syncCookiesForDomain(domain, url, tab) {
     const { bridgeToken } = await chrome.storage.local.get("bridgeToken");
     if (!bridgeToken) return;
     const targetUrl = credentialSyncTargetUrl(domain, url);
-    const cookieHeader = buildCookieHeader(await readTargetCookies(chrome.cookies, targetUrl, { tab }));
+    let cookieHeader = "";
+    if (domain === "pan.quark.cn") {
+      cookieHeader = await readQuarkCredentialJar(chrome.cookies, tab).catch(() => "");
+      if (!cookieHeader) {
+        const [panCookies, driveCookies] = await Promise.all([
+          readTargetCookies(chrome.cookies, "https://pan.quark.cn/", { tab }),
+          readTargetCookies(chrome.cookies, "https://drive.quark.cn/", { tab }),
+        ]);
+        const merged = new Map();
+        for (const c of [...panCookies, ...driveCookies]) {
+          if (c?.name) merged.set(c.name, c);
+        }
+        cookieHeader = buildCookieHeader([...merged.values()]);
+      }
+    } else {
+      cookieHeader = buildCookieHeader(await readTargetCookies(chrome.cookies, targetUrl, { tab }));
+    }
     if (!isUsableSyncedCookies(domain, cookieHeader)) return;
     const fingerprint = fingerprintCookieHeader(cookieHeader);
     if (!await shouldSyncNow(domain, fingerprint)) return;

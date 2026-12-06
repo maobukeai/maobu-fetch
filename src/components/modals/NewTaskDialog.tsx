@@ -25,7 +25,7 @@ import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api";
 import { collectionFormatSelector, formatTrackDescription, selectInitialVideoFormat, selectOriginalFileFormat } from "../../media-format-selection";
 import {
-  isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isWeiboPublicMediaPage, isXiaohongshuMediaPage, sameOriginHeaders, xiaohongshuMediaReferer,
+  isBilibiliMediaPage, isDouyinMediaPage, isKuaishouMediaPage, isTikTokMediaPage, isWeiboPublicMediaPage, isWeiboVideoPage, isXiaohongshuMediaPage, isXiguaMediaPage, sameOriginHeaders, xiaohongshuMediaReferer,
   telegramMessageLink, telegramScopeUrl,
 } from "../../media-page-url";
 import { telegramInput } from "../../telegram-downloads";
@@ -168,6 +168,15 @@ export function NewTaskDialog({
   });
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitLockRef = useRef(false);
+  const prevDefaultUrlRef = useRef(defaultUrl || "");
+  useEffect(() => {
+    const incoming = (defaultUrl || "").trim();
+    if (!incoming || incoming === prevDefaultUrlRef.current || defaultTorrent) return;
+    prevDefaultUrlRef.current = incoming;
+    const parsedCurl = parseCurlCommand(incoming);
+    setUrls(parsedCurl ? parsedCurl.url : incoming);
+  }, [defaultUrl, defaultTorrent]);
   const [error, setError] = useState<string>();
   const [btStartPaused, setBtStartPaused] = useState(false);
   const [btStreaming, setBtStreaming] = useState(false);
@@ -1024,6 +1033,7 @@ export function NewTaskDialog({
     overrideFileName?: string,
     ignoreDiskSpace = false
   ) => {
+    if (busy || submitLockRef.current) return;
     if (telegram) return telegramWork(submitTelegram);
     if (enterpriseBaiduPage) {
       try {
@@ -1043,23 +1053,29 @@ export function NewTaskDialog({
       return;
     }
     if (!media && singleUrl && (postId || isXSpacePage(singleUrl) || isXShortLink(singleUrl))) {
-      let targetPost = postId;
-      let targetSpace = isXSpacePage(singleUrl, normalizedUrlPreview);
-      if (!targetPost && !targetSpace && !normalizedUrlPreview) {
-        const resolved = await api.mediaNormalizeUrl(singleUrl).catch(() => null);
-        if (sourceRef.current !== singleUrl) return;
-        targetPost = xPostId(singleUrl, resolved);
-        targetSpace = isXSpacePage(singleUrl, resolved);
-        if (resolved) setNormalizedUrlPreview(resolved);
-      }
-      if (targetPost || targetSpace) {
-        await probe();
-        return;
+      submitLockRef.current = true;
+      try {
+        let targetPost = postId;
+        let targetSpace = isXSpacePage(singleUrl, normalizedUrlPreview);
+        if (!targetPost && !targetSpace && !normalizedUrlPreview) {
+          const resolved = await api.mediaNormalizeUrl(singleUrl).catch(() => null);
+          if (sourceRef.current !== singleUrl) return;
+          targetPost = xPostId(singleUrl, resolved);
+          targetSpace = isXSpacePage(singleUrl, resolved);
+          if (resolved) setNormalizedUrlPreview(resolved);
+        }
+        if (targetPost || targetSpace) {
+          await probe();
+          return;
+        }
+      } finally {
+        submitLockRef.current = false;
       }
     }
     if (!media && lines.some(line =>
       isBilibiliMediaPage(line) || isDouyinMediaPage(line) || isKuaishouMediaPage(line)
-        || isWeiboPublicMediaPage(line) || isXiaohongshuMediaPage(line)
+        || isTikTokMediaPage(line) || isWeiboPublicMediaPage(line) || isWeiboVideoPage(line)
+        || isXiaohongshuMediaPage(line) || isXiguaMediaPage(line)
     )) {
       if (lines.length !== 1) {
         setError("请逐条添加作品链接，方便选择画质、分集或图片");
@@ -1566,6 +1582,7 @@ export function NewTaskDialog({
             const { url: directUrl, headers: directHeaders } = await api.lanzouResolveFile({
               share_url: fileItem.url || lines[0].trim(),
               file_id: fileItem.id,
+              pass_code: lanzou.listingPassword || undefined,
             });
             const itemFileName =
               selectedFiles.length === 1 && (userEditedFileName.current || overrideFileName !== undefined) && activeFileName
@@ -1786,6 +1803,7 @@ ${String(cause)}`);
   };
 
   const handleRenameAndSubmit = async () => {
+    if (busy || submitLockRef.current) return;
     const next = suffixedFileName(fileName || precheck?.file_name || "");
     setFileName(next);
     userEditedFileName.current = true;

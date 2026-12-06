@@ -21,8 +21,8 @@ public final class XDirect implements PlatformMedia.Cancel {
     private static final Pattern X_HOST=Pattern.compile(
             "(?i)(?:(?:www|mobile|m)\\.)?(?:x|twitter)\\.com");
     private static final Pattern MIRROR_HOST=Pattern.compile(
-            "(?i)(?:(?:www|mobile|m|d|g|c)\\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\\.com");
-    private static final Pattern STATUS=Pattern.compile("^/([A-Za-z0-9_]{1,20}|i/web)/status(?:es)?/([0-9]{1,24})(?:/.*)?$");
+            "(?i)(?:(?:www|mobile|m|d|dl|g|c)\\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\\.com");
+    private static final Pattern STATUS=Pattern.compile("^/([A-Za-z0-9_]{1,30}|i/web)/status(?:es)?/([0-9]{1,24})(?:/.*)?$");
     private static final Pattern SPACE=Pattern.compile("^/i/spaces/([A-Za-z0-9]{13,64})(?:/peek)?/?$");
     private static final Pattern META=Pattern.compile("(?i)<meta\\s+[^>]{1,2048}>");
     private static final Pattern REFRESH=Pattern.compile("(?i)\\shttp-equiv\\s*=\\s*[\"']?refresh(?:[\"']|\\s|>)");

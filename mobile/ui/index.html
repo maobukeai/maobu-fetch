@@ -1,6 +1,169 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-<title>猫步下载器</title></head><body><div id="root"><p>正在打开猫步下载器…</p><small>若长时间停留在此页，请更新手机的 Android 系统 WebView 后重新打开。</small></div><script type="module" src="./main.tsx"></script></body></html>
+<title>猫步下载器</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #f6f8fc; }
+  #bootSplash {
+    --bs-bg: #f6f8fc;
+    --bs-plate: #fbfbfd;
+    --bs-plate-stroke: #d4d6dc;
+    --bs-cat: #1d1d1f;
+    --bs-ink: #f5f5f7;
+    --bs-title: #151c28;
+    --bs-sub: #64748b;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--bs-bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    pointer-events: none;
+    will-change: opacity, transform;
+    transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #bootSplash.isLeaving {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  .bsIconWrap {
+    width: 78px;
+    height: 78px;
+    border-radius: 20px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+    animation: bsPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .bsIconWrap svg { display: block; width: 100%; height: 100%; }
+  .bsPlate { fill: var(--bs-plate); stroke: var(--bs-plate-stroke); stroke-width: 10; }
+  .bsCat { fill: var(--bs-cat); }
+  .bsArrow {
+    fill: none;
+    stroke: var(--bs-ink);
+    stroke-width: 60;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    animation: bsArrowDrop 360ms cubic-bezier(0.32, 0.96, 0.36, 1.08) 100ms both;
+  }
+  .bsBar {
+    fill: none;
+    stroke: #0a84ff;
+    stroke-width: 60;
+    stroke-linecap: round;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: bsBarBounce 280ms cubic-bezier(0.22, 1, 0.36, 1) 320ms both;
+  }
+  .bsEye {
+    fill: var(--bs-ink);
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: bsBlink 210ms ease 370ms both;
+  }
+  .bsWordmark {
+    margin-top: 16px;
+    display: grid;
+    gap: 3px;
+    text-align: center;
+    animation: bsRise 300ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+  }
+  .bsWordmark strong {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--bs-title);
+  }
+  .bsWordmark small {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--bs-sub);
+  }
+  .bsFallback {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: max(28px, env(safe-area-inset-bottom, 0px));
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--bs-sub);
+    opacity: 0;
+    animation: bsFallbackIn 300ms ease 4.5s both;
+  }
+  @keyframes bsPopIn {
+    from { opacity: 0; transform: scale(0.86) translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes bsArrowDrop {
+    0% { opacity: 0; transform: translateY(-110px); }
+    62% { opacity: 1; transform: translateY(22px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes bsBarBounce {
+    0% { transform: scaleX(0.35); opacity: 0.5; }
+    65% { transform: scaleX(1.1); opacity: 1; }
+    100% { transform: scaleX(1); opacity: 1; }
+  }
+  @keyframes bsBlink {
+    0%, 100% { transform: scaleY(1); }
+    45% { transform: scaleY(0.12); }
+  }
+  @keyframes bsRise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes bsFallbackIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @media (prefers-color-scheme: dark) {
+    html, body { background: #11151d; }
+    #bootSplash {
+      --bs-bg: #11151d;
+      --bs-plate: #212834;
+      --bs-plate-stroke: rgba(255, 255, 255, 0.10);
+      --bs-cat: #f1f4f8;
+      --bs-ink: #161b24;
+      --bs-title: #eef3fa;
+      --bs-sub: #8f9eb3;
+    }
+    .bsIconWrap { box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #bootSplash, .bsIconWrap, .bsArrow, .bsBar, .bsEye, .bsWordmark {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="bootSplash" aria-hidden="true">
+  <div class="bsIconWrap">
+    <svg viewBox="0 0 1024 1024" width="78" height="78">
+      <rect class="bsPlate" x="12" y="12" width="1000" height="1000" rx="236"/>
+      <path class="bsCat" d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z"/>
+      <path class="bsArrow" d="M512 384v220m-86-84 86 86 86-86"/>
+      <path class="bsBar" d="M398 692h228"/>
+      <circle class="bsEye" cx="374" cy="426" r="24"/>
+      <circle class="bsEye" cx="650" cy="426" r="24"/>
+    </svg>
+  </div>
+  <div class="bsWordmark">
+    <strong>猫步下载器</strong>
+    <small>Maobu Fetch</small>
+  </div>
+  <small class="bsFallback">若长时间停留在此页，请更新手机的 Android 系统 WebView 后重新打开。</small>
+</div>
+<script type="module" src="./main.tsx"></script>
+</body>
+</html>

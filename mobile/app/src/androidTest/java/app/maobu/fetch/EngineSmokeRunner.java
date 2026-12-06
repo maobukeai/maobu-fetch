@@ -250,6 +250,11 @@ public final class EngineSmokeRunner extends Instrumentation {
                 finally { call("shutdown"); }
                 finish(Activity.RESULT_OK, result); return;
             }
+            if ("telegram_web".equals(mode)) {
+                try { TelegramWebChecks.verify(getTargetContext(), new File(root,"data"), result); }
+                finally { call("shutdown"); }
+                finish(Activity.RESULT_OK, result); return;
+            }
             if ("wave8_live_remux".equals(mode)) {
                 try { Wave8Checks.runLiveRemux(this, http, options, result); }
                 finally { call("shutdown"); }

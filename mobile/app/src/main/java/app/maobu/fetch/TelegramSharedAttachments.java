@@ -28,8 +28,10 @@ final class TelegramSharedAttachments {
             "org.telegram.messenger.web",
             "org.telegram.messenger.beta",
             "org.telegram.messenger.foss",
+            "org.telegram.group",
             "org.thunderdog.challegram",
             "tw.nekomimi.nekogram",
+            "tw.nekomimi.nekogram.beta",
             "nekox.messenger",
             "xyz.nextalone.nagram",
             "org.forkclient.messenger",
@@ -38,7 +40,13 @@ final class TelegramSharedAttachments {
             "com.radolyn.ayugram",
             "org.telegram.plus",
             "app.nicegram",
-            "com.kotatogram.android"
+            "com.kotatogram.android",
+            "uz.unnarsx.cherrygram",
+            "it.octogram.android",
+            "org.vidogram.messenger",
+            "com.iMe.android",
+            "org.nift4.catgram",
+            "com.telegram.messenger"
     ));
     private static final String UNAVAILABLE = "请在 Telegram 客户端的附件菜单中使用「分享文件」（支持官方、Telegram X、Nekogram 等），或保存后通过「选择已保存附件」导入";
     private static final AtomicBoolean RECEIVING = new AtomicBoolean();
@@ -50,8 +58,7 @@ final class TelegramSharedAttachments {
             boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction());
             List<Uri> files = streams(intent, multiple);
             if (files.isEmpty()) return false;
-            if ((intent.getFlags() & READ) == 0
-                    || !files.stream().allMatch(uri -> isTelegramGrant(activity, uri))) {
+            if (!files.stream().allMatch(uri -> isTelegramGrant(activity, uri))) {
                 // Some apps include a thumbnail alongside a shared webpage link.
                 if (hasSharedText) return false;
                 activity.documentNotice(UNAVAILABLE);

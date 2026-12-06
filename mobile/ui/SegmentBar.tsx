@@ -74,18 +74,13 @@ export function SegmentBar({ task }: { task: DownloadTask }) {
   if (failedCount > 0) summary.push(detailText("segment.failCount", { count: failedCount }));
 
   return <section className="segBox" aria-label={detailText("segment.aria")}>
-    <div className="between segHead">
-      <span>{detailText("segment.title")}</span>
-      <small>{summary.join(" · ")}</small>
-    </div>
-    <div className="segStrip" role="img" aria-label={detailText("segment.chart", { total: items.length, completed: completedCount })}>
-      {items.map(seg => <span key={seg.index} className={`segCell seg-${seg.state}`}
-        style={{ flexGrow: Math.max(1, seg.total) }}>
-        <i style={{ width: `${seg.widthPercent}%` }} />
-      </span>)}
-    </div>
     <details className="segDetails">
-      <summary>{detailText("segment.details", { count: items.length })}</summary>
+      <summary className="segCompactSummary">
+        <span className="segSummaryTitle">
+          {detailText("segment.title")}（{summary.join(" · ")}）
+        </span>
+        <span className="segSummaryMore">{detailText("segment.detailsShort")}</span>
+      </summary>
       <ul className="segList" role="list" aria-label={detailText("segment.list")}>{items.map(seg => <li className="segItem" key={seg.index}>
         <div className="segItemHead">
           <span className="segIdx">#{seg.index + 1}</span>
@@ -99,5 +94,11 @@ export function SegmentBar({ task }: { task: DownloadTask }) {
         </small>}
       </li>)}</ul>
     </details>
+    <div className="segStrip" role="img" aria-label={detailText("segment.chart", { total: items.length, completed: completedCount })}>
+      {items.map(seg => <span key={seg.index} className={`segCell seg-${seg.state}`}
+        style={{ flexGrow: Math.max(1, seg.total) }}>
+        <i style={{ width: `${seg.widthPercent}%` }} />
+      </span>)}
+    </div>
   </section>;
 }

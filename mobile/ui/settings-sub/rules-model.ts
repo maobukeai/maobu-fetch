@@ -57,6 +57,7 @@ export function cleanupRuleLabel(rule: Pick<CleanupRule, "id" | "name">): string
 
 export const DEFAULT_SITE_SESSIONS: SiteSession[] = [
   { key: "douyin", name: "抖音", category: "media", host: "www.douyin.com", logged_in: false },
+  { key: "tiktok", name: "TikTok", category: "media", host: "www.tiktok.com", logged_in: false },
   { key: "twitter", name: "X / Twitter", category: "media", host: "x.com", logged_in: false },
   { key: "bilibili", name: "哔哩哔哩", category: "media", host: "www.bilibili.com", logged_in: false },
   { key: "youtube", name: "YouTube", category: "media", host: "www.youtube.com", logged_in: false },
@@ -68,10 +69,12 @@ export const DEFAULT_SITE_SESSIONS: SiteSession[] = [
   { key: "quark", name: "夸克网盘", category: "drive", host: "pan.quark.cn", logged_in: false },
   { key: "pikpak", name: "PikPak", category: "drive", host: "mypikpak.com", logged_in: false },
   { key: "pan123", name: "123云盘", category: "drive", host: "www.123684.com", logged_in: false },
+  { key: "lanzou", name: "蓝奏云", category: "drive", host: "up.woozooo.com", logged_in: false },
 ];
 
 const SITE_LOGIN_URLS: Record<string, string> = {
   douyin: "https://www.douyin.com/",
+  tiktok: "https://www.tiktok.com/login",
   twitter: "https://x.com/i/flow/login",
   x: "https://x.com/i/flow/login",
   bilibili: "https://www.bilibili.com/",
@@ -84,6 +87,7 @@ const SITE_LOGIN_URLS: Record<string, string> = {
   quark: "https://pan.quark.cn/",
   pikpak: "https://mypikpak.com/",
   pan123: "https://www.123684.com/",
+  lanzou: "https://up.woozooo.com/",
 };
 
 export const BUILTIN_SPEED_PRESETS = [0, 512, 1024, 2048, 5120, 10240] as const;

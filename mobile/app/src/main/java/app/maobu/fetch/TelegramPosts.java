@@ -26,6 +26,8 @@ final class TelegramPosts {
     private static final Pattern TIMESTAMP = Pattern.compile("[0-9hms:]{1,32}", Pattern.CASE_INSENSITIVE);
     private static final Pattern TRAILING = Pattern.compile("[，。；、！,;!）)\\]】'\"]+$");
 
+    private static final Pattern BARE_SITE = Pattern.compile("^(?:www\\.)?(?:t\\.me|telegram\\.me|telegram\\.dog)/.+", Pattern.CASE_INSENSITIVE);
+
     private TelegramPosts() {}
 
     static String normalize(String raw) {
@@ -33,6 +35,7 @@ final class TelegramPosts {
         String cleaned = TRAILING.matcher(raw.trim()).replaceAll("");
         if (cleaned.isEmpty() || cleaned.length() > 8192) return "";
         if (cleaned.regionMatches(true, 0, "tg://", 0, 5)) return normalizeTgScheme(cleaned);
+        if (BARE_SITE.matcher(cleaned).matches()) cleaned = "https://" + cleaned;
         URI url = parse(cleaned);
         if (url == null || url.getHost() == null || url.getRawUserInfo() != null) return cleaned;
         String host = url.getHost().toLowerCase(Locale.ROOT);
@@ -143,6 +146,15 @@ final class TelegramPosts {
     }
 
     static boolean open(Activity activity, String value) {
+        Intent nativeTg = tgSchemeIntent(value);
+        if (nativeTg != null) {
+            try {
+                activity.startActivity(nativeTg);
+                return true;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Fall back to HTTPS browser/app-link intent when no Telegram client handles tg://.
+            }
+        }
         Intent intent = originalMessageIntent(value);
         if (intent == null) return false;
         try {
@@ -151,6 +163,39 @@ final class TelegramPosts {
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             return false;
         }
+    }
+
+    static Intent tgSchemeIntent(String value) {
+        String target = normalize(value);
+        if (!isMessage(target) && !isChannel(target)) return null;
+        URI url = parse(target);
+        if (url == null || url.getRawPath() == null) return null;
+        String[] path = url.getRawPath().replaceFirst("^/", "").replaceFirst("/$", "").split("/", -1);
+        Map<String, String> params = queryParams(url.getRawQuery());
+        StringBuilder out = new StringBuilder();
+        if (path.length >= 3 && "c".equals(path[0])) {
+            out.append("tg://privatepost?channel=").append(path[1]);
+            if (path.length == 4) out.append("&thread=").append(path[2]).append("&post=").append(path[3]);
+            else out.append("&post=").append(path[2]);
+        } else {
+            int offset = "s".equals(path[0]) ? 1 : 0;
+            out.append("tg://resolve?domain=").append(path[offset]);
+            if (path.length - offset == 2) out.append("&post=").append(path[offset + 1]);
+            else if (path.length - offset == 3) out.append("&thread=").append(path[offset + 1]).append("&post=").append(path[offset + 2]);
+        }
+        for (String key : new String[]{"single", "comment", "thread", "t"}) {
+            if (!params.containsKey(key)) continue;
+            if ("thread".equals(key) && out.indexOf("&thread=") >= 0) continue;
+            String val = params.get(key);
+            if ("single".equals(key)) {
+                out.append("&single=1");
+                continue;
+            }
+            if (val == null || val.isEmpty()) continue;
+            boolean valid = "t".equals(key) ? TIMESTAMP.matcher(val).matches() : id(val, Integer.MAX_VALUE);
+            if (valid) out.append('&').append(key).append('=').append(val);
+        }
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(out.toString()));
     }
 
     static Intent originalMessageIntent(String value) {

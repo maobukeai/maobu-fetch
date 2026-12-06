@@ -5,7 +5,10 @@ import "./components/ui-primitives.css";
 
 export interface SheetProps {
   title: string;
-  subtitle?: string;
+  titleIcon?: ReactNode;
+  titleBadge?: ReactNode;
+  subtitle?: ReactNode;
+  subheader?: ReactNode;
   close: () => void;
   closeLabel?: string;
   children: ReactNode;
@@ -26,7 +29,10 @@ function prefersReducedMotion(): boolean {
 
 export function Sheet({
   title,
+  titleIcon,
+  titleBadge,
   subtitle,
+  subheader,
   close,
   closeLabel,
   children,
@@ -48,19 +54,33 @@ export function Sheet({
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const requestClose = useCallback(() => {
     if (!dismissible || closingRef.current) return;
     closingRef.current = true;
     setDragY(0);
     setDragging(false);
-    if (prefersReducedMotion()) {
+    const finish = () => {
       close();
+      // 若父组件因 busy 拒绝关闭导致当前弹窗仍挂载，立即复位关闭态防止透明遮罩永久锁死屏幕
+      window.setTimeout(() => {
+        if (mountedRef.current) {
+          closingRef.current = false;
+          setClosing(false);
+        }
+      }, 0);
+    };
+    if (prefersReducedMotion()) {
+      finish();
       return;
     }
     setClosing(true);
-    closeTimer.current = window.setTimeout(() => {
-      close();
-    }, isDialog ? DIALOG_EXIT_MS : EXIT_MS);
+    closeTimer.current = window.setTimeout(finish, isDialog ? DIALOG_EXIT_MS : EXIT_MS);
   }, [close, dismissible, isDialog]);
 
   useEffect(() => {
@@ -147,15 +167,19 @@ export function Sheet({
         >
           {!isDialog && <span className="sheetGrabber" aria-hidden="true" />}
           <header className="sheetHead">
+            {titleIcon && <span className="sheetTitleIcon" aria-hidden="true">{titleIcon}</span>}
             <div className="sheetTitles">
-              <h2 id={id}>{title}</h2>
-              {subtitle && <p className="sheetSubtitle">{subtitle}</p>}
+              {titleBadge ? <div className="sheetTitleRow"><h2 id={id}>{title}</h2>{titleBadge}</div> : <h2 id={id}>{title}</h2>}
+              {subtitle && (typeof subtitle === "string"
+                ? <p className="sheetSubtitle">{subtitle}</p>
+                : <div className="sheetSubtitleCustom">{subtitle}</div>)}
             </div>
             <button type="button" className="icon sheetClose" aria-label={closeLabel ?? text("common.close")} disabled={!dismissible} onClick={requestClose}>
               <X />
             </button>
           </header>
         </div>
+        {subheader && <div className="sheetSubheader">{subheader}</div>}
         <div className="sheetBody">{children}</div>
         {footer && <footer className="sheetFooter">{footer}</footer>}
       </section>

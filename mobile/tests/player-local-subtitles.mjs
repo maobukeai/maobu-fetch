@@ -13,7 +13,7 @@ export async function checkLocalSubtitleImport({ page, click, has, downloaded = 
   await click("字幕");
   assert.equal(await page.$('.mpDrawer input[type="file"]'), null);
   const expectCue = expected => page.waitForFunction(text =>
-    document.querySelector(".mpSubtitleSample .mpCueText")?.textContent === text, {}, expected);
+    document.querySelector(".mpSubtitle .mpCueText")?.textContent === text, {}, expected);
   if (downloaded) {
     await click("演示视频.vtt");
     await expectCue("猫步下载器移动端字幕测试");
@@ -34,6 +34,11 @@ export async function checkLocalSubtitleImport({ page, click, has, downloaded = 
     await click("演示视频.vtt");
     await expectCue("猫步下载器移动端字幕测试");
   }
+  await click("外观");
+  await page.waitForFunction(text =>
+    document.querySelector(".mpSubtitleSample .mpCueText")?.textContent === text,
+    {}, downloaded ? "猫步下载器移动端字幕测试" : cue);
+  await page.click('.mpSubTabs button[role="tab"]:first-of-type');
   await click("关闭字幕");
   await page.waitForSelector(".mpSubtitle", { hidden: true });
   await click("关闭面板");

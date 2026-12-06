@@ -1,5 +1,6 @@
 import { useSettingsText } from "../settings-text";
 import { useEffect, useState } from "react";
+import { Bell } from "lucide-react";
 import { call, message, type MobileAppSettings } from "../bridge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { formatNotificationSummary } from "../settings-workbench";
@@ -65,8 +66,8 @@ export function NotificationSettings({ value, patch }: {
   }
 
   const notifyBadge = formatNotificationSummary(value, text);
-  return <details className="settingsFold"><summary data-summary={notifyBadge.text} data-summary-tone={notifyBadge.tone}>{text("notifications")}</summary>
-    <div className="settingsToggleList">
+  return <details className="settingsFold"><summary data-summary={notifyBadge.text} data-summary-tone={notifyBadge.tone}><Bell size={14} aria-hidden="true" /><span>{text("notifications")}</span></summary>
+    <div className="settingsInsetGroup settingsToggleList">
       <ToggleSwitch checked={enabled} label={text("showNotification")} onChange={next => patch("notifications", next)} />
       <ToggleSwitch checked={complete} disabled={!enabled} label={text("completedNotification")} onChange={next => patch("notify_on_complete", next)} />
       <ToggleSwitch checked={value.notify_sound_enabled ?? value.completion_sound_enabled ?? true} disabled={!enabled || !complete}
@@ -75,7 +76,7 @@ export function NotificationSettings({ value, patch }: {
       <ToggleSwitch checked={value.notify_failure_sound_enabled === true} disabled={!enabled || !failure}
         label={text("failedSound")} onChange={next => patch("notify_failure_sound_enabled", next)} />
     </div>
-    <div className="field" role="group" aria-label={text("systemNotificationStatus")}>
+    <div className="field settingsStatusPanel" role="group" aria-label={text("systemNotificationStatus")}>
       <p className="mutedSmall" role="status">
         {text(readFailed ? "notificationUnavailable" : !access ? "notificationLoading"
           : access.appEnabled ? "notificationAllowed" : "notificationBlocked")}

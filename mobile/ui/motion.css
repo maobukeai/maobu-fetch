@@ -4,12 +4,13 @@
 :root {
   /* Unified Spring & Snappy Easing Curves */
   --mb-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-ease-spring-bounce: cubic-bezier(0.34, 1.38, 0.64, 1);
   --mb-ease-snappy: cubic-bezier(0.32, 0.72, 0, 1);
   --mb-ease-pop: cubic-bezier(0.34, 1.45, 0.64, 1);
   --mb-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Motion Durations */
-  --mb-dur-press: 130ms;
+  --mb-dur-press: 115ms;
   --mb-dur-fast: 150ms;
   --mb-dur-base: 180ms;
   --mb-dur-enter: 200ms;
@@ -156,10 +157,166 @@
   transform: scale(0.97);
 }
 
-/* Tab & SubPage Transitions */
+@keyframes mbTabFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mbTabFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes mbListRevealA {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mbListRevealB {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mbFabPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes mbFabPopInCorner {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mbSelectBarIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Global Zero-Latency Touch & Tactile Press Physics */
+button,
+summary,
+[role="tab"],
+[role="option"],
+[role="menuitem"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.icon:not(:disabled):active,
+.rowActBtn:not(:disabled):active,
+.updateDismissBtn:not(:disabled):active {
+  transform: scale(0.91);
+}
+
+.chipBtn:not(:disabled):active,
+.speedPresetBtn:not(:disabled):active,
+.typePill:not(:disabled):active,
+.savedViewPill:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+button.primary:not(:disabled):hover {
+  filter: brightness(1.04);
+}
+
+button.primary:not(:disabled):active {
+  transform: scale(0.965);
+  filter: brightness(0.96);
+}
+
+details.settingsFold > summary:active {
+  opacity: 0.78;
+}
+
+/* Tab, Content Switch & Floating Control Transitions */
 .mainTabPanel,
 .mainPane {
-  animation: mbFadeLift 170ms var(--mb-ease-spring) backwards;
+  animation: mbFadeLift 180ms var(--mb-ease-spring) backwards;
+}
+
+.mainTabPanel[data-tab-dir="right"],
+.mainPane[data-tab-dir="right"] {
+  animation: mbTabFromRight 210ms var(--mb-ease-spring) backwards;
+}
+
+.mainTabPanel[data-tab-dir="left"],
+.mainPane[data-tab-dir="left"] {
+  animation: mbTabFromLeft 210ms var(--mb-ease-spring) backwards;
+}
+
+[data-reveal="a"] {
+  animation: mbListRevealA 175ms var(--mb-ease-spring) backwards;
+}
+
+[data-reveal="b"] {
+  animation: mbListRevealB 175ms var(--mb-ease-spring) backwards;
+}
+
+.fab {
+  animation: mbFabPopIn 230ms var(--mb-ease-spring-bounce) backwards;
+}
+
+.fab .fabEmblem {
+  transition: transform 180ms var(--mb-ease-spring-bounce);
+}
+
+.fab:not(:disabled):hover .fabEmblem {
+  transform: scale(1.06) rotate(-4deg);
+}
+
+.fab:not(:disabled):active .fabEmblem {
+  transform: scale(0.92);
+}
+
+.selectBar {
+  animation: mbSelectBarIn 210ms var(--mb-ease-spring) backwards;
+}
+
+.inlineFilterDrawer,
+.activeFilterBar {
+  animation: mbFoldReveal 180ms var(--mb-ease-spring) backwards;
 }
 
 .subPage {
@@ -196,6 +353,40 @@ details.settingsFold[open] > *:not(summary) {
   will-change: transform, opacity;
 }
 
+@keyframes mbOrbitalSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes mbSonarPing {
+  0% { transform: scale(1); opacity: 0.72; }
+  100% { transform: scale(2.75); opacity: 0; }
+}
+
+@keyframes mbEqWave {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.6; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes mbProgressSheen {
+  0% { transform: translate3d(-110%, 0, 0); opacity: 0.25; }
+  20% { opacity: 0.9; }
+  80% { opacity: 0.9; }
+  100% { transform: translate3d(250%, 0, 0); opacity: 0.2; }
+}
+
+@keyframes mbProgressCometSweep {
+  0% { transform: translate3d(-140%, 0, 0); opacity: 0; }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { transform: translate3d(280%, 0, 0); opacity: 0; }
+}
+
+@keyframes mbCometBreath {
+  0%, 100% { transform: scale(0.86); opacity: 0.82; }
+  50% { transform: scale(1.24); opacity: 1; }
+}
+
 /* BottomNav Active Icon Micro-Pop */
 .bottomNav.isAnimated .navItem.active .navIcon svg {
   animation: mbNavPop 240ms var(--mb-ease-pop);
@@ -209,6 +400,13 @@ details.settingsFold[open] > *:not(summary) {
   .mbFadeLift,
   .mbSlideIn,
   .mbFoldContent,
+  [data-reveal="a"],
+  [data-reveal="b"],
+  .fab,
+  .selectBar,
+  .inlineFilterDrawer,
+  .activeFilterBar,
+  .updateBanner,
   details.settingsFold[open] > *:not(summary),
   .toast,
   .spin,
@@ -217,12 +415,14 @@ details.settingsFold[open] > *:not(summary) {
   }
 
   .progress i,
+  .progressComet,
   .segCell i,
   .segMini i,
   .settingsStorageBar i,
   .schedBarFill,
   .navSlider,
   .navItem,
+  .fab .fabEmblem,
   .taskRow,
   .settingsToolTile,
   .settingsNavRow,
@@ -234,12 +434,23 @@ details.settingsFold[open] > *:not(summary) {
   button,
   .field input,
   .field textarea,
-  .field select {
+  .field select,
+  .mbSelectTrigger {
     transition: none !important;
   }
 
-  .progress.isActive i::after {
+  .progress.isActive i::before,
+  .progress.isActive i::after,
+  .taskRow.isActive .fileTile::before,
+  .taskStatusDot.dotActive::before,
+  .speedEq b,
+  .progressComet {
     animation: none !important;
+  }
+
+  .progress.isActive i::before,
+  .progress.isActive i::after,
+  .taskStatusDot.dotActive::before {
     display: none !important;
   }
 }

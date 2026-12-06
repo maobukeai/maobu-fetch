@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import {
   ArrowDownToLine, ArrowLeft, Calendar, CheckCircle2, ExternalLink, FileText,
-  Film, FolderInput, Image, Music, Search, Send,
+  Film, FolderInput, Globe, Image, Music, Search, Send,
 } from "lucide-react";
 import { call } from "./bridge";
 import { ComposerError, useComposerText } from "./composer-text";
 import { bytes } from "./model";
 import { telegramMessageLink, telegramScopeUrl } from "../../src/media-page-url";
 import { normalizeTelegramUrl } from "../../src/telegram-downloads";
+import { TelegramMtprotoPanel } from "./TelegramMtprotoPanel";
 import "./composer.css";
 
 interface Attachment {
@@ -88,19 +89,28 @@ function AttachmentKindIcon({ kind }: { kind: Attachment["kind"] }) {
   }
 }
 
-function OpenPost({ post, review, busy, work, fetched }: Pick<Props, "busy" | "work"> & {
-  post: Post; review: Review; fetched: (message: string) => void;
+function OpenPost({ post, review, busy, work, fetched, onWebSaved }: Pick<Props, "busy" | "work"> & {
+  post: Post; review: Review; fetched: (message: string) => void; onWebSaved: (count: number) => void;
 }) {
   const tr = useComposerText();
   if (!post.canOpen) return null;
   return (
-    <button type="button" className="miniBtn tgOpenBtn" disabled={busy} onClick={() => void work(async () => {
-      const result = await call<{ message?: string }>("telegram_open", { key: review.key, post: post.id });
-      if (result?.message) fetched(result.message);
-    })}>
-      <ExternalLink size={13} aria-hidden="true" />
-      {tr("telegram.open")}
-    </button>
+    <span className="tgPostActions" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+      <button type="button" className="miniBtn tgOpenBtn" disabled={busy} onClick={() => void work(async () => {
+        const result = await call<{ saved?: number }>("telegram_web_open", { key: review.key, post: post.id });
+        if (result?.saved && result.saved > 0) onWebSaved(result.saved);
+      })}>
+        <Globe size={13} aria-hidden="true" />
+        网页授权下载
+      </button>
+      <button type="button" className="miniBtn tgOpenBtn" disabled={busy} onClick={() => void work(async () => {
+        const result = await call<{ message?: string }>("telegram_open", { key: review.key, post: post.id });
+        if (result?.message) fetched(result.message);
+      })}>
+        <ExternalLink size={13} aria-hidden="true" />
+        {tr("telegram.open")}
+      </button>
+    </span>
   );
 }
 
@@ -230,7 +240,11 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
                     {review.posts.length > 1 && <strong className="tgPostTitle">{post.title}</strong>}
                     {post.date && <span className="tgDateTag num">{post.date}</span>}
                   </div>
-                  <OpenPost post={post} review={review} busy={busy} work={work} fetched={setPendingMessage} />
+                  <OpenPost post={post} review={review} busy={busy} work={work} fetched={setPendingMessage} onWebSaved={count => {
+                    setImported(prev => prev + count);
+                    if (!available.length) added(made + count);
+                    else setNotice({ key: "telegram.imported" });
+                  }} />
                 </div>
               )}
               {post.error && <p className="tgPostError">{post.error}</p>}
@@ -365,7 +379,10 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
                         {post.error ? (
                           <div className="tgPostRestricted">
                             <p className="tgPostError">{post.error}</p>
-                            <OpenPost post={post} review={datePage} busy={busy} work={work} fetched={setPendingMessage} />
+                            <OpenPost post={post} review={datePage} busy={busy} work={work} fetched={setPendingMessage} onWebSaved={count => {
+                              setImported(prev => prev + count);
+                              setNotice({ key: "telegram.imported" });
+                            }} />
                           </div>
                         ) : (
                           <label className="tgDateRow">
@@ -401,6 +418,12 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
             </div>
           )}
 
+          {notice && <p className="notice" role="status">{tr(notice.key, "params" in notice ? notice.params : undefined)}</p>}
+          {made > 0 && (
+            <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => added(made)}>
+              {tr("telegram.done", { count: made })}
+            </button>
+          )}
           <div className="tgSecondaryBar">
             <button type="button" className="textBtn" disabled={busy} onClick={() => void work(async () => {
               await call("resolve_page", { url: scope });
@@ -426,6 +449,15 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
             <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => void work(() => readMessages(normalizedUrls))}>
               {tr(busy ? "telegram.readingAttachments" : normalizedUrls.length > 1 ? "telegram.viewMultiple" : "telegram.viewOne", { count: normalizedUrls.length })}
             </button>
+            {normalizedUrls.length === 1 && (
+              <button type="button" className="tgSecondaryActionBtn" disabled={busy} onClick={() => void work(async () => {
+                const res = await call<{ saved?: number }>("telegram_web_open", { url: normalizedUrls[0] });
+                if (res?.saved && res.saved > 0) added(made + res.saved);
+              })}>
+                <Globe size={14} aria-hidden="true" />
+                网页授权下载（支持私有群/大文件）
+              </button>
+            )}
             {scope && (
               <button type="button" className="tgSecondaryActionBtn" disabled={busy} onClick={() => setRange(true)}>
                 <Calendar size={14} aria-hidden="true" />
@@ -433,6 +465,15 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
               </button>
             )}
           </div>
+          {normalizedUrls.length === 1 && (
+            <TelegramMtprotoPanel
+              targetUrl={normalizedUrls[0]}
+              busy={busy}
+              work={work}
+              added={added}
+              downloadOptions={() => options() as Record<string, unknown>}
+            />
+          )}
         </div>
       )}
     </section>

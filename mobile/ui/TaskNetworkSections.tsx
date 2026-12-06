@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, RefreshCw, SearchCheck, Terminal } from "lucide-react";
 import type { BackoffStrategy, RetryPolicy } from "../../src/types";
 import { call, copyToClipboard, message, type MobileAppSettings, type PrecheckResult } from "./bridge";
+import { CustomSelect } from "./components/CustomSelect";
 import { buildMobileSafeCurl } from "./curl-builder";
 import { useMobileLocale } from "./locale";
 import { bytes, retryPolicyFromSettings } from "./model";
@@ -82,10 +83,15 @@ export function TaskRetrySection({ policy, busy, onSave }: {
               onChange={e => setDraft({ ...draft, [field.key]: e.currentTarget.value })} />
           </label>;
         })}
-        <label className="field">{detailText("network.strategy")}<select value={draft.backoff} disabled={busy}
-          onChange={e => setDraft({ ...draft, backoff: e.currentTarget.value as BackoffStrategy })}>
-          <option value="exponential">{detailText("network.exponential")}</option><option value="fixed">{detailText("network.fixed")}</option>
-        </select></label>
+        <label className="field">{detailText("network.strategy")}<CustomSelect
+          value={draft.backoff}
+          disabled={busy}
+          onChange={next => setDraft({ ...draft, backoff: next as BackoffStrategy })}
+          options={[
+            { value: "exponential", label: detailText("network.exponential") },
+            { value: "fixed", label: detailText("network.fixed") },
+          ]}
+        /></label>
       </div>
       <div className="tools">
         <button type="submit" disabled={busy}>{detailText("network.save")}</button>

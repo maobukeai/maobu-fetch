@@ -164,3 +164,22 @@ test("subtitles preference: 偏好传入 bridgeMediaTask 生效", () => {
   assert.deepEqual(bridgeMediaTask(probe, "示例", "best", "zh").media.subtitles, ["zh-Hans"]);
   assert.deepEqual(bridgeMediaTask(probe, "示例", "best", "none").media.subtitles, []);
 });
+
+test("public direct extractors allow audio_unknown direct video while generic extractors still reject", () => {
+  const direct = {
+    id: "public-hd",
+    height: 1080,
+    has_video: true,
+    has_audio: false,
+    audio_unknown: true,
+    requires_ffmpeg: false,
+    extension: "mp4",
+    url: "https://cdn.example.test/video.mp4",
+  };
+  for (const extractor of ["TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic"]) {
+    const task = bridgeMediaTask({ title: "公开作品", extractor, formats: [direct] });
+    assert.equal(task.format.id, "public-hd");
+    assert.equal(task.media.url, direct.url);
+  }
+  assert.throws(() => selectBridgeMediaFormat({ extractor: "Generic", formats: [direct] }), /未确认/);
+});

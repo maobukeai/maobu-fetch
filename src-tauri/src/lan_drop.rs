@@ -340,7 +340,14 @@ pub(crate) fn encrypt_site_credentials(
         .iter()
         .filter_map(|item| {
             let domain = item.domain.trim();
-            let cookie = item.cookie.trim();
+            let raw_cookie = item.cookie.trim();
+            // Netscape 多行 Cookie Jar（如夸克手动同步的 cookies.txt）转成单行 Cookie 头，避免因换行被过滤丢弃
+            let converted_cookie = if crate::media_cookies::is_netscape_format(raw_cookie) {
+                crate::media_cookies::netscape_to_cookie_header(raw_cookie)
+            } else {
+                raw_cookie.to_owned()
+            };
+            let cookie = converted_cookie.trim();
             if domain.is_empty()
                 || cookie.is_empty()
                 || has_control_chars(domain)

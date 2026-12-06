@@ -40,24 +40,37 @@ export function categorizeLink(link) {
   return { category: "other", icon: "🔗", label: "链接" };
 }
 
-/// 解析 hash 载荷：`#<encodeURIComponent(JSON.stringify(string[] | object[]))>`。
+/// 解析 hash 载荷：兼容旧版 `string[] | object[]` 及新版 `{ items, tabId?, pageUrl? }`。
 /// 返回去重后的 http(s)/magnet/tg 链接数组；载荷无效时返回空数组。
-export function parseSelectionHash(hash) {
+export function parseSelectionPayload(hash) {
   const raw = String(hash || "").replace(/^#/, "");
-  if (!raw) return [];
+  if (!raw) return { links: [], tabId: undefined, pageUrl: "" };
   let parsed;
-  try { parsed = JSON.parse(decodeURIComponent(raw)); } catch { return []; }
-  if (!Array.isArray(parsed)) return [];
+  try { parsed = JSON.parse(decodeURIComponent(raw)); } catch { return { links: [], tabId: undefined, pageUrl: "" }; }
+  const sourceItems = Array.isArray(parsed)
+    ? parsed
+    : (parsed && typeof parsed === "object" && Array.isArray(parsed.items) ? parsed.items : null);
+  if (!sourceItems) return { links: [], tabId: undefined, pageUrl: "" };
   const seen = new Set();
   const links = [];
-  for (const item of parsed) {
+  for (const item of sourceItems) {
     const link = typeof item === "string" ? item.trim() : String(item?.url || "").trim();
     if (!link || seen.has(link)) continue;
     if (!isDownloadableMagnet(link) && !isTelegramUrl(link) && !/^https?:\/\//i.test(link)) continue;
     seen.add(link);
     links.push(link);
   }
-  return links;
+  const tabId = !Array.isArray(parsed) && Number.isInteger(parsed?.tabId) && parsed.tabId >= 0
+    ? parsed.tabId
+    : undefined;
+  const pageUrl = !Array.isArray(parsed) && typeof parsed?.pageUrl === "string"
+    ? parsed.pageUrl
+    : "";
+  return { links, tabId, pageUrl };
+}
+
+export function parseSelectionHash(hash) {
+  return parseSelectionPayload(hash).links;
 }
 
 function labelFor(link) {
@@ -204,7 +217,7 @@ function init() {
   const filteredHint = document.getElementById("filteredHint");
   if (!listEl || !sendBtn) return;
 
-  const links = parseSelectionHash(location.hash);
+  const { links, tabId: sourceTabId, pageUrl: sourcePageUrl } = parseSelectionPayload(location.hash);
   // Esc 关闭
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") window.close();
@@ -429,7 +442,14 @@ function init() {
     for (const item of targets) {
       item.row.classList.add("pending");
       item.row.classList.remove("fail");
-      const response = await call({ type: "send", url: item.link });
+      const response = await call({
+        type: "send",
+        url: item.link,
+        ...(sourceTabId !== undefined ? { tabId: sourceTabId, includeReferer: true } : {}),
+        ...(sourceTabId === undefined && sourcePageUrl && /^https?:/i.test(sourcePageUrl)
+          ? { extra: { headers: { Referer: sourcePageUrl.split("#")[0] } } }
+          : {}),
+      });
       if (response?.ok) {
         added += 1;
         item.row.classList.add("ok");

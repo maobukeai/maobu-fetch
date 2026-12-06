@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { call, message } from "./bridge";
+import { CustomSelect } from "./components/CustomSelect";
 import { useTaskDetailText } from "./task-detail-text";
 
 type CompletionAction = "none" | "open" | "export";
@@ -27,12 +28,17 @@ export function TaskCompletionSection({ id, busy, onSave }: {
 
   return <details><summary><CheckCircle2 size={15} aria-hidden="true" />{detailText("completion.title")}</summary>
     {error ? <p role="alert" className="error">{error}</p> : <label className="field">{detailText("completion.afterTask")}
-      <select aria-label={detailText("completion.aria")} value={draft} disabled={busy || saved === undefined}
-        onChange={event => setDraft(event.target.value as CompletionAction)}>
-        <option value="none">{detailText("completion.none")}</option>
-        <option value="open">{detailText("completion.preview")}</option>
-        <option value="export">{detailText("completion.export")}</option>
-      </select>
+      <CustomSelect
+        ariaLabel={detailText("completion.aria")}
+        value={draft}
+        disabled={busy || saved === undefined}
+        onChange={next => setDraft(next as CompletionAction)}
+        options={[
+          { value: "none", label: detailText("completion.none") },
+          { value: "open", label: detailText("completion.preview") },
+          { value: "export", label: detailText("completion.export") },
+        ]}
+      />
       <small>{detailText("completion.autoSaveHint")}</small>
     </label>}
     <div className="tools"><button type="button" disabled={busy || saved === undefined || draft === saved}

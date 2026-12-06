@@ -14,6 +14,7 @@ const PASSCODE_PARAM_VALUE_RE = /^[A-Za-z0-9]{3,12}$/;
 const STUCK_PASSCODE_SUFFIX_RE =
   /(?:提取码|访问码|访问密码|提取密码|分享密码|密码|口令)\s*(?:为|是)?\s*[:：=\s]*[A-Za-z0-9]{3,8}.*$/iu;
 const CJK_DELIMITER_SPLIT_RE = /[，。！？；：（【《「『“‘）】》」』”’]/u;
+const ARCHIVE_PASSWORD_RE = /(?:解压密码|压缩包密码)\s*(?:为|是)?\s*[:：=\s]*[A-Za-z0-9._-]{1,32}/giu;
 const CJK_PASSCODE_RE =
   /(?:提取码|访问码|访问密码|提取密码|分享密码|密码|口令)\s*(?:为|是)?\s*[:：=\s]*([A-Za-z0-9]{3,8})(?![A-Za-z0-9])/iu;
 const ASCII_PASSCODE_RE =
@@ -153,10 +154,11 @@ export function extractPassCodeFromText(rawText: string, knownUrl?: string): str
     return cleaned && cleaned.length < matched.length ? ` ${matched.slice(cleaned.length)}` : " ";
   });
 
-  const cjkMatch = textWithoutUrls.match(CJK_PASSCODE_RE);
+  const textWithoutArchivePwd = textWithoutUrls.replace(ARCHIVE_PASSWORD_RE, " ");
+  const cjkMatch = textWithoutArchivePwd.match(CJK_PASSCODE_RE);
   if (cjkMatch?.[1]) return cjkMatch[1].trim();
 
-  const asciiMatch = textWithoutUrls.match(ASCII_PASSCODE_RE);
+  const asciiMatch = textWithoutArchivePwd.match(ASCII_PASSCODE_RE);
   if (asciiMatch?.[1]) return asciiMatch[1].trim();
 
   return undefined;

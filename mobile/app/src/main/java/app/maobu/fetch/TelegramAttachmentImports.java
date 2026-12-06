@@ -196,6 +196,7 @@ final class TelegramAttachmentImports {
                     int sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE);
                     if (nameColumn >= 0 && !cursor.isNull(nameColumn)) filename = cursor.getString(nameColumn);
                     if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) expected = cursor.getLong(sizeColumn);
+                    if (expected <= 0) expected = -1;
                 }
             }
             if (filename == null || filename.trim().isEmpty()) {
@@ -203,7 +204,7 @@ final class TelegramAttachmentImports {
             }
             if (filename == null || filename.trim().isEmpty() || filename.length() > 1024) throw new IOException(FAILURE);
             long capacity = Math.max(0, new StatFs(directory.getPath()).getAvailableBytes() - DATABASE_HEADROOM);
-            if (expected > capacity) throw new IOException(FAILURE);
+            if (expected > 0 && expected > capacity) throw new IOException(FAILURE);
             part = new File(directory, UUID.randomUUID() + ".part");
             if (!part.createNewFile()) throw new IOException(FAILURE);
             long size;
@@ -248,16 +249,16 @@ final class TelegramAttachmentImports {
     }
 
     static long copyVerified(InputStream input, File part, long expected, long capacity) throws IOException {
-        if (input == null || capacity <= 0 || expected > capacity) throw new IOException(FAILURE);
+        if (input == null || capacity <= 0 || (expected > 0 && expected > capacity)) throw new IOException(FAILURE);
         long size = 0;
         byte[] buffer = new byte[131072];
         try (FileOutputStream output = new FileOutputStream(part)) {
             for (int read; (read = input.read(buffer)) != -1;) {
-                if (read > capacity - size || (expected >= 0 && read > expected - size)) throw new IOException(FAILURE);
+                if (read > capacity - size || (expected > 0 && read > expected - size)) throw new IOException(FAILURE);
                 output.write(buffer, 0, read);
                 size += read;
             }
-            if (size == 0 || (expected >= 0 && size != expected)) throw new IOException(FAILURE);
+            if (size == 0 || (expected > 0 && size != expected)) throw new IOException(FAILURE);
             output.getFD().sync();
         }
         return size;

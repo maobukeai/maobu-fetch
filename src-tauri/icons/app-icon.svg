@@ -1,10 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="48" y="48" width="928" height="928" rx="220" fill="#F5F5F7"/>
-  <rect x="49" y="49" width="926" height="926" rx="219" fill="none" stroke="#D9D9DE" stroke-width="2"/>
-  <path d="M302 360 358 230l112 78c28-9 56-14 86-14s58 5 86 14l112-78 56 130v214c0 151-113 254-254 254S302 725 302 574V360Z" fill="#1D1D1F"/>
-  <path d="M556 392v218m-86-82 86 86 86-86" fill="none" stroke="#F5F5F7" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M445 694h222" fill="none" stroke="#0A84FF" stroke-width="58" stroke-linecap="round"/>
-  <circle cx="428" cy="430" r="19" fill="#F5F5F7"/>
-  <circle cx="684" cy="430" r="19" fill="#F5F5F7"/>
-  <path d="M755 700c86 15 119-50 76-103" fill="none" stroke="#1D1D1F" stroke-width="48" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FBFBFD"/>
+      <stop offset="100%" stop-color="#ECEEF2"/>
+    </linearGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="220" fill="url(#plate)"/>
+  <rect x="50" y="50" width="924" height="924" rx="218" fill="none" stroke="#D4D6DC" stroke-width="4"/>
+  <path d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z" fill="#1D1D1F"/>
+  <path d="M512 384v220m-86-84 86 86 86-86" fill="none" stroke="#F5F5F7" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M398 692h228" fill="none" stroke="#0A84FF" stroke-width="60" stroke-linecap="round"/>
+  <circle cx="374" cy="426" r="24" fill="#F5F5F7"/>
+  <circle cx="650" cy="426" r="24" fill="#F5F5F7"/>
 </svg>

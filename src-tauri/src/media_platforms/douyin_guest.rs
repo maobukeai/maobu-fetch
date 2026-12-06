@@ -61,7 +61,10 @@ pub(super) async fn official_html(client: &Client, url: &str) -> Result<(Url, St
         .await
         .map_err(|_| NETWORK)?;
     if !response.url().host_str().is_some_and(|h| {
-        host_is(h, "douyin.com") || host_is(h, "iesdouyin.com") || h == "webcast.amemv.com"
+        host_is(h, "douyin.com")
+            || host_is(h, "iesdouyin.com")
+            || host_is(h, "douyinliving.com")
+            || h == "webcast.amemv.com"
     }) {
         return Err(EMPTY.into());
     }

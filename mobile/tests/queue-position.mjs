@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { getSelectValue, pickSelect, readSelectOptions } from "./select-helper.mjs";
 
 const sheet = ".queuePositionSheet";
-const anchor = `${sheet} label:first-child select`;
-const placement = `${sheet} label:nth-child(2) select`;
+const anchor = `${sheet} label:first-child [role="combobox"]`;
+const placement = `${sheet} label:nth-child(2) [role="combobox"]`;
 const confirm = `${sheet} .sheetFooter button`;
 
 async function tap(page, selector) {
@@ -25,8 +26,8 @@ export async function checkQueuePlacement(page) {
     await page.evaluate(selector => Promise.all((document.querySelector(selector)?.getAnimations({ subtree: true }) ?? []).map(a => a.finished)), sheet);
   };
   const choose = async () => {
-    await page.select(anchor, "queue-anchor-last");
-    await page.select(placement, "after");
+    await pickSelect(page, anchor, "queue-anchor-last");
+    await pickSelect(page, placement, "after");
   };
 
   await page.evaluate(() => {
@@ -82,14 +83,14 @@ export async function checkQueuePlacement(page) {
   try {
     await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1.25 });
     await showMoveForm();
-    assert.deepEqual(await page.$eval(anchor, select => [...select.options].map(option => option.value)),
+    assert.deepEqual(await readSelectOptions(page, anchor),
       ["", "queue-scheduled", "queue-anchor-middle", "queue-anchor-last"],
       "Only queued and scheduled peers at the same priority can anchor the move");
     assert.equal(await page.$eval(confirm, button => button.disabled), true);
 
     for (const theme of ["light", "dark"]) {
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
-      assert.equal(await page.$$eval(`${sheet} select, ${confirm}`, controls => controls.every(control => {
+      assert.equal(await page.$$eval(`${sheet} [role="combobox"], ${confirm}`, controls => controls.every(control => {
         const box = control.getBoundingClientRect();
         return box.height >= 44 && box.left >= -1 && box.right <= innerWidth + 1
           && control.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
@@ -101,7 +102,7 @@ export async function checkQueuePlacement(page) {
     await tap(page, confirm);
     await page.waitForFunction(selector => document.querySelector(selector + ' .notice')?.textContent.includes("队列已变化"),
       {}, sheet);
-    assert.equal(await page.$eval(anchor, select => select.value), "", "A stale result requires a fresh target selection");
+    assert.equal(await getSelectValue(page, anchor), "", "A stale result requires a fresh target selection");
     assert.equal(await page.$eval(confirm, button => button.disabled), true);
 
     await choose();
@@ -128,7 +129,7 @@ export async function checkQueuePlacement(page) {
       name: "queue-priority-updated", payload: [{ id: "queue-anchor-last", priority: 1, queue_position: 14 }],
     }]));
     await page.waitForFunction(selector => document.querySelector(selector)?.disabled, {}, confirm);
-    assert.equal(await page.$eval(anchor, select => select.value), "", "A live priority change invalidates the chosen anchor");
+    assert.equal(await getSelectValue(page, anchor), "", "A live priority change invalidates the chosen anchor");
     await page.evaluate(() => window.maobuBack());
     await page.waitForFunction(selector => !document.querySelector(selector), {}, sheet);
   } finally {

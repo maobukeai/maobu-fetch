@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Check, CheckCircle2, Copy, Download, ExternalLink, LoaderCircle, PackageCheck, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Copy, Download, ExternalLink, LoaderCircle, Package, PackageCheck, ShieldCheck } from "lucide-react";
+import icon from "../../../src-tauri/icons/app-icon.svg";
 import { call, copyToClipboard, message } from "../bridge";
 import { getMobileLocale, mobileText, useMobileText, type MobileMessage } from "../locale";
 import { bytes } from "../model";
@@ -16,6 +17,7 @@ export interface UpdateModalProps {
   progress?: UpdateProgressEvent | null;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  backRef?: { current: (() => boolean) | null };
 }
 
 type UpdateStage = "idle" | "downloading" | "verified" | "installing" | "error";
@@ -36,7 +38,7 @@ interface InstallReply {
   message?: string;
 }
 
-export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModalProps) {
+export function UpdateModal({ result, progress, onClose, onNotify, backRef }: UpdateModalProps) {
   const t = useMobileText();
   const [stage, setStage] = useState<UpdateStage>("idle");
   const [apkPath, setApkPath] = useState("");
@@ -56,6 +58,15 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
   const releaseUrl = resolveReleasePageUrl(result);
   const percent = computeUpdatePercent(progress);
   const locked = stage === "downloading" || stage === "installing";
+
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => {
+      if (!locked) onClose();
+      return true;
+    };
+    return () => { backRef.current = null; };
+  }, [backRef, locked, onClose]);
 
   useEffect(() => {
     setStage("idle");
@@ -143,38 +154,44 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
     }
   }
 
-  const subtitleText = [
-    t("update.currentVersion", { version: result.current_version }),
-    releaseDate ? t("update.released", { date: releaseDate }) : "",
-    result.abi,
-  ].filter(Boolean).join(" · ");
+  const isEn = getMobileLocale() === "en";
+  const subtitleNode = (
+    <div className="updateMetaChips">
+      <span className="updateVerJump">v{result.current_version} → {isEn ? "New" : "新版"}</span>
+      {releaseDate && <span>{releaseDate}</span>}
+      {result.abi && <span className="updateAbiTag">{result.abi}</span>}
+    </div>
+  );
   const errorText = error && ("detail" in error ? error.detail : t(error.key));
   const hintText = installHint && ((getMobileLocale() === "zh-CN" && installHint.detail) || t(installHint.key));
   const footerActions = <div className="updateActions">
     {stage === "verified" || stage === "installing" ? (
-      <button type="button" className="primary full" disabled={stage === "installing"} onClick={() => void launchInstaller()}>
+      <button type="button" className="primary full updatePrimaryBtn isSuccess" disabled={stage === "installing"} onClick={() => void launchInstaller()}>
         {stage === "installing" ? <LoaderCircle className="spin" /> : <PackageCheck />}
-        {t(stage === "installing" ? "update.openingInstaller" : "update.install")}
+        <span>{t(stage === "installing" ? "update.openingInstaller" : "update.install")}</span>
       </button>
     ) : (
-      <button type="button" className="primary full" disabled={locked || !canDownload} onClick={() => void startDownload()}>
+      <button type="button" className="primary full updatePrimaryBtn" disabled={locked || !canDownload} onClick={() => void startDownload()}>
         {stage === "downloading" ? <LoaderCircle className="spin" /> : <Download />}
-        {t(stage === "downloading" ? "update.downloading" : stage === "error" ? "update.retry" : "update.download")}
+        <span>{t(stage === "downloading" ? "update.downloading" : stage === "error" ? "update.retry" : "update.download")}</span>
       </button>
     )}
-    <div className="pair">
-      <button type="button" disabled={locked} onClick={() => void openReleasePage()}>
-        <ExternalLink />{t("update.openReleasePage")}
+    <div className="updateSubLinks">
+      <button type="button" className="updateTextLink" disabled={locked} onClick={() => void openReleasePage()}>
+        <ExternalLink size={12.5} aria-hidden="true" />
+        <span>{t("update.openReleasePage")}</span>
       </button>
-      <button type="button" disabled={locked} onClick={onClose}>
-        {t(stage === "verified" ? "update.installLater" : "update.later")}
+      <span className="updateSubSep" aria-hidden="true" />
+      <button type="button" className="updateTextLink" disabled={locked} onClick={onClose}>
+        <span>{t(stage === "verified" ? "update.installLater" : "update.later")}</span>
       </button>
     </div>
   </div>;
 
   return <Sheet
     title={targetVersion ? t("update.newVersion", { version: targetVersion }) : t("update.title")}
-    subtitle={subtitleText}
+    titleIcon={<img src={icon} alt="" className="updateHeroIcon" />}
+    subtitle={subtitleNode}
     closeLabel={t("common.close")}
     dismissible={!locked}
     variant="dialog"
@@ -185,26 +202,35 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
     {noteLines.length > 0 && <div className="filterSection">
       <h3>{t("update.releaseNotes")}</h3>
       <div className="updateNotesBox" role="region" aria-label={t("update.releaseNotes")}>
-        {noteLines.map((line, index) => <span key={index}>{line}</span>)}
+        {noteLines.map((line, index) => (
+          <div key={index} className="updateNoteItem">
+            <span className="updateNoteDot" aria-hidden="true" />
+            <span>{line.replace(/^[-•*]\s+/, "")}</span>
+          </div>
+        ))}
       </div>
     </div>}
 
     <div className="updateAssetBox">
-      <div className="between">
-        <strong>{apk?.name || t("update.missingAsset")}</strong>
-        {(apk?.size_bytes ?? apk?.size) ? <span className="mutedSmall num">{bytes((apk?.size_bytes ?? apk?.size)!)}</span> : null}
+      <div className="updateAssetTop">
+        <span className="updateFileName">
+          <Package size={14} aria-hidden="true" />
+          <strong>{apk?.name || t("update.missingAsset")}</strong>
+        </span>
+        {(apk?.size_bytes ?? apk?.size) ? <span className="updateSizePill num">{bytes((apk?.size_bytes ?? apk?.size)!)}</span> : null}
       </div>
       {hasValidSha ? <div className="updateHashRow">
-        <span className="hash" title={sha256}>SHA-256: {formatShortSha256(sha256)}</span>
+        <span className="hash updateHashText" title={sha256}>SHA-256 · {formatShortSha256(sha256)}</span>
         <button
           type="button"
-          className={`miniBtn updateCopyBtn${copiedSha ? " isCopied" : ""}`}
+          className={`updateCopyBtn${copiedSha ? " isCopied" : ""}`}
           aria-label={t("update.copyChecksum")}
           onClick={() => void copySha()}
         >
-          {copiedSha ? <Check /> : <Copy />}{t("common.copy")}
+          {copiedSha ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copiedSha ? (isEn ? "Copied" : "已复制") : t("common.copy")}</span>
         </button>
-      </div> : <p className="warnText">{t("update.missingChecksum")}</p>}
+      </div> : <p className="warnText updateMissingSha">{t("update.missingChecksum")}</p>}
     </div>
 
     {stage === "downloading" && <div className="updateProgressBox" role="status" aria-live="polite">
@@ -239,6 +265,6 @@ export function UpdateModal({ result, progress, onClose, onNotify }: UpdateModal
       <p>{errorText}</p>
     </div>}
 
-    <p className="mutedSmall pair"><ShieldCheck />{t("update.securityHint")}</p>
+    <p className="updateSecurityHint"><ShieldCheck size={12.5} aria-hidden="true" /><span>{t("update.securityHint")}</span></p>
   </Sheet>;
 }

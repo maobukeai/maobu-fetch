@@ -1,14 +1,13 @@
-import type { ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Archive, ArrowDown, ArrowUp, ArrowUpToLine, ChevronRight, CircleStop, Copy, ExternalLink, Eye, FolderOutput, Info,
-  Laptop, ListOrdered, Pause, Play, RotateCw, Share2, Trash2,
+  Archive, ArrowDown, ArrowUp, ArrowUpToLine, CircleStop, Copy, ExternalLink, Eye, FolderOutput, Info,
+  Laptop, ListOrdered, Play, RotateCw, Share2, Trash2,
 } from "lucide-react";
 import type { DownloadTask } from "../bridge";
 import { active, canRedownloadCompletedTask, previewKind, taskControl, type QueueDirection, type TaskControlAction } from "../model";
-import { taskControlLabel, taskStatusLabel, taskTitle, useTaskText } from "../task-list-text";
+import { taskControlLabel, taskTitle, useTaskText } from "../task-list-text";
 import { useWorkspaceText } from "../workspace-text";
 import { singleTaskMediaFile, type TaskMediaFile } from "../task-media-file";
-import { Sheet } from "../Sheet";
 import "./ui-primitives.css";
 
 export interface ActionMenuItem {
@@ -23,81 +22,122 @@ export interface ActionMenuItem {
 
 export interface ActionMenuGroup {
   title?: string;
+  showTitle?: boolean;
   items: ActionMenuItem[];
 }
 
 export interface ActionMenuProps {
   title: string;
   subtitle?: string;
+  anchorTaskId?: string;
   groups: ActionMenuGroup[];
   close: () => void;
 }
 
-export function ActionMenu({ title, subtitle, groups, close }: ActionMenuProps) {
-  const text = useWorkspaceText();
+function escapeAttrValue(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+export function ActionMenu({ title, anchorTaskId, groups, close }: ActionMenuProps) {
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; right: number; flipUp: boolean }>({
+    top: 56,
+    right: 10,
+    flipUp: false,
+  });
+
+  const updatePos = useCallback(() => {
+    const menuEl = popoverRef.current;
+    if (!menuEl) return;
+    const host = (menuEl.offsetParent as HTMLElement | null) ?? menuEl.parentElement;
+    if (!host) return;
+    const hostRect = host.getBoundingClientRect();
+    const menuHeight = Math.min(menuEl.offsetHeight || 220, Math.max(120, hostRect.height - 20));
+    if (!anchorTaskId) {
+      setPos({ top: 56, right: 10, flipUp: false });
+      return;
+    }
+    const anchor = document.querySelector(`[data-task-menu-id="${escapeAttrValue(anchorTaskId)}"]`);
+    if (!(anchor instanceof HTMLElement)) {
+      setPos({ top: 56, right: 10, flipUp: false });
+      return;
+    }
+    const btnRect = anchor.getBoundingClientRect();
+    const right = Math.max(8, Math.round(hostRect.right - btnRect.right));
+    const spaceBelow = hostRect.bottom - btnRect.bottom - 14;
+    const spaceAbove = btnRect.top - hostRect.top - 10;
+    const flipUp = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+    const rawTop = flipUp
+      ? Math.round(btnRect.top - hostRect.top - menuHeight - 4)
+      : Math.round(btnRect.bottom - hostRect.top + 4);
+    const maxTop = Math.max(8, Math.round(hostRect.height - menuHeight - 10));
+    const top = Math.max(8, Math.min(rawTop, maxTop));
+    setPos(prev => (prev.top === top && prev.right === right && prev.flipUp === flipUp ? prev : { top, right, flipUp }));
+  }, [anchorTaskId]);
+
+  useLayoutEffect(() => {
+    updatePos();
+  }, [updatePos, groups.length]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (anchorTaskId && target.closest(`[data-task-menu-id="${escapeAttrValue(anchorTaskId)}"]`)) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    const onRelayout = () => updatePos();
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onRelayout);
+    window.addEventListener("scroll", onRelayout, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onRelayout);
+      window.removeEventListener("scroll", onRelayout, true);
+    };
+  }, [anchorTaskId, close, updatePos]);
+
   const nonEmpty = groups.filter(g => g.items.length > 0);
   return (
-    <Sheet variant="dialog" title={title} subtitle={subtitle} close={close} className="mbActionSheet">
-      <div className="mbActionGroups">
-        {nonEmpty.map((group, gi) => {
-          const isQuickStrip = gi === 0 && group.items.length >= 2;
-          return (
-            <section key={group.title || gi} className="mbActionGroup" aria-label={group.title || text("quickActions")}>
-              {isQuickStrip ? (
-                <div className="mbActionQuickGrid">
-                  {group.items.map((item, idx) => {
-                    const isWide = group.items.length >= 3 && group.items.length % 2 === 1 && idx === group.items.length - 1;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={item.disabled}
-                        title={item.hint}
-                        className={"mbActionItem mbActionTile" + (isWide ? " isWide" : "") + (item.danger ? " isDanger" : "")}
-                        onClick={() => {
-                          close();
-                          item.onSelect();
-                        }}
-                      >
-                        {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
-                        <strong>{item.label}</strong>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <>
-                  {group.title && <h3 className="mbActionGroupTitle">{group.title}</h3>}
-                  <div className="mbActionCard">
-                    {group.items.map(item => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={item.disabled}
-                        title={item.hint}
-                        className={"mbActionItem" + (item.danger ? " isDanger" : "")}
-                        onClick={() => {
-                          close();
-                          item.onSelect();
-                        }}
-                      >
-                        <span className="mbActionItemMain">
-                          {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
-                          <span className="mbActionItemText">
-                            <strong>{item.label}</strong>
-                          </span>
-                        </span>
-                        <ChevronRight className="mbActionChevron" aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </section>
-          );
-        })}
-      </div>
-    </Sheet>
+    <div
+      ref={popoverRef}
+      role="menu"
+      aria-label={title}
+      data-state="open"
+      className={"mbActionSheet" + (pos.flipUp ? " isFlipUp" : "")}
+      style={{ top: `${pos.top}px`, right: `${pos.right}px` }}
+    >
+      {nonEmpty.map((group, gi) => (
+        <Fragment key={group.title || gi}>
+          {gi > 0 && <div className="mbActionSep" role="separator" />}
+          {group.showTitle && group.title && <div className="mbActionGroupTitle">{group.title}</div>}
+          {group.items.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              title={item.hint}
+              className={"mbActionItem" + (item.danger ? " isDanger" : "")}
+              onClick={() => {
+                close();
+                item.onSelect();
+              }}
+            >
+              {item.icon && <span className="mbActionItemIcon" aria-hidden="true">{item.icon}</span>}
+              <strong className="mbActionItemLabel">{item.label}</strong>
+            </button>
+          ))}
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -162,14 +202,14 @@ export function TaskQuickMenu({
     primary.push({ id: "view", label: text("viewImage"), icon: <Eye />, onSelect: onViewImage });
   }
   if (systemOpen && !systemMediaOpen) primary.push(systemOpen);
-  if (control) {
+  if (control && control.action !== "pause" && control.action !== "resume") {
     primary.push({
       id: "toggle",
       label: taskControlLabel(t, control.action, taskText),
-      icon: control.action === "pause" ? <Pause /> : control.action === "resume" ? <Play /> : <RotateCw />,
+      icon: <RotateCw />,
       onSelect: () => onAction(control.action),
     });
-  } else if (canRedownloadCompletedTask(t)) {
+  } else if (!control && canRedownloadCompletedTask(t)) {
     primary.push({ id: "redownload", label: text("redownload"), icon: <RotateCw />, onSelect: () => onAction("redownload") });
   }
   if (!done) {
@@ -204,11 +244,11 @@ export function TaskQuickMenu({
   return (
     <ActionMenu
       title={title}
-      subtitle={taskStatusLabel(t.status, taskText)}
+      anchorTaskId={t.id}
       close={close}
       groups={[
         { title: text("taskControls"), items: primary },
-        { title: queue ? text("queueGroup", { position: queue.position, count: queue.count }) : undefined, items: movement },
+        { title: queue ? text("queueGroup", { position: queue.position, count: queue.count }) : undefined, showTitle: Boolean(queue), items: movement },
         { title: text("sharing"), items: shareGroup },
         { items: removeGroup },
       ]}

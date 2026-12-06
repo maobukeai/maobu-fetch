@@ -907,7 +907,8 @@ pub async fn download_release_asset(
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(asset.size);
     let target = std::env::temp_dir().join(file_name);
-    let file = tokio::fs::File::create(&target)
+    let part = std::env::temp_dir().join(format!("{file_name}.{}.part", uuid::Uuid::new_v4()));
+    let file = tokio::fs::File::create(&part)
         .await
         .map_err(|e| format!("无法创建临时文件：{e}"))?;
     let mut writer = tokio::io::BufWriter::new(file);
@@ -915,31 +916,40 @@ pub async fn download_release_asset(
     let mut stream = response.bytes_stream();
     let mut downloaded: u64 = 0;
     let mut last_emit = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
+    let write_result: Result<(), String> = async {
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
+            writer
+                .write_all(&chunk)
+                .await
+                .map_err(|e| format!("写入临时文件失败：{e}"))?;
+            hasher.update(&chunk);
+            downloaded += chunk.len() as u64;
+            // 进度事件节流至 ~150ms 一次，避免高频 emit（AGENTS.md §8）。
+            if last_emit.elapsed() >= Duration::from_millis(150) {
+                last_emit = std::time::Instant::now();
+                let _ = app.emit(
+                    "update-download-progress",
+                    UpdateDownloadProgress {
+                        kind,
+                        downloaded,
+                        total,
+                    },
+                );
+            }
+        }
         writer
-            .write_all(&chunk)
+            .flush()
             .await
             .map_err(|e| format!("写入临时文件失败：{e}"))?;
-        hasher.update(&chunk);
-        downloaded += chunk.len() as u64;
-        // 进度事件节流至 ~150ms 一次，避免高频 emit（AGENTS.md §8）。
-        if last_emit.elapsed() >= Duration::from_millis(150) {
-            last_emit = std::time::Instant::now();
-            let _ = app.emit(
-                "update-download-progress",
-                UpdateDownloadProgress {
-                    kind,
-                    downloaded,
-                    total,
-                },
-            );
-        }
+        Ok(())
     }
-    writer
-        .flush()
-        .await
-        .map_err(|e| format!("写入临时文件失败：{e}"))?;
+    .await;
+    drop(writer);
+    if let Err(err) = write_result {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(err);
+    }
     let _ = app.emit(
         "update-download-progress",
         UpdateDownloadProgress {
@@ -950,10 +960,15 @@ pub async fn download_release_asset(
     );
     let actual = hex::encode(hasher.finalize());
     if !actual.eq_ignore_ascii_case(expected) {
-        let _ = tokio::fs::remove_file(&target).await;
+        let _ = tokio::fs::remove_file(&part).await;
         return Err(format!(
             "SHA-256 校验失败（期望 {expected}，实际 {actual}），已删除下载文件，请重试或手动下载"
         ));
+    }
+    let _ = tokio::fs::remove_file(&target).await;
+    if let Err(e) = tokio::fs::rename(&part, &target).await {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(format!("无法发布已校验的更新文件：{e}"));
     }
     Ok(target)
 }

@@ -66,11 +66,13 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
   const [busyAction, setBusyAction] = useState<string>();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const diagnoseSeqRef = useRef(0);
   const rawContentId = useId();
 
   const shouldDiagnose = TRIGGERING_STATUSES.includes(status);
 
   useEffect(() => {
+    const seq = ++diagnoseSeqRef.current;
     setDiagnosis(undefined);
     setError(undefined);
     setRawOpen(false);
@@ -79,15 +81,18 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-    if (!shouldDiagnose) return;
+    if (!shouldDiagnose) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     void api.diagnose(taskId)
-      .then((result) => { if (!cancelled) setDiagnosis(result); })
-      .catch((err) => { if (!cancelled) setError(String(err)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then((result) => { if (!cancelled && diagnoseSeqRef.current === seq) setDiagnosis(result); })
+      .catch((err) => { if (!cancelled && diagnoseSeqRef.current === seq) setError(String(err)); })
+      .finally(() => { if (!cancelled && diagnoseSeqRef.current === seq) setLoading(false); });
     return () => { cancelled = true; };
-  }, [taskId, shouldDiagnose]);
+  }, [taskId, status, shouldDiagnose]);
 
   useEffect(() => {
     return () => {
@@ -121,12 +126,13 @@ export function DiagnosisPanel({ taskId, status, notify, onOpenProxySettings, on
         <AlertCircle size={14} aria-hidden="true" />
         <span>诊断请求失败：{error}</span>
         <button type="button" className="diagnosis-retry" onClick={() => {
+          const seq = ++diagnoseSeqRef.current;
           setError(undefined);
           setLoading(true);
           void api.diagnose(taskId)
-            .then(setDiagnosis)
-            .catch((err) => setError(String(err)))
-            .finally(() => setLoading(false));
+            .then((result) => { if (diagnoseSeqRef.current === seq) setDiagnosis(result); })
+            .catch((err) => { if (diagnoseSeqRef.current === seq) setError(String(err)); })
+            .finally(() => { if (diagnoseSeqRef.current === seq) setLoading(false); });
         }}>重试</button>
       </div>
     );

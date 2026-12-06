@@ -240,8 +240,13 @@ export function MediaCredentialsPanel({
     if (!editing.referer) {
       if (lower.includes("bilibili.com")) next.referer = "https://www.bilibili.com/";
       else if (lower.includes("douyin.com")) next.referer = "https://www.douyin.com/";
+      else if (lower.includes("tiktok.com")) next.referer = "https://www.tiktok.com/";
       else if (lower.includes("twitter.com") || lower.includes("x.com")) next.referer = "https://x.com/";
       else if (lower.includes("youtube.com")) next.referer = "https://www.youtube.com/";
+      else if (lower.includes("weibo.com") || lower.includes("weibo.cn")) next.referer = "https://weibo.com/";
+      else if (lower.includes("xiaohongshu.com") || lower.includes("rednote.com") || lower.includes("redbook.com")) next.referer = "https://www.xiaohongshu.com/";
+      else if (lower.includes("kuaishou.com") || lower.includes("gifshow.com") || lower.includes("kwai.com")) next.referer = "https://www.kuaishou.com/";
+      else if (lower.includes("ixigua.com")) next.referer = "https://www.ixigua.com/";
     }
     setEditing(next);
   };
@@ -423,11 +428,18 @@ export function MediaCredentialsPanel({
                   {[
                     { name: "百度网盘", domain: "pan.baidu.com" },
                     { name: "夸克网盘", domain: "pan.quark.cn" },
+                    { name: "123云盘", domain: "123pan.com" },
+                    { name: "蓝奏云", domain: "lanzoux.com" },
                     { name: "PikPak", domain: "mypikpak.com" },
                     { name: "B站", domain: "bilibili.com" },
                     { name: "抖音", domain: "douyin.com" },
+                    { name: "TikTok", domain: "tiktok.com" },
                     { name: "YouTube", domain: "youtube.com" },
                     { name: "Twitter/X", domain: "twitter.com" },
+                    { name: "小红书", domain: "xiaohongshu.com" },
+                    { name: "快手", domain: "kuaishou.com" },
+                    { name: "微博", domain: "weibo.com" },
+                    { name: "西瓜视频", domain: "ixigua.com" },
                   ].map((p) => (
                     <button
                       key={p.domain}

@@ -14,8 +14,8 @@ fn roots(platform: MediaPlatform) -> &'static [&'static str] {
         YouTube => &["youtube.com"],
         Bilibili => &["bilibili.com"],
         Weibo => &["weibo.com", "weibo.cn"],
-        Xiaohongshu => &["xiaohongshu.com", "rednote.com"],
-        Kuaishou => &["kuaishou.com", "gifshow.com"],
+        Xiaohongshu => &["xiaohongshu.com", "rednote.com", "redbook.com"],
+        Kuaishou => &["kuaishou.com", "gifshow.com", "kwai.com"],
         Xigua => &["ixigua.com"],
         _ => &[],
     }

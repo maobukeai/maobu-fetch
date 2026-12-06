@@ -36,7 +36,9 @@
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity 130ms ease;
 }
+.mbToggleRow:not(.isDisabled):active { opacity: 0.86; }
 .mbToggleRow.isDisabled { opacity: 0.5; cursor: default; }
 .mbToggleText { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .mbToggleLabel { font-size: 14px; font-weight: 500; color: var(--ink); line-height: 1.35; }
@@ -80,7 +82,7 @@
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 0.5px 1px rgba(0, 0, 0, 0.14);
   transform: translate3d(0, 0, 0);
-  transition: transform 220ms var(--mb-ease-spring), width 150ms var(--mb-ease-snappy);
+  transition: transform 240ms var(--mb-ease-spring-bounce, var(--mb-ease-spring)), width 140ms var(--mb-ease-snappy);
   will-change: transform;
 }
 .mbSwitch.isOn .mbSwitchThumb { transform: translate3d(19px, 0, 0); }
@@ -124,7 +126,7 @@
   will-change: transform, width;
 }
 .mbSeg.isAnimated .mbSegThumb {
-  transition: transform 240ms var(--mb-ease-spring), width 240ms var(--mb-ease-spring);
+  transition: transform 260ms var(--mb-ease-spring), width 260ms var(--mb-ease-spring);
 }
 .mbSeg-pill .mbSegThumb {
   top: 3px;
@@ -174,7 +176,7 @@
   white-space: nowrap;
   transition: color 180ms ease, transform var(--mb-dur-press) var(--mb-ease-snappy);
 }
-.mbSeg .mbSegBtn:active { background: transparent; transform: scale(0.975); }
+.mbSeg .mbSegBtn:active { background: transparent; transform: scale(0.96); }
 .mbSeg.mbSeg-sm .mbSegBtn { min-height: 30px; font-size: 12.5px; padding: 4px 6px; }
 .mbSeg.mbSeg-underline .mbSegBtn { min-height: 40px; border-radius: 0; padding: 6px 6px; font-size: 13.5px; }
 .mbSeg .mbSegBtn.isActive { color: var(--ink); font-weight: 650; }
@@ -292,6 +294,7 @@
   border-bottom: 1px solid var(--line);
 }
 .sheetTitles { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.sheetTitleRow { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .sheetTitles h2 { font-size: 16.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheetSubtitle { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheetClose {
@@ -303,8 +306,12 @@
   color: var(--muted);
   transition: background-color 150ms ease, color 150ms ease, transform var(--mb-dur-press) var(--mb-ease-snappy);
 }
-.sheetClose:active { transform: scale(0.92); color: var(--ink); }
+.sheetClose:active { transform: scale(0.9); color: var(--ink); }
 .sheetClose svg { width: 16px; height: 16px; }
+.sheetSubheader {
+  padding: 0 18px 8px;
+  flex-shrink: 0;
+}
 .sheetBody {
   display: grid;
   grid-gap: 12px;
@@ -312,6 +319,19 @@
   overflow: auto;
   font-size: 14px;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+}
+.sheetBody::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.sheetBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sheetBody::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 999px;
 }
 .sheet:has(> .sheetFooter) .sheetBody {
   padding-bottom: 16px;
@@ -363,100 +383,306 @@
   .veil.veilDialog { padding: 10px; }
 }
 
-/* ActionMenu grouped cards & quick-action 2-column grid */
-.mbActionGroups { display: grid; gap: 10px; }
-.mbActionGroup { display: grid; gap: 6px; }
-.mbActionGroupTitle { font-size: 11.5px; font-weight: 600; color: var(--muted); padding-left: 4px; letter-spacing: 0.01em; }
-.mbActionQuickGrid {
+/* Scheme A1 · Row-Anchored Frosted-Glass ActionMenu Popover */
+@keyframes mbActionPopDown {
+  from { opacity: 0; transform: scale(0.95) translateY(-4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes mbActionPopUp {
+  from { opacity: 0; transform: scale(0.95) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.mbActionSheet {
+  position: absolute;
+  z-index: 38;
+  width: min(192px, calc(100% - 16px));
+  max-height: calc(100% - 18px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 5px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.93);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(26, 29, 34, 0.09);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 2px;
+  transform-origin: top right;
+  animation: mbActionPopDown 160ms var(--mb-ease-spring);
 }
-.mbActionItem.mbActionTile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 62px;
-  padding: 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--soft);
-  text-align: center;
-  color: var(--ink);
-  transition: transform var(--mb-dur-press) var(--mb-ease-snappy), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+.mbActionSheet.isFlipUp {
+  transform-origin: bottom right;
+  animation-name: mbActionPopUp;
 }
-.mbActionItem.mbActionTile.isWide {
-  grid-column: 1 / -1;
-  flex-direction: row;
-  min-height: 46px;
-  padding: 8px 12px;
-  gap: 9px;
+.mbActionSheet::-webkit-scrollbar { display: none; }
+:root[data-theme="dark"] .mbActionSheet {
+  background: rgba(28, 33, 43, 0.93);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-.mbActionItem.mbActionTile:not(:disabled):active {
-  background: var(--blueSoft);
-  border-color: var(--blue);
-  color: var(--blue);
-  transform: scale(0.965);
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mbActionSheet {
+    background: rgba(28, 33, 43, 0.93);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
 }
-.mbActionItem.mbActionTile .mbActionItemIcon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--surface);
-  color: var(--blue);
-  box-shadow: var(--mb-icon-shadow);
+.mbActionSep {
+  height: 1px;
+  background: var(--line);
+  margin: 3px 6px;
 }
-.mbActionItem.mbActionTile strong {
-  font-size: 12.5px;
+.mbActionGroupTitle {
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.mbActionCard {
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  overflow: hidden;
-  background: var(--soft);
-  display: grid;
+  color: var(--muted);
+  padding: 3px 9px 2px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
 }
 .mbActionItem {
   width: 100%;
-  min-height: 44px;
-  padding: 8px 11px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 9px;
   border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--soft);
-  justify-content: space-between;
-  text-align: left;
-  transition: background-color 150ms ease, transform var(--mb-dur-press) var(--mb-ease-snappy);
-}
-.mbActionItem:last-child { border-bottom: 0; }
-.mbActionItem:not(:disabled):active { background: var(--blueSoft); transform: scale(0.985); }
-.mbActionItemMain { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
-.mbActionItemIcon {
-  width: 28px;
-  height: 28px;
   border-radius: 8px;
-  display: grid;
-  place-items: center;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  transition: background-color 140ms ease, transform var(--mb-dur-press) var(--mb-ease-snappy);
+}
+.mbActionItem:not(:disabled):hover,
+.mbActionItem:not(:disabled):active {
+  background: var(--soft);
+}
+.mbActionItem:not(:disabled):active {
+  transform: scale(0.975);
+}
+.mbActionItemIcon {
+  width: 15px;
+  height: 15px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  opacity: 0.82;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 140ms ease, opacity 140ms ease;
+}
+.mbActionItemIcon svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.75;
+}
+.mbActionItem:not(:disabled):hover .mbActionItemIcon {
+  color: var(--ink);
+  opacity: 1;
+}
+.mbActionItemLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mbActionItem.isDanger {
+  color: var(--bad);
+}
+.mbActionItem.isDanger .mbActionItemIcon {
+  background: transparent;
+  color: var(--bad);
+  opacity: 0.9;
+}
+.mbActionItem.isDanger .mbActionItemLabel {
+  color: var(--bad);
+}
+.mbActionItem.isDanger:not(:disabled):hover,
+.mbActionItem.isDanger:not(:disabled):active {
+  background: var(--badSoft);
+}
+.mbActionItem.isDanger:not(:disabled):hover .mbActionItemIcon {
+  color: var(--bad);
+  opacity: 1;
+}
+
+/* Unified Frosted-Glass CustomSelect (matches Desktop Select.tsx & Mobile ActionMenu) */
+@keyframes mbSelectPopDown {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes mbSelectPopUp {
+  from { opacity: 0; transform: scale(0.96) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.mbSelectTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--mb-icon-shadow);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms var(--mb-ease-snappy), border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.mbSelectTrigger:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+}
+.mbSelectTrigger:not(:disabled):active {
+  transform: scale(0.985);
+  background: var(--soft);
+}
+.mbSelectTrigger.isOpen {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2.5px var(--blueSoft);
+}
+.mbSelectTrigger:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.mbSelectLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mbSelectChevron {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 180ms var(--mb-ease-spring), color 150ms ease;
+}
+.mbSelectChevron.isOpen {
+  transform: rotate(180deg);
+  color: var(--blue);
+}
+.mbSelectMenu {
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(26, 29, 34, 0.09);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  box-sizing: border-box;
+  overflow: hidden;
+  transform-origin: top center;
+  animation: mbSelectPopDown 165ms var(--mb-ease-spring);
+}
+.mbSelectMenu.isFlipUp {
+  transform-origin: bottom center;
+  animation-name: mbSelectPopUp;
+}
+:root[data-theme="dark"] .mbSelectMenu,
+.mbSelectMenu.isDarkTone {
+  background: rgba(28, 33, 43, 0.94);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mbSelectMenu {
+    background: rgba(28, 33, 43, 0.94);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+.mbSelectOptions {
+  display: grid;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.mbSelectOptions::-webkit-scrollbar {
+  display: none;
+}
+.mbSelectOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  box-sizing: border-box;
+  transition: transform 110ms var(--mb-ease-snappy), background-color 110ms ease, color 110ms ease;
+}
+.mbSelectOption:not(.isDisabled):active {
+  transform: scale(0.98);
+}
+.mbSelectOption:hover:not(.isDisabled),
+.mbSelectOption.isActive:not(.isDisabled) {
+  background: var(--soft);
+}
+.mbSelectOption.isSelected {
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-weight: 600;
+}
+.mbSelectOption.isDisabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mbSelectMenu.isDarkTone .mbSelectOption {
+  color: #edf1f7;
+}
+.mbSelectMenu.isDarkTone .mbSelectOption:hover:not(.isDisabled),
+.mbSelectMenu.isDarkTone .mbSelectOption.isActive:not(.isDisabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+.mbSelectMenu.isDarkTone .mbSelectOption.isSelected {
+  background: rgba(79, 156, 249, 0.2);
+  color: #7ab8ff;
+}
+.mbSelectMenu.isDarkTone .mbSelectCheck {
+  color: #7ab8ff;
+}
+.mbSelectOptionLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mbSelectCheck {
+  width: 14px;
+  height: 14px;
+  color: var(--blue);
   flex-shrink: 0;
 }
-.mbActionItemIcon svg { width: 15px; height: 15px; }
-.mbActionItemText { display: grid; gap: 1px; min-width: 0; }
-.mbActionItemText strong { font-size: 13px; font-weight: 550; }
-.mbActionItemText small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
-.mbActionChevron { width: 15px; height: 15px; color: var(--muted); opacity: 0.72; flex-shrink: 0; }
-.mbActionItem.isDanger .mbActionItemIcon { background: var(--badSoft); color: var(--bad); box-shadow: none; }
-.mbActionItem.isDanger .mbActionItemText strong,
-.mbActionItem.isDanger.mbActionTile strong { color: var(--bad); }
-.mbActionItem.isDanger .mbActionChevron { color: var(--bad); opacity: 0.75; }
-.mbActionItem.isDanger:not(:disabled):active { background: var(--badSoft); border-color: var(--bad); }
 
 @media (prefers-reduced-motion: reduce) {
   .mbSwitchTrack,
@@ -467,7 +693,12 @@
   .sheet,
   .sheetGrabber,
   .sheetClose,
-  .mbActionItem {
+  .mbActionItem,
+  .mbSelectTrigger,
+  .mbSelectChevron,
+  .mbSelectMenu,
+  .mbSelectOption {
     transition: none !important;
+    animation: none !important;
   }
 }

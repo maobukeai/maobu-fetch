@@ -16,6 +16,7 @@ const TRACKED_SETTINGS_KEYS: ReadonlyArray<keyof MobileAppSettings> = [
   "notifications",
   "notify_on_complete",
   "completion_sound_enabled",
+  "notify_sound_enabled",
   "notify_on_failure",
   "notify_failure_sound_enabled",
   "bt_seed_enabled",

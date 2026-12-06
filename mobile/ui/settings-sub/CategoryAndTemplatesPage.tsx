@@ -5,6 +5,7 @@ import {
   RefreshCw, SlidersHorizontal, Trash2, Zap,
 } from "lucide-react";
 import { call, message } from "../bridge";
+import { CustomSelect } from "../components/CustomSelect";
 import { SegmentedSlider } from "../components/SegmentedSlider";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { DomainTemplates } from "./DomainTemplates";
@@ -266,12 +267,16 @@ export function CategoryAndTemplatesPage({
             </label>
             <div className="pair">
               <label className="field">{text("matchBy")}
-                <select value={ruleType} onChange={e => setRuleType(e.target.value)}>
-                  <option value="ext">{text("extensions")}</option>
-                  <option value="domain">{text("sourceDomain")}</option>
-                  <option value="mime">{text("mimeType")}</option>
-                  <option value="regex">{text("filenameRegex")}</option>
-                </select>
+                <CustomSelect
+                  value={ruleType}
+                  onChange={next => setRuleType(String(next))}
+                  options={[
+                    { value: "ext", label: text("extensions") },
+                    { value: "domain", label: text("sourceDomain") },
+                    { value: "mime", label: text("mimeType") },
+                    { value: "regex", label: text("filenameRegex") },
+                  ]}
+                />
               </label>
               <label className="field">{text("archiveFolder")}
                 <input value={ruleTargetDir} onChange={e => setRuleTargetDir(e.target.value)} placeholder={text("videoFolderExample")} />
@@ -344,9 +349,11 @@ export function CategoryAndTemplatesPage({
             </label>
             <div className="pair">
               <label className="field">{text("defaultConnections")}
-                <select value={tplConns} onChange={e => setTplConns(Number(e.target.value))}>
-                  {ALLOWED_CONNECTIONS.map(c => <option key={c} value={c}>{text("connections", { count: c })}</option>)}
-                </select>
+                <CustomSelect
+                  value={tplConns}
+                  onChange={next => setTplConns(Number(next))}
+                  options={ALLOWED_CONNECTIONS.map(c => ({ value: c, label: text("connections", { count: c }) }))}
+                />
               </label>
               <label className="field">{text("taskSpeedLimit")}
                 <input type="number" min="0" value={tplSpeed} onChange={e => setTplSpeed(Math.max(0, Number(e.target.value)))} />
@@ -358,11 +365,15 @@ export function CategoryAndTemplatesPage({
             </label>
             {tplSchedule && <button type="button" className="miniBtn" onClick={() => setTplSchedule("")}>{text("clearScheduledStart")}</button>}
             <label className="field">{text("collisionPolicy")}
-              <select value={tplCollision} onChange={e => setTplCollision(e.target.value as CollisionPolicy)}>
-                <option value="rename">{text("rename")}</option>
-                <option value="skip">{text("skip")}</option>
-                <option value="overwrite">{text("overwrite")}</option>
-              </select>
+              <CustomSelect
+                value={tplCollision}
+                onChange={next => setTplCollision(next as CollisionPolicy)}
+                options={[
+                  { value: "rename", label: text("rename") },
+                  { value: "skip", label: text("skip") },
+                  { value: "overwrite", label: text("overwrite") },
+                ]}
+              />
             </label>
             <div className="between">
               <span className="mutedSmall">{text("destination", { folder: tplDirLabel || text("globalFolder") })}</span>

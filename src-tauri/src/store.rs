@@ -1189,10 +1189,16 @@ impl Store {
         &self,
         domain: &str,
     ) -> Result<Option<MediaCredential>, String> {
-        if let Some(cred) = self.media_credential_get(domain).await? {
+        let normalized = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+        let query_domain = if normalized.is_empty() { domain } else { normalized.as_str() };
+        if let Some(cred) = self.media_credential_get(query_domain).await? {
             return Ok(Some(cred));
         }
-        let parts: Vec<&str> = domain.split('.').collect();
+        // 兼容旧版带前导点写入的凭证记录（如 ".123pan.com"）
+        if let Some(cred) = self.media_credential_get(&format!(".{query_domain}")).await? {
+            return Ok(Some(cred));
+        }
+        let parts: Vec<&str> = query_domain.split('.').collect();
         for i in 1..parts.len() {
             if parts.len() - i < 2 {
                 break;
@@ -1201,10 +1207,41 @@ impl Store {
             if let Some(cred) = self.media_credential_get(&parent).await? {
                 return Ok(Some(cred));
             }
+            if let Some(cred) = self.media_credential_get(&format!(".{parent}")).await? {
+                return Ok(Some(cred));
+            }
         }
-        let platform = crate::media_platforms::detect_platform(&format!("https://{domain}"));
+        // 网盘域不依赖 /s/ 路径前缀即可识别别名组（避免 detect_platform 对裸域名返回 Unknown）
+        let drive_aliases: &[&str] = if query_domain == "quark.cn" || query_domain.ends_with(".quark.cn") {
+            &["pan.quark.cn", "drive.quark.cn", "drive-pc.quark.cn", "quark.cn"]
+        } else if query_domain == "mypikpak.com"
+            || query_domain.ends_with(".mypikpak.com")
+            || query_domain == "mypikpak.net"
+            || query_domain.ends_with(".mypikpak.net")
+            || query_domain == "pikpak.me"
+            || query_domain.ends_with(".pikpak.me")
+        {
+            &["mypikpak.com", "mypikpak.net", "pikpak.me"]
+        } else if crate::pan123::is_pan123_host(query_domain) {
+            crate::pan123::PAN123_DOMAINS
+        } else if crate::lanzou::is_lanzou_host(query_domain) {
+            &["lanzoux.com", "lanzoui.com", "lanzouy.com", "lanzouv.com", "lanzoup.com", "lanzou.com", "ilanzou.com"]
+        } else {
+            &[]
+        };
+        for &alt_domain in drive_aliases {
+            if alt_domain != query_domain {
+                if let Some(cred) = self.media_credential_get(alt_domain).await? {
+                    return Ok(Some(cred));
+                }
+                if let Some(cred) = self.media_credential_get(&format!(".{alt_domain}")).await? {
+                    return Ok(Some(cred));
+                }
+            }
+        }
+        let platform = crate::media_platforms::detect_platform(&format!("https://{query_domain}"));
         for &alt_domain in platform.candidate_domains() {
-            if alt_domain != domain {
+            if alt_domain != query_domain {
                 if let Some(cred) = self.media_credential_get(alt_domain).await? {
                     return Ok(Some(cred));
                 }
@@ -1769,7 +1806,11 @@ fn seed_builtin_platform_naming_templates(connection: &Connection) -> Result<(),
               ('twitter-default','twitter','{title}_{id}',1,1),
               ('youtube-default','youtube','{title}_{id}',1,1),
               ('bilibili-default','bilibili','{title}_{bvid}',1,1),
-              ('weibo-default','weibo','{title}_{date}',1,1);
+              ('weibo-default','weibo','{title}_{date}',1,1),
+              ('xiaohongshu-default','xiaohongshu','{title}_{date}',1,1),
+              ('kuaishou-default','kuaishou','{title}_{date}',1,1),
+              ('xigua-default','xigua','{title}_{date}',1,1),
+              ('telegram-default','telegram','{title}_{date}',1,1);
             "#,
         )
         .map_err(|e| e.to_string())?;
@@ -1805,24 +1846,32 @@ fn seed_builtin_platform_naming_templates(connection: &Connection) -> Result<(),
     Ok(())
 }
 
-fn encode_task_headers(headers: &HashMap<String,String>) -> Result<String,String> {
+fn encode_task_headers(headers: &HashMap<String, String>) -> Result<String, String> {
     let json = serde_json::to_string(headers).map_err(|_| "请求头无法保存")?;
-    #[cfg(target_os = "android")]
     if !headers.is_empty() {
+        #[cfg(target_os = "android")]
         return encrypt_password(&json).map(|cipher| format!("keystore:v1:{cipher}"));
+        #[cfg(windows)]
+        return encrypt_password(&json).map(|cipher| format!("dpapi:v1:{cipher}"));
     }
     Ok(json)
 }
 
 fn task_from_row(row: &Row<'_>) -> rusqlite::Result<DownloadTask> {
     let headers_json: String = row.get("headers_json")?;
-    #[cfg(target_os = "android")]
-    let headers_json = match headers_json.strip_prefix("keystore:v1:") {
-        Some(cipher) => decrypt_password(cipher).map_err(|_| rusqlite::Error::FromSqlConversionFailure(
-            row.as_ref().column_index("headers_json").unwrap_or(0), rusqlite::types::Type::Text,
-            "无法解密下载请求头，请解锁设备后重试".into()
-        ))?,
-        None => headers_json,
+    let headers_json = if let Some(cipher) = headers_json
+        .strip_prefix("keystore:v1:")
+        .or_else(|| headers_json.strip_prefix("dpapi:v1:"))
+    {
+        decrypt_password(cipher).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                row.as_ref().column_index("headers_json").unwrap_or(0),
+                rusqlite::types::Type::Text,
+                "无法解密下载请求头，请解锁设备后重试".into(),
+            )
+        })?
+    } else {
+        headers_json
     };
     let media_json: String = row.get("media_json")?;
     let collision_json: String = row.get("collision_policy")?;

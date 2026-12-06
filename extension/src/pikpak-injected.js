@@ -75,7 +75,7 @@
       try {
         const url = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
         if (
-          url.includes("mypikpak.com") &&
+          (url.includes("mypikpak.com") || url.includes("mypikpak.net")) &&
           (url.includes("/file_info") || url.includes("/share/detail") || url.includes("/download") || url.includes("/share/"))
         ) {
           const clone = resp.clone();
@@ -105,7 +105,7 @@
       try {
         const url = String(this._maobu_url || "");
         if (
-          url.includes("mypikpak.com") &&
+          (url.includes("mypikpak.com") || url.includes("mypikpak.net")) &&
           (url.includes("/file_info") || url.includes("/share/detail") || url.includes("/download") || url.includes("/share/"))
         ) {
           const data = JSON.parse(this.responseText);

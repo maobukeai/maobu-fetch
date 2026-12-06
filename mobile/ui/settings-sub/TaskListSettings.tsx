@@ -1,6 +1,6 @@
 import { useSettingsText } from "../settings-text";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { Download, Upload } from "lucide-react";
+import { Download, ListChecks, Upload } from "lucide-react";
 import { call, message } from "../bridge";
 import { Sheet } from "../Sheet";
 import { saveTaskListJson, type TaskListCounts } from "../task-list-files";
@@ -76,7 +76,7 @@ export function TaskListSettings({ onNotify, onReview, backRef }: {
   });
 
   return <details className="settingsFold" aria-busy={busy}>
-    <summary data-summary={text("summaryTaskList")}>{text("taskList")}</summary>
+    <summary data-summary={text("summaryTaskList")}><ListChecks size={14} aria-hidden="true" /><span>{text("taskList")}</span></summary>
     <p className="muted">{text("taskListHint")}</p>
     <div className="tools">
       <button type="button" disabled={busy} onClick={exportTasks}><Download />{text("exportTaskList")}</button>

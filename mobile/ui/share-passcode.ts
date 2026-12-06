@@ -1,8 +1,9 @@
 import { drives, links, platform } from "./model";
 
-const URL_QUERY_KEYS = ["pwd", "p", "passcode", "sharepwd", "password"] as const;
+const URL_QUERY_KEYS = ["pwd", "p", "passcode", "pass_code", "sharepwd", "password", "code"] as const;
 const CODE_TOKEN_RE = /^[A-Za-z0-9_-]{2,16}$/;
 const ASCII_URL_RE = /(?:https?:\/\/|magnet:\?|tg:\/\/(?:resolve|privatepost)\?)[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+/gi;
+const ARCHIVE_PASSWORD_RE = /(?:解压密码|压缩包密码)\s*(?:[:：=]|为|是)?\s*[【\[「『（(《"'`]*\s*[A-Za-z0-9._-]{1,32}\s*[】\]」』）)》"'`]*/gi;
 const ENGLISH_STOPWORDS = new Set([
   "http", "https", "www", "com", "net", "org", "cn", "null", "none", "undefined",
   "here", "below", "above", "link", "url", "free", "open", "app", "file", "files",
@@ -56,7 +57,7 @@ export function extractPasscodeFromUrl(rawUrl: string): string {
  * ASCII URL substrings so path segments never masquerade as passcodes.
  */
 export function extractPasscodeFromText(rawText: string): string {
-  const cleaned = rawText.replace(ASCII_URL_RE, " ");
+  const cleaned = rawText.replace(ASCII_URL_RE, " ").replace(ARCHIVE_PASSWORD_RE, " ");
   for (const pattern of EXPLICIT_TEXT_PATTERNS) {
     const match = cleaned.match(pattern);
     if (match?.[1] && isValidPasscodeCandidate(match[1], false)) {

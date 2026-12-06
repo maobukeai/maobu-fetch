@@ -1,6 +1,6 @@
 import { useSettingsText } from "../settings-text";
 import { useCallback, useEffect, useState, type RefObject } from "react";
-import { Download, Upload } from "lucide-react";
+import { Download, ShieldCheck, Upload } from "lucide-react";
 import { call, message } from "../bridge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { Sheet } from "../Sheet";
@@ -130,9 +130,9 @@ export function BackupSettings({ onChanged, onNotify, onReview, backRef }: {
   </div>;
 
   const backupBadge = formatBackupSummary(protect, text);
-  return <details className="settingsFold"><summary data-summary={backupBadge.text} data-summary-tone={backupBadge.tone}>{text("backup")}</summary>
+  return <details className="settingsFold"><summary data-summary={backupBadge.text} data-summary-tone={backupBadge.tone}><ShieldCheck size={14} aria-hidden="true" /><span>{text("backup")}</span></summary>
     <p className="muted">{text("backupHint")}</p>
-    <ToggleSwitch checked={protect} disabled={busy} label={text("backupProtect")} hint={text("backupProtectHint")}
+    <ToggleSwitch checked={protect} disabled={busy} label={text("backupProtect")}
       onChange={value => { setProtect(value); setExportPassword(""); setConfirmPassword(""); setExportRecentUrls(false); }} />
     {protect && <div className="pair">
       <label className="field">{text("backupPassword")}<input type="password" aria-label={text("backupPassword")} autoComplete="new-password" maxLength={1024} value={exportPassword}
@@ -142,7 +142,7 @@ export function BackupSettings({ onChanged, onNotify, onReview, backRef }: {
         {!!confirmPassword && exportPassword !== confirmPassword && <small>{text("backupPasswordMismatch")}</small>}</label>
     </div>}
     {protect && <ToggleSwitch checked={exportRecentUrls} disabled={busy} label={text("backupRecent")}
-      hint={text("backupRecentHint")} onChange={setExportRecentUrls} />}
+      onChange={setExportRecentUrls} />}
     <div className="tools">
       <button type="button" disabled={busy || (protect && !exportPasswordConfirmed)} onClick={exportBackup}>
         <Download />{text(protect ? "exportEncrypted" : "exportPlain")}</button>

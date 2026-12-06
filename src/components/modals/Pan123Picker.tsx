@@ -29,7 +29,7 @@ export function Pan123Picker({
     if (!credToken.trim()) return;
     try {
       await api.mediaCredentialSave({
-        domain: ".123pan.com",
+        domain: "123pan.com",
         cookie: credToken.trim(),
       });
       setHasStoredCred(true);

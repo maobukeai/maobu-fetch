@@ -21,6 +21,7 @@
   "selection.sendToDesktopAria": "Send selected links to computer",
   "selection.exportLinks": "Export",
   "selection.exportLinksAria": "Export links",
+  "selection.more": "More selection actions",
   "selection.remove": "Remove",
   "status.queued": "Queued",
   "status.downloading": "Downloading",
@@ -61,5 +62,6 @@
   "task.pauseSchedule": "Pause scheduled download",
   "speed.currentAria": "Current speed {speed}/s",
   "speed.chart": "Live speed chart",
-  "speed.currentAndPeak": "Current {speed}/s · Peak {peak}/s"
+  "speed.currentAndPeak": "Current {speed}/s · Peak {peak}/s",
+  "speed.peakOnly": "Peak {peak}/s"
 }

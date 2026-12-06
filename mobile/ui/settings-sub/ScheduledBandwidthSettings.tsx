@@ -39,7 +39,6 @@ export function ScheduledBandwidthSettings({ value, onChange }: {
           const limit = Number(e.currentTarget.value);
           if (Number.isSafeInteger(limit) && limit >= 0) onChange({ ...schedule, limit_kbps: limit });
         }} />
-        <small>{text("scheduleSpeedHint")}</small>
       </label>
     </>}
   </div>;

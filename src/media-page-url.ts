@@ -6,7 +6,7 @@ export function isXMirrorUrl(input: string): boolean {
   try {
     const url = new URL(input);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
-    return /^(?:(?:www|mobile|m|d|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/.test(url.hostname)
+    return /^(?:(?:www|mobile|m|d|dl|g|c)\.)?(?:fxtwitter|vxtwitter|fixupx|fixvx|twittpr)\.com$/.test(url.hostname)
       && !!xPostId(input);
   } catch {
     return false;
@@ -24,6 +24,9 @@ export function isDouyinMediaPage(input: string): boolean {
     if (url.protocol !== "https:" && url.protocol !== "http:") return false;
     const host = url.hostname.toLowerCase();
     if (host === "v.douyin.com") return true;
+    if (host === "live.douyin.com" || host === "douyinliving.com" || host.endsWith(".douyinliving.com") || host === "webcast.amemv.com") {
+      return /^\/(?:[a-zA-Z0-9_-]+|webcast\/reflow\/[a-zA-Z0-9_-]+)(?:\/|$)/.test(url.pathname);
+    }
     if (["douyin.com", "www.douyin.com", "m.douyin.com"].includes(host)) {
       return /^\/(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname)
         || /^\d+$/.test(url.searchParams.get("modal_id") ?? "")
@@ -39,14 +42,17 @@ export function isDouyinMediaPage(input: string): boolean {
 export function isKuaishouMediaPage(input: string): boolean {
   try {
     const url = new URL(input);
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
-    if (/^kph[a-z0-9]{5}\.m\.chenzhongtech\.com$/.test(url.hostname))
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    if (/^kph[a-z0-9]{5}\.m\.chenzhongtech\.com$/.test(host))
       return /^\/fw\/photo\/[a-zA-Z0-9_-]{5,64}\/?$/.test(url.pathname);
     if (!["kuaishou.com", "www.kuaishou.com", "m.kuaishou.com", "v.kuaishou.com",
-      "m.gifshow.com", "chenzhongtech.com", "v.m.chenzhongtech.com"].includes(url.hostname)) return false;
+      "gifshow.com", "www.gifshow.com", "m.gifshow.com",
+      "kwai.com", "www.kwai.com",
+      "chenzhongtech.com", "v.m.chenzhongtech.com"].includes(host)) return false;
     return /^\/(?:short-video|fw\/photo)\/[a-zA-Z0-9_-]{5,64}\/?$/.test(url.pathname)
       || /^\/f\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)
-      || url.hostname === "v.kuaishou.com" && /^\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
+      || host === "v.kuaishou.com" && /^\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
   } catch {
     return false;
   }
@@ -56,9 +62,60 @@ export function isWeiboPublicMediaPage(input: string): boolean {
   try {
     const url = new URL(input);
     if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return false;
-    if (url.hostname === "m.weibo.cn") return /^\/(?:status|detail)\/[0-9A-Za-z]{1,20}\/?$/.test(url.pathname);
-    return ["weibo.com", "www.weibo.com"].includes(url.hostname)
-      && /^\/\d{1,20}\/[0-9A-Za-z]{1,20}\/?$/.test(url.pathname);
+    const host = url.hostname.toLowerCase();
+    if (["m.weibo.cn", "weibo.cn", "www.weibo.cn"].includes(host)) {
+      return /^\/(?:status|detail)\/[0-9A-Za-z]{1,20}\/?$/.test(url.pathname);
+    }
+    return ["weibo.com", "www.weibo.com"].includes(host)
+      && (
+        /^\/\d{1,20}\/[0-9A-Za-z]{1,20}\/?$/.test(url.pathname)
+        || /^\/(?:status|detail)\/[0-9A-Za-z]{1,20}\/?$/.test(url.pathname)
+      );
+  } catch {
+    return false;
+  }
+}
+
+export function isWeiboVideoPage(input: string): boolean {
+  try {
+    const url = new URL(input);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port || url.hash) return false;
+    const host = url.hostname.toLowerCase();
+    if (host === "t.cn") return /^\/[0-9A-Za-z]{4,20}\/?$/.test(url.pathname);
+    if (url.protocol !== "https:") return false;
+    if (host === "video.weibo.com") return /^\/show(?:\/|$)/.test(url.pathname);
+    return ["weibo.com", "www.weibo.com"].includes(host)
+      && /^\/tv\/show\/[0-9A-Za-z:_-]+\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isTikTokMediaPage(input: string): boolean {
+  try {
+    const url = new URL(input);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    if (["vm.tiktok.com", "vt.tiktok.com"].includes(host)) {
+      return /^\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
+    }
+    if (!["tiktok.com", "www.tiktok.com", "m.tiktok.com"].includes(host)) return false;
+    return /^\/@[^/]+\/(?:video|photo)\/\d+(?:\/|$)/.test(url.pathname)
+      || /^\/t\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname)
+      || /^\/v\/\d+(?:\.html)?\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isXiguaMediaPage(input: string): boolean {
+  try {
+    const url = new URL(input);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
+    const host = url.hostname.toLowerCase();
+    if (host === "v.ixigua.com") return /^\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
+    if (!["ixigua.com", "www.ixigua.com", "m.ixigua.com"].includes(host)) return false;
+    return /^\/(?:video\/|group\/|i)?\d{10,}(?:\/|$)/.test(url.pathname);
   } catch {
     return false;
   }
@@ -115,8 +172,9 @@ export function telegramMessageLink(input: string): TelegramMessageLink | undefi
 export function isBilibiliMediaPage(input: string): boolean {
   try {
     const url = new URL(input);
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return false;
     if (["b23.tv", "bili2233.cn"].includes(url.hostname)) return /^\/(?:[0-9A-Za-z_-]+)\/?$/.test(url.pathname);
+    if (url.protocol !== "https:") return false;
     if (url.hostname === "live.bilibili.com") return /^\/\d+\/?$/.test(url.pathname);
     if (!["bilibili.com", "www.bilibili.com", "m.bilibili.com"].includes(url.hostname)) return false;
     return /^\/(?:zh-(?:Hans|Hant)\/)?video\/(?:BV[0-9A-Za-z]{10}|av\d+)\/?$/.test(url.pathname)

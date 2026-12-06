@@ -548,7 +548,7 @@ export function MobilePlayerView({
         toast={nativeSeeking ? viewText("player.seeking") : nativeResuming ? viewText("player.resuming") : notice && !toast?.priority ? "" : toast?.text ?? ""}
         toastAboveDock={Boolean(notice && toast?.priority)}
         gestureHud={gestures.gestureHud} loadError={loadError}
-        activeCue={drawer === "subtitle" ? "" : activeCue} subtitleAppearance={subtitleAppearance}
+        activeCue={activeCue} subtitleAppearance={subtitleAppearance}
         onClick={gestures.onClick} onDoubleClick={() => { if (!screenLocked) togglePlay(); }}
         onTouchStart={gestures.onTouchStart} onTouchMove={gestures.onTouchMove} onTouchEnd={gestures.onTouchEnd}
         onTouchCancel={gestures.onTouchCancel}

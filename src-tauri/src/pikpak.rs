@@ -30,7 +30,7 @@ pub struct ParsedPikPakUrl {
 
 static RE_PIKPAK_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)https?://(?:[a-zA-Z0-9-]+\.)?mypikpak\.(?:com|net)/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#，。；、！？)）】》”’]*)?",
+        r"(?i)https?://(?:(?:[a-zA-Z0-9-]+\.)?mypikpak\.(?:com|net)|(?:[a-zA-Z0-9-]+\.)?pikpak\.me)/s/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?(?:\?[^\s#，。；、！？)）】》”’]*)?",
     )
     .expect("RE_PIKPAK_URL regex compile")
 });

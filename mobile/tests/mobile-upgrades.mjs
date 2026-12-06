@@ -122,13 +122,14 @@ export async function checkMobileUpgrades({ page, click, has }) {
   await click("全选可见");
   assert.equal(await page.$eval(".selectBar", bar => bar.scrollWidth <= bar.clientWidth), true);
   assert.equal(
-    await page.$$eval(".selectActions button", buttons => buttons.length === 5 && buttons.every(b => b.getBoundingClientRect().width > 40)),
+    await page.$$eval(".selectActions button", buttons => buttons.length === 3 && buttons.every(b => b.getBoundingClientRect().width > 36)),
     true,
-    "All 5 selection buttons fit cleanly at 360px",
+    "All 3 primary capsule selection buttons fit cleanly at 360px",
   );
 
-  // Tap "投递电脑" -> opens LanDropSheet send tab with 2 exported links + count badge
+  // Tap "⋯ -> 投递电脑" -> opens LanDropSheet send tab with 2 exported links + count badge
   await page.evaluate(uri => { window.mockLanScanUri = uri; }, validLanUri);
+  await click("更多已选操作");
   await click("投递所选链接到电脑");
   await has("局域网传链接");
   await has("已识别 2 条有效链接");

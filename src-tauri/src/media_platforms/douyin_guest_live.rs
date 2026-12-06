@@ -14,6 +14,9 @@ pub(super) fn share_id(url: &Url) -> Option<&str> {
         "www.iesdouyin.com" | "iesdouyin.com" | "www.douyin.com" => {
             path.strip_prefix("/share/live/")?
         }
+        "douyinliving.com" | "www.douyinliving.com" => {
+            path.strip_prefix("/share/live/").or_else(|| path.strip_prefix("/"))?
+        }
         _ => return None,
     };
     (url.scheme() == "https"

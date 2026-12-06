@@ -111,14 +111,24 @@ export function MediaLibraryView({
   const layout = controlledLayout ?? innerLayout;
   const setLayout = onLayoutChange ?? setInnerLayout;
   const [thumbs, setThumbs] = useState<Record<string, ThumbMeta>>({});
+  const [mediaRevealTick, setMediaRevealTick] = useState(0);
+  const prevLayoutRef = useRef(layout);
   const tokensRef = useRef<Map<string, string>>(new Map());
   const pendingRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (prevLayoutRef.current !== layout) {
+      prevLayoutRef.current = layout;
+      setMediaRevealTick(tick => tick + 1);
+    }
+  }, [layout]);
 
   const activeSortIndex = MEDIA_SORTS.findIndex(item => item.value === sort);
   const activeSortOption = MEDIA_SORTS[activeSortIndex >= 0 ? activeSortIndex : 0];
   const cycleSort = () => {
     const next = MEDIA_SORTS[(Math.max(0, activeSortIndex) + 1) % MEDIA_SORTS.length];
     setSort(next.value);
+    setMediaRevealTick(tick => tick + 1);
   };
   const showSearchBar = Boolean(searchOpen || query.length > 0);
   const hasTopBarControls = Boolean(onSearchOpenChange);
@@ -283,7 +293,7 @@ export function MediaLibraryView({
         <SegmentedSlider
           options={MEDIA_FILTERS.map(value => ({ value, label: viewText(`library.${value}`), badge: counts[value] }))}
           value={filter}
-          onChange={setFilter}
+          onChange={next => { if (next !== filter) setMediaRevealTick(tick => tick + 1); setFilter(next); }}
           variant="pill"
           size="sm"
           ariaLabel={viewText("library.filter")}
@@ -330,7 +340,7 @@ export function MediaLibraryView({
           </div>
         </div>
       ) : layout === "grid" ? (
-        <div className="mlGrid" aria-label={viewText("library.grid")}>
+        <div className="mlGrid" data-reveal={mediaRevealTick === 0 ? undefined : (mediaRevealTick % 2 === 1 ? "a" : "b")} aria-label={viewText("library.grid")}>
           {visible.map(item => {
             const key = itemKey(item);
             const thumb = thumbs[key];
@@ -388,7 +398,7 @@ export function MediaLibraryView({
           })}
         </div>
       ) : (
-        <div className="mlList" aria-label={viewText("library.list")}>
+        <div className="mlList" data-reveal={mediaRevealTick === 0 ? undefined : (mediaRevealTick % 2 === 1 ? "a" : "b")} aria-label={viewText("library.list")}>
           {visible.map(item => {
             const key = itemKey(item);
             const thumb = thumbs[key];

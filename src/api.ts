@@ -129,6 +129,17 @@ export const api = {
   telegramWebStatus: (sessionId: string) => call<TelegramWebCaptureStatus>("telegram_web_status", { sessionId }),
   telegramWebAccept: (sessionId: string) => call<DownloadTask>("telegram_web_accept", { sessionId }),
   telegramWebClose: (sessionId: string) => call<void>("telegram_web_close", { sessionId }),
+  tgMtprotoStatus: () => call<{ configured: boolean; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_status"),
+  tgMtprotoConfigure: (apiId: number, apiHash: string) => call<{ configured: boolean; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_configure", { apiId, apiHash }),
+  tgMtprotoQrStart: () => call<{ state: string; qr_url?: string; expires?: number; user_display?: string; password_hint?: string }>("tg_mtproto_qr_start"),
+  tgMtprotoQrPoll: () => call<{ state: string; qr_url?: string; expires?: number; user_display?: string; password_hint?: string }>("tg_mtproto_qr_poll"),
+  tgMtprotoSendCode: (phone: string) => call<void>("tg_mtproto_send_code", { phone }),
+  tgMtprotoSignIn: (code: string) => call<{ state: string; user_display?: string; password_hint?: string }>("tg_mtproto_sign_in", { code }),
+  tgMtprotoPassword: (password: string) => call<{ state: string; user_display?: string }>("tg_mtproto_password", { password }),
+  tgMtprotoLogout: (clearConfig = false) => call<void>("tg_mtproto_logout", { clearConfig }),
+  tgMtprotoInspect: (url: string) => call<{ key: string; url: string; title: string; attachments: Array<{ id: number; message_id: number; kind: string; filename: string; mime: string; bytes: number }> }>("tg_mtproto_inspect", { url }),
+  tgMtprotoDownload: (key: string, ids: number[], options?: { filename?: string; connections?: number; perTaskSpeedLimit?: number }) =>
+    call<DownloadTask[]>("tg_mtproto_download", { key, ids, filename: options?.filename, connections: options?.connections, perTaskSpeedLimit: options?.perTaskSpeedLimit }),
   subscribeTelegramWeb: (handler: (value: TelegramWebCaptureStatus) => void) =>
     listen<TelegramWebCaptureStatus>("telegram-web-capture", event => handler(event.payload)),
   lanDropInterfaces: () => call<string[]>("lan_drop_interfaces"),

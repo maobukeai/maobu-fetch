@@ -499,73 +499,57 @@ async function checkFilterSmartAndSizePresets(page, showcaseDir) {
   await ensureTasksAllTab(page);
   await dismissToast(page);
 
-  await clickButtonIn(page, ".topBar", "排序与筛选", "Open FilterSheet");
-  await page.waitForSelector('.sheet.taskFilterSheet[data-state="open"]', { timeout: 5000 });
+  await clickButtonIn(page, ".topBar", "排序与筛选", "Expand InlineFilterDrawer");
+  await page.waitForSelector(".inlineFilterDrawer", { timeout: 5000 });
+  assert.equal(await page.$(".sheet"), null, "InlineFilterDrawer must render inline without a modal sheet");
 
-  const smartLabels = await page.$$eval(
-    '.taskFilterSheet [role="group"][aria-label="智能快筛"] button',
-    btns => btns.map(b => (b.textContent || "").trim()),
+  const sortLabels = await page.$$eval(
+    '.inlineFilterDrawer [role="group"][aria-label="任务排序"] button',
+    btns => btns.map(b => (b.getAttribute("aria-label") || "").trim()),
   );
   assert.deepEqual(
-    smartLabels,
-    ["今日任务", "大文件 ≥100MB", "异常待处理", "活跃传输中"],
-    `FilterSheet must render all 4 smart presets (got: ${JSON.stringify(smartLabels)})`,
+    sortLabels,
+    ["最新添加", "文件名", "文件大小", "下载速度", "完成时间", "队列顺序"],
+    `InlineFilterDrawer must render all 6 sort pills (got: ${JSON.stringify(sortLabels)})`,
   );
 
-  // Toggle 大文件 ≥100MB + 今日任务 active and capture Light showcase
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="智能快筛"]', /^大文件 ≥100MB/, "Toggle 大文件 ≥100MB");
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="智能快筛"]', /^今日任务/, "Toggle 今日任务");
+  // Toggle ≥100MB + 今天 active and capture Light showcase
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="智能快筛"]', "大文件 ≥100MB", "Toggle 大文件 ≥100MB");
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="智能快筛"]', "今天", "Toggle 今天");
   const pressedState = await page.$$eval(
-    '.taskFilterSheet [aria-label="智能快筛"] button',
-    btns => btns.map(b => ({ text: (b.textContent || "").trim(), pressed: b.getAttribute("aria-pressed") })),
+    '.inlineFilterDrawer [aria-label="智能快筛"] button',
+    btns => btns.map(b => ({
+      text: (b.textContent || "").trim(),
+      aria: (b.getAttribute("aria-label") || "").trim(),
+      pressed: b.getAttribute("aria-pressed"),
+    })),
   );
-  assert.equal(pressedState.find(x => x.text.includes("大文件"))?.pressed, "true", "大文件 ≥100MB must be aria-pressed=true");
-  assert.equal(pressedState.find(x => x.text.includes("今日任务"))?.pressed, "true", "今日任务 must be aria-pressed=true");
+  assert.equal(pressedState.find(x => x.aria.includes("大文件") || x.text.includes("100MB"))?.pressed, "true", "≥100MB must be aria-pressed=true");
+  assert.equal(pressedState.find(x => x.text === "今天")?.pressed, "true", "今天 must be aria-pressed=true");
 
-  await assertNoHorizontalOverflow(page, [".sheet.taskFilterSheet", ".chipWrap"], "smart-filter-390-light");
+  await assertNoHorizontalOverflow(page, [".inlineFilterDrawer", ".inlineDrawerPills"], "smart-filter-390-light");
   if (showcaseDir) {
     await page.screenshot({ path: join(showcaseDir, "r4-mobile-smart-filter-light.png") });
   }
 
-  // Test remaining smart presets: 异常待处理 & 活跃传输中
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="智能快筛"]', /^异常待处理/, "Toggle 异常待处理");
-  const attentionPressed = await page.evaluate(() => {
-    const btn = Array.from(document.querySelectorAll('.taskFilterSheet [aria-label="智能快筛"] button'))
-      .find(b => (b.textContent || "").includes("异常待处理"));
-    return btn?.getAttribute("aria-pressed");
-  });
+  // Test 近 7 天, 异常待处理, and sort direction flip on 文件大小
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="智能快筛"]', "近 7 天", "Toggle 近 7 天");
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="智能快筛"]', "异常待处理", "Toggle 异常待处理");
+  const attentionPressed = await page.$eval(
+    '.inlineFilterDrawer [aria-label="智能快筛"]',
+    group => Array.from(group.querySelectorAll("button")).find(b => (b.textContent || "").includes("异常待处理"))?.getAttribute("aria-pressed"),
+  );
   assert.equal(attentionPressed, "true", "异常待处理 must activate");
 
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="智能快筛"]', /^活跃传输中/, "Toggle 活跃传输中");
-  const activePressed = await page.evaluate(() => {
-    const btn = Array.from(document.querySelectorAll('.taskFilterSheet [aria-label="智能快筛"] button'))
-      .find(b => (b.textContent || "").includes("活跃传输中"));
-    return btn?.getAttribute("aria-pressed");
-  });
-  assert.equal(activePressed, "true", "活跃传输中 must activate");
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="任务排序"]', "文件大小", "Sort by 文件大小 desc");
+  assert.equal(await page.$eval('.inlineFilterDrawer button[aria-label="文件大小"]', b => (b.textContent || "").trim()), "大小 ↓");
+  await clickButtonIn(page, '.inlineFilterDrawer [aria-label="任务排序"]', "文件大小", "Flip 文件大小 to asc");
+  assert.equal(await page.$eval('.inlineFilterDrawer button[aria-label="文件大小"]', b => (b.textContent || "").trim()), "大小 ↑");
 
-  // Switch to Advanced tab and test 1-tap size preset chips (10–100 MB, ≥ 1 GB)
-  await clickButtonIn(page, ".taskFilterSheet", /^高级条件/, "Switch FilterSheet to Advanced tab");
-  await page.waitForSelector('.taskFilterSheet [role="group"][aria-label="体积快捷区间"]', { timeout: 4000 });
-
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="体积快捷区间"]', "10–100 MB", "Select 10–100 MB size preset");
-  const range10to100 = await page.evaluate(() => {
-    const inputs = Array.from(document.querySelectorAll('.taskFilterSheet input[type="number"]'));
-    return inputs.map(i => i.value);
-  });
-  assert.deepEqual(range10to100, ["10", "100"], "10–100 MB preset must set sizeMin=10 MB and sizeMax=100 MB");
-
-  await clickButtonIn(page, '.taskFilterSheet [aria-label="体积快捷区间"]', "≥ 1 GB", "Select ≥ 1 GB size preset");
-  const rangeGe1g = await page.evaluate(() => {
-    const inputs = Array.from(document.querySelectorAll('.taskFilterSheet input[type="number"]'));
-    return inputs.map(i => i.value);
-  });
-  assert.deepEqual(rangeGe1g, ["1024", ""], "≥ 1 GB preset must set sizeMin=1024 MB and sizeMax empty");
-
-  // Reset all and close
-  await clickButtonIn(page, ".taskFilterSheet", "重置全部", "Reset all filters");
-  await clickButtonIn(page, ".taskFilterSheet", "完成", "Close FilterSheet");
-  await page.waitForSelector(".sheet.taskFilterSheet", { hidden: true, timeout: 4000 });
+  // Clear filters and collapse inline drawer
+  await clickButtonIn(page, ".inlineFilterDrawer", "清除筛选", "Clear inline filters");
+  await clickButtonIn(page, ".topBar", "排序与筛选", "Collapse InlineFilterDrawer");
+  await page.waitForSelector(".inlineFilterDrawer", { hidden: true, timeout: 4000 });
 }
 
 async function checkScheduleAndStatsUpgrades(page, showcaseDir) {
@@ -643,13 +627,13 @@ async function checkResponsiveMatrix(page) {
       await ensureTasksAllTab(page);
       await dismissToast(page);
 
-      // 1. FilterSheet smart presets + size presets
-      await clickButtonIn(page, ".topBar", "排序与筛选", `Open FilterSheet (${tag})`);
-      await page.waitForSelector('.sheet.taskFilterSheet[data-state="open"]', { timeout: 5000 });
-      await assertNoHorizontalOverflow(page, [".sheet.taskFilterSheet", ".chipWrap"], `matrix-filter-basic-${tag}`);
-      await clickButtonIn(page, ".taskFilterSheet", /^高级条件/, `Advanced tab (${tag})`);
-      await assertNoHorizontalOverflow(page, [".sheet.taskFilterSheet", ".chipWrap"], `matrix-filter-adv-${tag}`);
-      await closeSheetIfOpen(page);
+      // 1. InlineFilterDrawer responsive check (zero modal sheet)
+      await clickButtonIn(page, ".topBar", "排序与筛选", `Expand InlineFilterDrawer (${tag})`);
+      await page.waitForSelector(".inlineFilterDrawer", { timeout: 5000 });
+      assert.equal(await page.$(".sheet"), null, `InlineFilterDrawer must not open modal sheet (${tag})`);
+      await assertNoHorizontalOverflow(page, [".inlineFilterDrawer", ".inlineDrawerPills"], `matrix-filter-inline-${tag}`);
+      await clickButtonIn(page, ".topBar", "排序与筛选", `Collapse InlineFilterDrawer (${tag})`);
+      await page.waitForSelector(".inlineFilterDrawer", { hidden: true, timeout: 4000 });
 
       // 2. LanDropSheet recent chip
       await page.evaluate((k, addr, key) => {

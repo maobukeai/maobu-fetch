@@ -1,39 +1,41 @@
+import { useId } from "react";
 import { Archive, Download, File, FileAudio, FileImage, FileText, Film, SearchX } from "lucide-react";
 import { t, useLocale } from "../../i18n";
 import type { FilterKey, Tag } from "../../types";
 
 export function CatDownloadMark() {
+  const plateId = useId();
   return (
     <svg viewBox="0 0 1024 1024" aria-hidden="true">
-      <rect x="48" y="48" width="928" height="928" rx="220" fill="#f5f5f7" />
+      <defs>
+        <linearGradient id={plateId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fbfbfd" />
+          <stop offset="100%" stopColor="#eceef2" />
+        </linearGradient>
+      </defs>
+      <rect x="48" y="48" width="928" height="928" rx="220" fill={`url(#${plateId})`} />
+      <rect x="50" y="50" width="924" height="924" rx="218" fill="none" stroke="#d4d6dc" strokeWidth="4" />
       <path
-        d="M302 360 358 230l112 78c28-9 56-14 86-14s58 5 86 14l112-78 56 130v214c0 151-113 254-254 254S302 725 302 574V360Z"
+        d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z"
         fill="#1d1d1f"
       />
       <path
-        d="M556 392v218m-86-82 86 86 86-86"
+        d="M512 384v220m-86-84 86 86 86-86"
         fill="none"
         stroke="#f5f5f7"
-        strokeWidth="58"
+        strokeWidth="60"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
-        d="M445 694h222"
+        d="M398 692h228"
         fill="none"
         stroke="#0a84ff"
-        strokeWidth="58"
+        strokeWidth="60"
         strokeLinecap="round"
       />
-      <circle cx="428" cy="430" r="19" fill="#f5f5f7" />
-      <circle cx="684" cy="430" r="19" fill="#f5f5f7" />
-      <path
-        d="M755 700c86 15 119-50 76-103"
-        fill="none"
-        stroke="#1d1d1f"
-        strokeWidth="48"
-        strokeLinecap="round"
-      />
+      <circle cx="374" cy="426" r="24" fill="#f5f5f7" />
+      <circle cx="650" cy="426" r="24" fill="#f5f5f7" />
     </svg>
   );
 }

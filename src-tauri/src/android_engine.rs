@@ -41,6 +41,7 @@ mod quark;
 mod store;
 mod task_file_actions;
 mod task_transfer;
+mod telegram_mtproto;
 mod updater;
 pub use manager::RateLimiter;
 use platform::format_unix_seconds;

@@ -1,6 +1,6 @@
 [package]
 name = "maobu-mobile"
-version = "0.10.32"
+version = "0.10.33"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -37,6 +37,10 @@ base64 = "0.22"
 httpdate = "1"
 fs2 = "0.4"
 librqbit = { path = "../../src-tauri/vendor/librqbit", default-features = false, features = ["rust-tls"] }
+grammers-client = { version = "0.12.0", default-features = false, features = ["fs", "proxy"] }
+grammers-mtsender = { version = "0.12.0", features = ["proxy"] }
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+grammers-tl-types = { version = "0.12.0", features = ["tl-mtproto", "deserializable-functions"] }
 regex = "1"
 aes-gcm = "0.10"
 aes = "0.8"

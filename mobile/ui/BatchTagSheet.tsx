@@ -16,6 +16,7 @@ export interface BatchTagSheetProps {
   onTagCreated: (tag: Tag) => void;
   onTagsApplied: (updates: TaskTagsMap) => void;
   onNotify: (msg: string) => void;
+  backRef?: { current: (() => boolean) | null };
 }
 
 export function BatchTagSheet({
@@ -27,6 +28,7 @@ export function BatchTagSheet({
   onTagCreated,
   onTagsApplied,
   onNotify,
+  backRef,
 }: BatchTagSheetProps) {
   const t = useWorkspaceText();
   const [overrides, setOverrides] = useState<Partial<Record<string, "all" | "none">>>({});
@@ -45,6 +47,15 @@ export function BatchTagSheet({
   }, []);
 
   const busy = working || saving || creating;
+
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => {
+      if (!busy) close();
+      return true;
+    };
+    return () => { backRef.current = null; };
+  }, [backRef, busy, close]);
 
   const initialCounts = useMemo(() => {
     const counts = new Map<string, number>();

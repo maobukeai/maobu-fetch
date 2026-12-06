@@ -18,8 +18,16 @@ body.native-player-active .app > :not(.mpOverlay) {
   --p-accent-soft: rgba(59, 130, 246, 0.22);
   --p-accent-border: rgba(59, 130, 246, 0.48);
   --p-surface: rgba(18, 22, 30, 0.94);
-  --p-surface-pop: rgba(20, 24, 33, 0.97);
+  --p-surface-pop: rgba(15, 19, 28, 0.92);
   --p-border: rgba(255, 255, 255, 0.14);
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --line: rgba(255, 255, 255, 0.12);
+  --soft: rgba(255, 255, 255, 0.075);
+  --card: rgba(20, 25, 35, 0.92);
+  --surface: #131822;
+  --blue: #60a5fa;
+  --blueSoft: rgba(59, 130, 246, 0.22);
   position: fixed; inset: 0; z-index: 25;
   background: #07090d; color: #f3f4f6;
   display: flex; flex-direction: column;
@@ -169,67 +177,75 @@ body.native-player-active .app > :not(.mpOverlay) {
   border-color: rgba(255, 255, 255, 0.08);
 }
 
-/* Bottom Floating Precision Cinema Dock */
+/* Bottom Floating Borderless Cinema Island (Scheme A Refined) */
 .mpDock {
   position: absolute; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 3;
-  display: grid; gap: 7px; padding: 8px 10px 9px;
-  border-radius: 14px; background: var(--p-surface);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: grid; gap: 6px; padding: 7px 10px 8px;
+  border-radius: 15px;
+  background: rgba(13, 17, 25, 0.84);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   max-width: calc(100% - 20px); box-sizing: border-box;
 }
 .mpOverlay.controlsHidden .mpDock { opacity: 0; pointer-events: none; transform: translateY(12px); }
 
-.mpSeekWrap { position: relative; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mpSeekWrap { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mpTime {
-  font-size: 11px; color: #cbd5e1; white-space: nowrap; flex-shrink: 0;
+  font-size: 10.5px; color: rgba(232, 239, 249, 0.86); white-space: nowrap; flex-shrink: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
 }
-.mpTimeEnd { text-align: right; }
-.mpRangeWrap { position: relative; flex: 1; min-width: 64px; display: flex; align-items: center; height: 24px; }
+.mpTimeEnd { text-align: right; color: rgba(186, 198, 218, 0.58); }
+.mpRangeWrap { position: relative; flex: 1; min-width: 64px; display: flex; align-items: center; height: 18px; }
 .mpRange {
   position: relative; z-index: 1;
-  width: 100%; height: 4px; margin: 0; border-radius: 999px; cursor: pointer; outline: none;
+  width: 100%; height: 3px; margin: 0; border-radius: 999px; cursor: pointer; outline: none;
   -webkit-appearance: none; appearance: none;
-  background: linear-gradient(to right, var(--p-accent) var(--mp-pct, 0%), rgba(255, 255, 255, 0.22) var(--mp-pct, 0%));
+  background: linear-gradient(to right, var(--p-accent) var(--mp-pct, 0%), rgba(255, 255, 255, 0.18) var(--mp-pct, 0%));
   transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mpRange:focus-visible {
   outline: 2px solid #81bcff;
   outline-offset: 4px;
 }
+.mpRangeWrap:hover .mpRange,
 .mpRangeWrap.isDragging .mpRange {
-  height: 6px;
+  height: 5px;
 }
 .mpRange::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
-  width: 13px; height: 13px; border-radius: 50%;
-  background: #ffffff; border: 2px solid var(--p-accent);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); cursor: pointer;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: #ffffff; border: 0;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.38), 0 1px 5px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
 }
+.mpRangeWrap:hover .mpRange::-webkit-slider-thumb,
 .mpRangeWrap.isDragging .mpRange::-webkit-slider-thumb,
 .mpRange:active::-webkit-slider-thumb {
-  transform: scale(1.36);
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28), 0 2px 6px rgba(0, 0, 0, 0.5);
+  transform: scale(1.28);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.32), 0 2px 6px rgba(0, 0, 0, 0.52);
 }
 .mpRange::-moz-range-thumb {
-  width: 13px; height: 13px; border-radius: 50%;
-  background: #ffffff; border: 2px solid var(--p-accent);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); cursor: pointer;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: #ffffff; border: 0;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.38), 0 1px 5px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
 }
+.mpRangeWrap:hover .mpRange::-moz-range-thumb,
 .mpRangeWrap.isDragging .mpRange::-moz-range-thumb,
 .mpRange:active::-moz-range-thumb {
-  transform: scale(1.36);
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28), 0 2px 6px rgba(0, 0, 0, 0.5);
+  transform: scale(1.28);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.32), 0 2px 6px rgba(0, 0, 0, 0.52);
 }
 .mpSeekTip {
   position: absolute; top: -30px; transform: translateX(-50%);
   padding: 3px 9px; border-radius: 7px;
-  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
   animation: mpTipPop 150ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -241,11 +257,25 @@ body.native-player-active .app > :not(.mpOverlay) {
 }
 .mpRowSpacer { width: 46px; flex-shrink: 0; }
 .mpControlGroup { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.mpPillGroup { gap: 5px; min-width: 0; flex-shrink: 1; overflow-x: auto; scrollbar-width: none; }
-.mpPillGroup::-webkit-scrollbar { display: none; }
+.mpTransportGroup { gap: 2px; }
+.mpPillGroup { gap: 6px; min-width: 0; flex-shrink: 1; }
+
+/* Unified Recessed Tool Capsule Tray (Cohesive with Speed Rail) */
+.mpToolTray {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px; border-radius: 9px; min-width: 0;
+  background: rgba(255, 255, 255, 0.048);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  overflow-x: auto; scrollbar-width: none;
+}
+.mpToolTray::-webkit-scrollbar { display: none; }
+
 .mpToolPills {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 3px; min-width: 0;
+  gap: 2px; min-width: 0;
+  padding: 2px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.048);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
 }
 .mpToolPills .mpPill {
   flex: 1 1 auto; min-width: 0; padding: 0 5px; gap: 3px;
@@ -259,7 +289,7 @@ body.native-player-active .app > :not(.mpOverlay) {
 /* Landscape Cinema Floating Dock */
 .mpOverlay.isLandscape .mpDock {
   left: 14px; right: 14px; bottom: 10px;
-  padding: 7px 12px 8px; gap: 6px; max-width: calc(100% - 28px);
+  padding: 6px 12px 7px; gap: 5px; max-width: calc(100% - 28px);
 }
 .mpLandscapeRow {
   display: flex; align-items: center; justify-content: space-between;
@@ -272,92 +302,240 @@ body.native-player-active .app > :not(.mpOverlay) {
   background: rgba(255, 255, 255, 0.05); color: #dbe3ee;
   font-size: 12px; gap: 3px; flex-shrink: 0; white-space: nowrap;
   display: inline-flex; align-items: center; justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpBtn:active { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: scale(0.94); }
+.mpBtn:active { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: scale(0.91); }
 .mpBtn[aria-pressed="true"] {
   background: var(--p-accent-soft); color: var(--p-accent-fg); border-color: var(--p-accent-border);
 }
 
+/* Borderless Circular Transport & Fullscreen Buttons Inside Dock */
+.mpDock .mpBtn:not(.mpPlayBtn) {
+  width: 30px; height: 30px; min-width: 30px; min-height: 30px; padding: 0;
+  border: 0; border-radius: 999px;
+  background: transparent; color: rgba(235, 242, 252, 0.86);
+}
+.mpDock .mpBtn:not(.mpPlayBtn):hover {
+  background: rgba(255, 255, 255, 0.1); color: #ffffff;
+}
+.mpDock .mpBtn:not(.mpPlayBtn):active {
+  background: rgba(255, 255, 255, 0.18); color: #ffffff; transform: scale(0.88);
+}
+
 .mpPill {
-  height: 27px; min-height: 27px; padding: 0 8px;
-  border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(255, 255, 255, 0.06); color: #dce3ee;
+  height: 25px; min-height: 25px; padding: 0 8px;
+  border-radius: 7px; border: 0;
+  background: transparent; color: rgba(220, 229, 242, 0.84);
   font-size: 11px; font-weight: 600; gap: 4px;
   display: inline-flex; align-items: center; justify-content: center;
   flex-shrink: 0; white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpPill:active { background: rgba(255, 255, 255, 0.15); color: #ffffff; transform: scale(0.95); }
+.mpPill:hover { background: rgba(255, 255, 255, 0.085); color: #ffffff; }
+.mpPill:active { background: rgba(255, 255, 255, 0.16); color: #ffffff; transform: scale(0.94); }
 .mpPill.isActive,
 .mpPill[aria-pressed="true"] {
-  background: var(--p-accent-soft); color: var(--p-accent-fg); border-color: var(--p-accent-border);
+  background: rgba(59, 130, 246, 0.24); color: #93c5fd;
+}
+.mpPill.mpDockGhostPill {
+  height: 28px; min-height: 28px; padding: 0 9px; border-radius: 999px;
+  color: rgba(226, 234, 246, 0.84);
 }
 .mpPill.mpIconPill { padding: 0 7px; min-width: 28px; }
 .mpPill.isPopOpen,
 .mpBtn.isPopOpen {
-  background: rgba(59, 130, 246, 0.32); color: #ffffff; border-color: #60a5fa;
-  box-shadow: 0 0 0 1.5px rgba(96, 165, 250, 0.45);
+  background: var(--p-accent); color: #ffffff; border-color: transparent;
+  box-shadow: 0 1px 8px rgba(37, 99, 235, 0.48);
+}
+.mpOverlay .mpPill:focus-visible,
+.mpOverlay .mpBtn:focus-visible {
+  outline: 1.5px solid rgba(147, 197, 253, 0.9);
+  outline-offset: -1.5px;
+  box-shadow: none;
+}
+.mpOverlay .mpPill:focus:not(:focus-visible),
+.mpOverlay .mpBtn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .mpRateBtn {
-  min-width: 40px; padding: 0 7px; font-size: 11px; font-weight: 650;
+  min-width: 38px; padding: 0 7px; font-size: 11px; font-weight: 650;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 .mpPlayBtn {
   width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
-  border-radius: 50%; border: 0; background: var(--p-accent); color: #ffffff;
-  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.42);
+  margin: 0 4px;
+  border-radius: 50%; border: 0; background: #ffffff; color: #0c1220;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.36);
 }
-.mpPlayBtn:active { background: var(--p-accent-hover); transform: scale(0.92); }
+.mpPlayBtn:not(.isPlaying) svg { transform: translateX(1px); }
+.mpPlayBtn:hover { background: #f1f5f9; box-shadow: 0 4px 16px rgba(255, 255, 255, 0.22); }
+.mpPlayBtn:active { background: #e2e8f0; color: #0c1220; transform: scale(0.9); }
 .mpOverlay.isLandscape .mpPlayBtn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
 
-/* Floating Volume Boost Popover (Scheme A) */
-.mpVolPopover {
-  position: absolute; right: 10px; bottom: 132px; z-index: 6;
-  width: min(260px, calc(100vw - 20px));
-  padding: 10px 12px; border-radius: 12px;
-  background: var(--p-surface-pop); border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
-  display: grid; gap: 9px;
+/* Floating Volume Boost Pill (Single-Row Frosted Cinema Capsule) */
+.mpOverlay .mpVolPopover {
+  position: absolute; right: 10px; bottom: 130px; z-index: 6;
+  width: min(224px, calc(100vw - 20px));
+  padding: 6px 10px 6px 7px; border-radius: 999px;
+  background: var(--p-surface-pop);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   transform-origin: bottom right;
   animation: mpPopUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpOverlay.isLandscape .mpVolPopover { right: 58px; bottom: 90px; }
-.mpVolHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.mpOverlay.isLandscape .mpVolPopover { right: 58px; bottom: 88px; }
+.mpVolSliderRow { display: flex; align-items: center; gap: 7px; }
+.mpOverlay .mpVolMuteBtn {
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0;
+  border: 0; border-radius: 999px;
+  background: transparent; color: rgba(226, 234, 246, 0.88);
+}
+.mpOverlay .mpVolMuteBtn:hover { background: rgba(255, 255, 255, 0.11); color: #ffffff; }
+.mpOverlay .mpVolMuteBtn:active { background: rgba(255, 255, 255, 0.18); transform: scale(0.88); }
+.mpOverlay .mpVolMuteBtn.isMuted { color: #fca5a5; }
+.mpVolSliderRow input { flex: 1; min-width: 0; }
+.mpOverlay .mpVolPopover .mpVolSlider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--mp-vol-fill, var(--p-accent)) var(--mp-vol-pct, 50%),
+    rgba(255, 255, 255, 0.16) var(--mp-vol-pct, 50%)
+  );
+}
+.mpOverlay .mpVolPopover .mpVolSlider::-webkit-slider-thumb {
+  background: #ffffff;
+  border: 0;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.42), 0 1px 4px rgba(0, 0, 0, 0.48);
+}
+.mpOverlay .mpVolPopover .mpVolSlider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--mp-vol-fill, var(--p-accent)) var(--mp-vol-pct, 50%),
+    rgba(255, 255, 255, 0.16) var(--mp-vol-pct, 50%)
+  );
+}
+.mpOverlay .mpVolPopover .mpVolSlider::-moz-range-thumb {
+  background: #ffffff;
+  border: 0;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.42), 0 1px 4px rgba(0, 0, 0, 0.48);
+}
 .mpVolBadge {
-  color: var(--p-accent-fg); font-weight: 650;
+  min-width: 34px; text-align: right; flex-shrink: 0;
+  font-size: 11px; font-weight: 700; color: #dbe4f2;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
-.mpVolSliderRow { display: flex; align-items: center; gap: 8px; }
-.mpVolSliderRow input { flex: 1; min-width: 0; accent-color: var(--p-accent); }
-.mpVolPresets { display: flex; align-items: center; gap: 6px; }
-.mpVolPresets button {
-  flex: 1; min-height: 30px; padding: 2px 6px; font-size: 11.5px; border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05); color: #cbd5e1;
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, border-color 120ms ease;
+.mpVolBadge.isBoost { color: var(--p-accent-fg); }
+.mpVolBadge.isMuted { color: #94a3b8; }
+
+/* Slim Cinema Range Slider (Subtitle & Volume) */
+.mpOverlay .mpSlider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
 }
-.mpVolPresets button:active { transform: scale(0.95); }
-.mpVolPresets button[aria-pressed="true"] {
-  background: var(--p-accent-soft); border-color: var(--p-accent-border); color: var(--p-accent-fg);
+.mpOverlay .mpSlider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.mpOverlay .mpSlider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #60a5fa;
+  border: 2px solid #f8fafc;
+  box-shadow: 0 0 0 2px rgba(15, 19, 28, 0.7), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.mpOverlay .mpSlider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.mpOverlay .mpSlider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #60a5fa;
+  border: 2px solid #f8fafc;
+  box-shadow: 0 0 0 2px rgba(15, 19, 28, 0.7);
 }
 
-/* Scheme A Upward Floating Option Popovers (No Heavy Backdrop Drawer) */
+/* Compact Dark ToggleSwitch inside Cinema Player (exact 34x20 track geometry) */
+.mpOverlay .mbToggleRow {
+  padding: 1px 0;
+  min-height: 24px;
+  gap: 7px;
+  color: #e5eaf3;
+}
+.mpOverlay .mbToggleLabel {
+  font-size: 11px;
+  font-weight: 550;
+  color: #e5eaf3;
+  line-height: 1.25;
+}
+.mpOverlay .mbToggleHint {
+  font-size: 10px;
+  color: #94a3b8;
+  line-height: 1.25;
+}
+.mpOverlay .mbSwitch {
+  width: 34px;
+  height: 20px;
+  min-width: 34px;
+  min-height: 20px;
+}
+.mpOverlay .mbSwitchTrack {
+  width: 34px;
+  height: 20px;
+}
+.mpOverlay .mbSwitchThumb {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+}
+.mpOverlay .mbSwitch.isOn .mbSwitchThumb {
+  transform: translate3d(14px, 0, 0);
+}
+.mpOverlay .mbSwitch:not(:disabled):active .mbSwitchThumb {
+  width: 19px;
+}
+.mpOverlay .mbSwitch.isOn:not(:disabled):active .mbSwitchThumb {
+  transform: translate3d(11px, 0, 0);
+}
+
+/* Scheme A Compact Frosted Cinema Popovers */
 .mpDrawerMask {
   position: absolute; inset: 0; z-index: 7;
-  background: rgba(4, 6, 10, 0.2);
+  background: rgba(4, 6, 10, 0.22);
   animation: mpFadeIn 150ms ease-out;
 }
-.mpDrawer {
+.mpOverlay .mpDrawer {
   position: absolute; bottom: 132px; left: 8px;
-  width: min(340px, calc(100vw - 16px));
-  max-height: min(64vh, calc(100% - 146px));
+  width: min(276px, calc(100vw - 16px));
+  max-height: min(52vh, calc(100% - 110px));
   background: var(--p-surface-pop); color: #f3f4f6;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 13px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.66);
+  color-scheme: dark;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   display: flex; flex-direction: column; overflow: visible;
   transform-origin: bottom center;
   animation: mpPopUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -371,46 +549,188 @@ body.native-player-active .app > :not(.mpOverlay) {
   animation: mpPopDown 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mpOverlay.isLandscape .mpDrawer {
-  max-height: calc(100% - 102px);
+  max-height: calc(100% - 82px);
 }
-.mpPopSpeed { width: min(176px, calc(100vw - 20px)); }
-.mpPopSubtitle { width: min(340px, calc(100vw - 16px)); }
-.mpPopSkip { width: min(300px, calc(100vw - 16px)); }
-.mpPopPlaylist { width: min(340px, calc(100vw - 16px)); }
-.mpPopActions { width: min(210px, calc(100vw - 20px)); }
+.mpOverlay .mpPopSpeed { width: min(292px, calc(100vw - 16px)); border-radius: 13px; }
+.mpOverlay .mpPopSubtitle { width: min(274px, calc(100vw - 16px)); border-radius: 14px; }
+.mpOverlay .mpPopSkip { width: min(266px, calc(100vw - 16px)); border-radius: 13px; }
+.mpOverlay .mpPopPlaylist { width: min(282px, calc(100vw - 16px)); max-height: min(46vh, calc(100% - 108px)); border-radius: 14px; }
+.mpOverlay .mpPopPlaylist.mpPopSideSheet {
+  width: min(244px, 36vw);
+  max-height: none;
+  border-radius: 14px;
+}
+.mpOverlay .mpPopActions { width: min(152px, calc(100vw - 20px)); border-radius: 12px; }
+.mpOverlay .mpPopActions .mpDrawerBody { padding: 4px; gap: 0; overflow: visible; }
 
-.mpDrawerHead {
+.mpOverlay .mpDrawerHead {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 8px 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  min-height: 30px;
+  padding: 4px 6px 4px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
 }
-.mpDrawerHead strong { font-size: 12.5px; color: #dce3ee; font-weight: 650; }
-.mpDrawerHead .mpBtn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; border-radius: 7px; padding: 0; }
-.mpDrawerBody {
+.mpOverlay .mpDrawerHead strong { font-size: 11.5px; color: #e2e8f0; font-weight: 650; }
+.mpOverlay .mpDrawerHead .mpBtn {
+  width: 22px; height: 22px; min-width: 22px; min-height: 22px;
+  border: 0; border-radius: 6px; padding: 0;
+  background: rgba(255, 255, 255, 0.07); color: #cbd5e1;
+}
+.mpOverlay .mpDrawerBody {
   overflow: auto; min-height: 0; flex: 1;
-  padding: 9px 10px 10px;
-  display: grid; grid-gap: 9px;
+  padding: 6px 9px 7px;
+  display: grid; grid-gap: 5px;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.mpOverlay .mpDrawerBody::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.mpOverlay .mpDrawerBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+.mpOverlay .mpDrawerBody::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+.mpOverlay .mpDrawerBody::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
 }
 
-.mpPopSpeed .mpDrawerBody { padding: 7px; grid-gap: 6px; }
-.mpPopSpeed .mpChipRow { flex-direction: column; gap: 3px; }
-.mpPopSpeed .mpChipRow .mpChip {
-  width: 100%; min-height: 30px; padding: 4px 9px; font-size: 12px;
-  display: flex; align-items: center; justify-content: space-between;
-  border-color: transparent; background: transparent;
+.mpOverlay .mpPopSpeed .mpDrawerHead {
+  border-bottom: 0;
+  min-height: 28px;
+  padding: 6px 7px 2px 10px;
+  gap: 6px;
 }
-.mpPopSpeed .mpChipRow .mpChip:hover { background: rgba(255, 255, 255, 0.07); }
-.mpPopSpeed .mpChipRow .mpChip[aria-pressed="true"] {
-  background: var(--p-accent-soft); color: var(--p-accent-fg); border-color: var(--p-accent-border);
+.mpOverlay .mpPopSpeed .mpDrawerHead strong {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 600;
 }
-.mpPopSpeed .mpChipRow .mpChip[aria-pressed="true"]::after { content: "✓"; font-weight: 700; }
-.mpPopSpeed .mpSkipField {
-  flex-wrap: wrap; gap: 6px; padding: 6px 4px 2px; font-size: 11.5px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+.mpOverlay .mpPopSpeed .mpDrawerHead .mpBtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
 }
-.mpPopSpeed .mpSkipField .mpChip {
-  min-height: 28px; padding: 3px 9px; font-size: 11.5px;
-  display: inline-flex; align-items: center; gap: 5px;
+.mpOverlay .mpPopSpeed .mpDrawerHead .mpBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.mpSpeedHeadLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.mpSpeedHeadRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.mpOverlay .mpSpeedResetBtn {
+  height: 19px;
+  min-height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--p-accent-border);
+  background: var(--p-accent-soft);
+  color: var(--p-accent-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mpOverlay .mpSpeedResetBtn:active {
+  transform: scale(0.94);
+}
+.mpOverlay .mpSpeedModeBtn {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.055);
+  color: #dce3ee;
+  font-size: 10.5px;
+  font-weight: 550;
+  gap: 4px;
+  white-space: nowrap;
+}
+.mpOverlay .mpSpeedModeBtn svg {
+  color: var(--p-accent-fg);
+}
+.mpOverlay .mpSpeedModeBtn:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+.mpOverlay .mpSpeedModeBtn:active {
+  transform: scale(0.95);
+}
+.mpOverlay .mpPopSpeed .mpDrawerBody {
+  padding: 4px 7px 7px;
+  grid-gap: 0;
+}
+.mpOverlay .mpSpeedRail {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.mpOverlay .mpSpeedThumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 7);
+  border-radius: 6.5px;
+  background: var(--p-accent);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transform: translate3d(calc(var(--mp-speed-idx, 2) * 100%), 0, 0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+.mpOverlay .mpSpeedRail .mpSpeedStop {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #b8c4d4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: color 140ms ease, background-color 140ms ease, transform 110ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.mpOverlay .mpSpeedRail .mpSpeedStop:hover:not([aria-pressed="true"]) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+.mpOverlay .mpSpeedRail .mpSpeedStop[aria-pressed="true"] {
+  background: transparent;
+  color: #ffffff;
+  font-weight: 700;
 }
 
 .mpPopCaret {
@@ -432,56 +752,534 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpPill { padding: 0 4px; font-size: 10px; gap: 2px; }
   .mpToolPills .mpPill { padding: 0 3px; gap: 2px; font-size: 10px; }
   .mpToolPills .mpPill svg { width: 11px; height: 11px; }
+  .mpDockGhostPill { padding: 0 7px; gap: 4px; font-size: 10.5px; }
   .mpRateBtn { min-width: 32px; padding: 0 4px; }
   .mpTitle small { flex-wrap: wrap; }
 }
 
-.mpQueueActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mpQueueActions small { margin-right: auto; color: #aeb8c8; }
-.mpQueueActions button, .mpQueueRemove {
-  min-height: 44px; border: 1px solid #414b5b; border-radius: 8px;
-  background: #202732; color: #f2f3f5;
+/* Playlist Popover / Side Drawer — Scheme C Compact Borderless Queue */
+.mpOverlay .mpPopPlaylist .mpDrawerHead {
+  border-bottom: 0;
+  min-height: 30px;
+  padding: 7px 7px 3px 10px;
+  gap: 6px;
 }
-.mpQueueActions button { padding: 4px 8px; font-size: 12px; }
-.mpQueueActions button:disabled { opacity: 0.45; }
-.mpQueueRow { display: flex; gap: 8px; min-width: 0; }
-.mpQueueRemove { flex: 0 0 44px; padding: 0; justify-content: center; }
-.mpQueueItem {
-  flex: 1; min-width: 0; min-height: 44px; justify-content: space-between; text-align: left; padding: 8px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px; background: #1a1f29; color: #f3f4f6;
+.mpOverlay .mpPopPlaylist .mpDrawerHead .mpBtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
 }
-.mpQueueItem.active { border-color: var(--p-accent-border); background: var(--p-accent-soft); }
-.mpQueueText { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.mpQueueText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
-.mpQueueText small { color: #94a3b8; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpOverlay .mpPopPlaylist .mpDrawerHead .mpBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.mpOverlay .mpPopPlaylist .mpDrawerBody {
+  padding: 4px 8px 8px;
+  gap: 6px;
+  align-content: start;
+}
+.mpQueueHeadLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.mpQueueCount {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #94a3b8;
+}
+.mpQueueHeadRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.mpOverlay .mpQueueIconBtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(203, 213, 225, 0.82);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 130ms ease, color 130ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpOverlay .mpQueueIconBtn:hover { background: rgba(255, 255, 255, 0.13); color: #ffffff; }
+.mpOverlay .mpQueueIconBtn:active { transform: scale(0.9); }
+.mpOverlay .mpQueueIconBtn.isAccent { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+.mpOverlay .mpQueueIconBtn.isAccent:hover { background: rgba(59, 130, 246, 0.28); color: #dbeafe; }
+.mpOverlay .mpQueueIconBtn.isActive { background: var(--p-accent-soft); color: var(--p-accent-fg); }
+.mpOverlay .mpQueueIconBtn:disabled { opacity: 0.35; pointer-events: none; }
+.mpOverlay .mpQueueRestoreBtn {
+  height: 21px;
+  min-height: 21px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 130ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpOverlay .mpQueueRestoreBtn:hover { background: rgba(59, 130, 246, 0.32); color: #ffffff; }
+.mpOverlay .mpQueueRestoreBtn:active { transform: scale(0.94); }
+
+.mpQueueList {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+  display: grid;
+  align-content: start;
+}
+.mpQueueRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  transition: background-color 130ms ease;
+}
+.mpQueueRow:last-child { border-bottom: 0; }
+.mpQueueRow.isCurrent { background: rgba(59, 130, 246, 0.17); }
+.mpOverlay .mpQueueItem {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  gap: 8px;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 5px 8px 5px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #eef3fa;
+}
+.mpOverlay .mpQueueItem:hover { background: rgba(255, 255, 255, 0.045); }
+.mpOverlay .mpQueueItem.active { background: transparent; color: #ffffff; }
+.mpQueueIndex {
+  width: 16px;
+  flex-shrink: 0;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  color: #7487a1;
+}
+.mpQueueRow.isCurrent .mpQueueIndex { color: #60a5fa; }
+.mpQueueText { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.mpQueueText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.mpQueueText small { color: #8c9db5; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.mpQueueNow {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #93c5fd;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.22);
+}
+.mpOverlay .mpQueueRemove {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  justify-content: center;
+  background: transparent;
+  color: rgba(164, 178, 198, 0.65);
+  transition: color 130ms ease, background-color 130ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mpOverlay .mpQueueRemove:hover { color: #fca5a5; background: rgba(248, 113, 113, 0.12); }
+.mpOverlay .mpQueueRemove:active { transform: scale(0.88); }
 .mpTitleFolder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.mpChipRow { display: flex; flex-wrap: wrap; gap: 6px; }
-.mpChip {
-  min-height: 32px; padding: 4px 10px; border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14); background: #1d222d; color: #e5e7eb; font-size: 12.5px;
+.mpChipRow { display: flex; flex-wrap: wrap; gap: 4px; }
+.mpOverlay .mpChip {
+  min-height: 24px; height: 24px; padding: 0 7px; border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06); color: #e5e7eb; font-size: 11px;
 }
-.mpChip[aria-pressed="true"] {
+.mpOverlay .mpChip[aria-pressed="true"] {
   border-color: var(--p-accent-border); background: var(--p-accent-soft); color: var(--p-accent-fg);
 }
-.mpSkipField { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
-.mpTrackSection {
-  display: grid; gap: 7px; padding-bottom: 9px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+.mpOverlay .mpSubImportBtn {
+  width: 100%; min-height: 25px; height: 25px; padding: 0 7px; justify-content: center; gap: 5px;
+  border-style: dashed; border-color: rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.035);
+  color: #cbd5e1; font-size: 10.5px; white-space: nowrap; overflow: hidden;
 }
-.mpTrackLabel { font-size: 11.5px; color: #94a3b8; font-weight: 550; }
-.mpSubtitleAppearance { display: grid; gap: 9px; padding-top: 9px; border-top: 1px solid var(--p-border); }
-.mpSubtitleSample { padding: 6px 0; background: #07090d; border-radius: 8px; text-align: center; }
-.mpSubtitleRange { display: grid; gap: 2px; font-size: 12.5px; }
-.mpSubtitleRange > span { display: flex; justify-content: space-between; gap: 8px; }
-.mpSubtitleRange output { color: #cbd5e1; font-variant-numeric: tabular-nums; }
-.mpSubtitleRange input { width: 100%; height: 32px; margin: 0; accent-color: var(--p-accent); }
-.mpSubtitleColors { display: flex; flex-wrap: wrap; gap: 8px; }
-.mpSubtitleColors button { width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 50%; color: #111827; }
-.mpSubtitleColors button[aria-pressed="true"] { outline: 2px solid #f3f4f6; outline-offset: 1px; }
-.mpSkipField input[type="number"] {
-  width: 80px; padding: 5px 8px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 7px;
-  background: #10131a; color: #f3f4f6;
+.mpOverlay .mpSubImportBtn span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.mpSkipField { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #cbd5e1; }
+.mpOverlay .mpOffsetGroup {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border-radius: 7px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.mpOverlay .mpOffsetGroup .mpChip {
+  min-height: 21px; height: 21px; padding: 0 6px; border: 0; border-radius: 5px;
+  background: transparent; color: #dce3ee; font-size: 10.5px;
+}
+.mpOverlay .mpOffsetGroup .mpChip:hover { background: rgba(255, 255, 255, 0.1); }
+.mpSkipGrid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+  padding: 5px 7px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mpSkipGrid .mpSkipField { display: grid; gap: 3px; font-size: 10.5px; color: #94a3b8; }
+/* Subtitle Popover — Scheme A Two-Tab Cinema Island */
+.mpOverlay .mpPopSubtitle .mpDrawerHead {
+  border-bottom: 0;
+  min-height: 30px;
+  padding: 7px 8px 3px 10px;
+  gap: 8px;
+}
+.mpOverlay .mpPopSubtitle .mpDrawerHead .mpBtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+}
+.mpOverlay .mpPopSubtitle .mpDrawerHead .mpBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.mpOverlay .mpPopSubtitle .mpDrawerBody {
+  padding: 4px 10px 9px;
+  gap: 7px;
+}
+.mpSubTabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 120px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.055);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+.mpSubTabThumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 6px;
+  background: var(--p-accent);
+  box-shadow: 0 1px 7px rgba(37, 99, 235, 0.44);
+  transform: translateX(calc(var(--mp-sub-tab, 0) * 100%));
+  transition: transform 230ms cubic-bezier(0.32, 0.96, 0.36, 1.05);
+  pointer-events: none;
+}
+.mpOverlay .mpSubTab {
+  position: relative;
+  z-index: 1;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.72);
+  font-size: 11px;
+  font-weight: 650;
+  transition: color 140ms ease;
+}
+.mpOverlay .mpSubTab.isActive {
+  color: #ffffff;
+}
+.mpSubPane {
+  display: grid;
+  gap: 7px;
+  animation: mpSubPaneIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes mpSubPaneIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+.mpOverlay .mpPopSubtitle .mpChipRow .mpChip {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.065);
+  color: rgba(226, 234, 246, 0.86);
+  font-size: 11px;
+  font-weight: 600;
+}
+.mpOverlay .mpPopSubtitle .mpChipRow .mpChip:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.mpOverlay .mpPopSubtitle .mpChipRow .mpChip[aria-pressed="true"] {
+  background: var(--p-accent);
+  color: #ffffff;
+  box-shadow: 0 1px 7px rgba(37, 99, 235, 0.42);
+}
+.mpOverlay .mpPopSubtitle .mpChipRow .mpSubImportPill {
+  gap: 4px;
+  padding: 0 8px;
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+}
+.mpOverlay .mpPopSubtitle .mpChipRow .mpSubImportPill:hover {
+  background: rgba(59, 130, 246, 0.24);
+  color: #dbeafe;
+}
+.mpSubOffsetRow {
+  padding-top: 2px;
+}
+.mpSubOffsetLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #9fb0c7;
+  white-space: nowrap;
+}
+.mpSubOffsetVal {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 650;
+  color: #e2e8f0;
+}
+.mpSubOffsetVal.isNonZero {
+  color: #93c5fd;
+}
+
+/* Skip Intro/Outro Popover — Scheme A Unified Compact Cinema Strip */
+.mpOverlay .mpPopSkip .mpDrawerHead {
+  border-bottom: 0;
+  min-height: 28px;
+  padding: 6px 7px 2px 10px;
+  gap: 6px;
+}
+.mpOverlay .mpPopSkip .mpDrawerHead strong {
+  font-size: 11.5px;
+  color: #dbe4f2;
+  font-weight: 650;
+}
+.mpOverlay .mpPopSkip .mpDrawerHead .mpBtn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+}
+.mpOverlay .mpPopSkip .mpDrawerHead .mpBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.mpOverlay .mpPopSkip .mpDrawerBody {
+  padding: 4px 8px 8px;
+  gap: 0;
+  overflow: visible;
+}
+.mpSkipHeadLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mpSkipHeadRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.mpOverlay .mpSkipMiniSwitch {
+  width: 30px;
+  min-width: 30px;
+  height: 17px;
+  min-height: 17px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.mpOverlay .mpSkipMiniSwitch .mbSwitchTrack {
+  width: 30px;
+  height: 17px;
+}
+.mpOverlay .mpSkipMiniSwitch .mbSwitchThumb {
+  width: 13px;
+  height: 13px;
+  top: 2px;
+  left: 2px;
+}
+.mpOverlay .mpSkipMiniSwitch.isOn .mbSwitchThumb {
+  transform: translateX(13px);
+}
+.mpOverlay .mpSkipNextBtn {
+  height: 21px;
+  min-height: 21px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(203, 213, 225, 0.78);
+  font-size: 10.5px;
+  font-weight: 600;
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.mpOverlay .mpSkipNextBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.mpOverlay .mpSkipNextBtn:active {
+  transform: scale(0.94);
+}
+.mpOverlay .mpSkipNextBtn.isOn {
+  background: var(--p-accent-soft);
+  color: var(--p-accent-fg);
+}
+.mpOverlay .mpSkipNextBtn:disabled {
+  opacity: 0.38;
+  pointer-events: none;
+}
+.mpSkipRail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  transition: opacity 160ms ease;
+}
+.mpSkipRail.isDisabled {
+  opacity: 0.4;
+}
+.mpSkipCell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.048);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.mpSkipCell:focus-within {
+  background: rgba(59, 130, 246, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+}
+.mpSkipCellLabel {
+  font-size: 11px;
+  color: #9fb0c7;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mpSkipCellInput {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.mpOverlay .mpSkipCell input[type="number"] {
+  width: 36px;
+  min-width: 0;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+  outline: none;
+  -moz-appearance: textfield;
+}
+.mpOverlay .mpSkipCell input[type="number"]::-webkit-inner-spin-button,
+.mpOverlay .mpSkipCell input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.mpSkipUnit {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: #7c8da6;
+}
+
+.mpTrackSection {
+  display: grid; gap: 4px; padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.mpTrackLabel { font-size: 10.5px; color: #94a3b8; font-weight: 600; }
+.mpSubtitleAppearance { display: grid; gap: 7px; }
+.mpSubtitleSample {
+  display: flex; align-items: center; justify-content: center;
+  padding: 2px 8px; min-height: 24px;
+  background: rgba(4, 7, 12, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 7px;
+  text-align: center; overflow: hidden;
+}
+.mpSubtitleSample .mpCueText {
+  font-size: 11.5px; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mpSubtitleStyleRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
+}
+.mpSubtitleStyleRow .mbToggleRow { width: auto; flex: 0 0 auto; gap: 6px; }
+.mpSubtitleSliders {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.mpSubtitleRange { display: grid; gap: 3px; font-size: 10.5px; color: #9fb0c7; }
+.mpSubtitleRange > span { display: flex; justify-content: space-between; gap: 4px; }
+.mpSubtitleRange output {
+  color: #e6edf7; font-weight: 650;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.mpSubtitleColors { display: flex; align-items: center; gap: 6px; }
+.mpOverlay .mpSubtitleColors button {
+  width: 17px; height: 17px; min-width: 17px; min-height: 17px; padding: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.22); border-radius: 50%; color: #111827;
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 130ms ease;
+}
+.mpOverlay .mpSubtitleColors button:active { transform: scale(0.88); }
+.mpOverlay .mpSubtitleColors button[aria-pressed="true"] {
+  outline: none;
+  box-shadow: 0 0 0 1.5px #0e121a, 0 0 0 3px #ffffff;
+}
+.mpOverlay .mpSkipField input[type="number"] {
+  width: 100%; min-height: 26px; height: 26px; padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px;
+  background: rgba(10, 13, 20, 0.85); color: #f3f4f6;
+  font-size: 12px; text-align: center; font-variant-numeric: tabular-nums;
 }
 .mpFallback {
   display: grid; justify-items: center; gap: 12px; padding: 24px;
@@ -517,58 +1315,102 @@ body.native-player-active .app > :not(.mpOverlay) {
   from { opacity: 0; transform: translate(-50%, 4px) scale(0.94); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
-.mpActionList {
+.mpOverlay .mpActionList {
   display: grid;
-  gap: 5px;
+  gap: 2px;
 }
 
-.mpActionList button {
+.mpOverlay .mpActionList button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0 11px;
+  gap: 8px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 550;
   text-align: start;
-  color: #f3f4f6;
-  background: #232833;
-  border-color: var(--p-border);
-  transition: background-color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  color: rgba(235, 242, 252, 0.92);
+  background: transparent;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpActionList button:active { background: #303949; transform: scale(0.97); }
+.mpOverlay .mpActionList button svg {
+  color: #9fb0c7;
+  transition: color 120ms ease;
+}
+.mpOverlay .mpActionList button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.mpOverlay .mpActionList button:hover svg {
+  color: #93c5fd;
+}
+.mpOverlay .mpActionList button:active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  transform: scale(0.97);
+}
+.mpActionSep {
+  display: block;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.075);
+  margin: 2px 6px;
+}
 .mpChip, .mpQueueItem {
   transition: background-color 120ms ease, border-color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.mpChip:active { transform: scale(0.96); }
+.mpChip:active { transform: scale(0.94); }
 .mpQueueItem:active { transform: scale(0.985); }
 .mpQueueFilters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
-  gap: 8px;
-  padding-bottom: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.78fr);
+  gap: 5px;
   color-scheme: dark;
+  animation: mpSubPaneIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-
-.mpQueueFilters label {
-  display: grid;
-  gap: 4px;
-  color: #aeb8c8;
-  font-size: 11.5px;
+.mpQueueSearchBox {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #7f90a8;
+  min-width: 0;
 }
-
-.mpQueueFilters :is(input, select) {
+.mpOverlay .mpQueueSearchBox input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #eef3fa;
+  font-size: 11px;
+  outline: none;
+}
+.mpOverlay .mpQueueSearchBox input::placeholder { color: #7b8ba3; }
+.mpOverlay .mpQueueFilters .mbSelectTrigger {
   min-width: 0;
   width: 100%;
-  min-height: 38px;
-  padding: 5px 8px;
-  border: 1px solid #414b5b;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
   border-radius: 8px;
-  background: #202732;
-  color: #f2f3f5;
-  font: inherit;
+  background: rgba(255, 255, 255, 0.065);
+  color: #dce4f0;
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
-.mpQueueEmpty { padding: 6px 2px; color: #aeb8c8; font-size: 12.5px; }
+.mpQueueEmpty { padding: 10px 4px; text-align: center; color: #8b99ae; font-size: 11px; }
 
 @media (prefers-reduced-motion: reduce) {
   .mpOverlay,
@@ -580,7 +1422,8 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpDrawerMask,
   .mpDrawer,
   .mpDrawer.mpPopFromRail,
-  .mpDrawer.mpPopFromTop {
+  .mpDrawer.mpPopFromTop,
+  .mpSubPane {
     animation: none !important;
   }
   .mpDimmer,
@@ -596,6 +1439,8 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpVolPresets button,
   .mpActionList button,
   .mpChip,
+  .mpSpeedThumb,
+  .mpSubTabThumb,
   .mpQueueItem {
     transition: none !important;
   }

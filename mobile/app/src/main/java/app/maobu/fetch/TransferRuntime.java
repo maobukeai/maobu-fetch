@@ -271,7 +271,23 @@ final class TransferRuntime {
                 }
             }
         }
-        if (resync) reload();
+        if (resync) {
+            java.util.Map<String, String> prevStatuses = new java.util.HashMap<>();
+            for (java.util.Map.Entry<String, JSONObject> entry : tasks.entrySet()) {
+                prevStatuses.put(entry.getKey(), entry.getValue().optString("status"));
+            }
+            reload();
+            if (appContext != null) {
+                for (JSONObject task : tasks.values()) {
+                    String id = task.optString("id");
+                    String status = task.optString("status");
+                    String prevStatus = prevStatuses.getOrDefault(id, "");
+                    if ("completed".equals(status) && !"completed".equals(prevStatus)) {
+                        completed.add(task);
+                    }
+                }
+            }
+        }
         else countActive();
         if (startedDownload && meteredAutoPause && currentNetwork().metered) refreshNetwork();
         return resync;
@@ -284,10 +300,16 @@ final class TransferRuntime {
                 if (batch.length() == 0) continue;
                 List<JSONObject> completed = new ArrayList<>();
                 boolean resync = apply(batch, completed);
-                JSONArray outgoing = resync ? new JSONArray().put(NativeEngine.args("name", "snapshot", "payload", snapshot())) : batch;
+                JSONArray snapshotTasks = resync ? snapshot() : null;
+                JSONArray outgoing = resync ? new JSONArray().put(NativeEngine.args("name", "snapshot", "payload", snapshotTasks)) : batch;
                 String recoveredLanguage = resync ? reloadNotificationLanguage() : null;
                 main.post(() -> {
                     setNotificationLanguage(context, recoveredLanguage);
+                    if (resync && snapshotTasks != null) {
+                        for (int i = 0; i < snapshotTasks.length(); i++) {
+                            PlannedDownload.updated(snapshotTasks.optJSONObject(i));
+                        }
+                    }
                     for (int i = 0; i < batch.length(); i++) {
                         JSONObject event = batch.optJSONObject(i);
                         JSONObject payload = event == null ? null : event.optJSONObject("payload");

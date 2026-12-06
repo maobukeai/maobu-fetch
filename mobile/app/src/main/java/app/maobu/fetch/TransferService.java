@@ -31,13 +31,19 @@ public final class TransferService extends Service {
     private int lastPaused = -1;
     private long lastNotifyAt;
     private long pauseGraceUntil;
+    private boolean stopping;
     private static long nextStartAttempt;
-    static boolean isRunning() { return running != null; }
-    private final Runnable idle = () -> { if (TransferRuntime.active == 0) stopSelf(); };
+    static boolean isRunning() { return running != null && !running.stopping; }
+    private final Runnable idle = () -> {
+        if (TransferRuntime.active == 0) {
+            stopping = true;
+            stopSelf();
+        }
+    };
 
     static void ensure(Context context) {
         long now = SystemClock.elapsedRealtime();
-        if (running != null || now < nextStartAttempt) return;
+        if ((running != null && !running.stopping) || now < nextStartAttempt) return;
         try {
             context.startForegroundService(new Intent(context, TransferService.class));
         } catch (IllegalStateException | SecurityException denied) {
@@ -52,7 +58,7 @@ public final class TransferService extends Service {
     }
 
     static void onQueueChanged(Context context) {
-        if (running != null) running.refresh(false);
+        if (running != null && !running.stopping) running.refresh(false);
         else if (TransferRuntime.active > 0 && MainActivity.visible) ensure(context);
     }
 
@@ -77,6 +83,8 @@ public final class TransferService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        stopping = false;
+        handler.removeCallbacks(idle);
         String action = intent == null ? null : intent.getAction();
         if (ACTION_PAUSE_ALL.equals(action)) {
             pauseGraceUntil = SystemClock.elapsedRealtime() + 20_000L;
@@ -176,6 +184,7 @@ public final class TransferService extends Service {
     }
 
     @Override public void onTimeout(int startId, int type) {
+        stopping = true;
         TransferRuntime.pauseTransfers();
         stopSelf();
     }

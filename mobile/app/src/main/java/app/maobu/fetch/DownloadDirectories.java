@@ -175,15 +175,55 @@ final class DownloadDirectories {
         ed.apply();
     }
 
-    static void forgetTask(Context context, String taskId) {
+    static void clearExportState(Context context, String taskId) {
         if (taskId == null || taskId.isEmpty()) return;
         synchronized (IN_FLIGHT) {
             IN_FLIGHT.remove(taskId);
             context.getSharedPreferences(TASK_PREFS, Context.MODE_PRIVATE).edit()
+                    .remove("saved_loc:" + taskId)
+                    .remove("export_outcome:" + taskId)
+                    .apply();
+        }
+    }
+
+    static void forgetTask(Context context, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        String releasedUri = null;
+        synchronized (IN_FLIGHT) {
+            IN_FLIGHT.remove(taskId);
+            SharedPreferences tp = context.getSharedPreferences(TASK_PREFS, Context.MODE_PRIVATE);
+            String removedUri = tp.getString("dir_uri:" + taskId, "");
+            tp.edit()
                     .remove("dir_uri:" + taskId).remove("dir_label:" + taskId)
                     .remove("saved_loc:" + taskId).remove("action:" + taskId)
                     .remove("export_outcome:" + taskId).apply();
+            if (!removedUri.isEmpty() && !isUriStillReferenced(context, tp, removedUri, taskId)) {
+                releasedUri = removedUri;
+            }
         }
+        if (releasedUri != null) {
+            try { releaseGrantQuietly(context, Uri.parse(releasedUri)); } catch (Exception ignored) {}
+        }
+    }
+
+    private static boolean isUriStillReferenced(Context context, SharedPreferences tp, String uri, String ignoredTaskId) {
+        String globalUri = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tree_uri", "");
+        if (uri.equals(globalUri)) return true;
+        String ignoredKey = "dir_uri:" + ignoredTaskId;
+        for (java.util.Map.Entry<String, ?> entry : tp.getAll().entrySet()) {
+            String k = entry.getKey();
+            if (k != null && k.startsWith("dir_uri:") && !k.equals(ignoredKey) && uri.equals(entry.getValue())) {
+                return true;
+            }
+        }
+        try {
+            org.json.JSONArray templates = templatesList(context);
+            for (int i = 0; i < templates.length(); i++) {
+                org.json.JSONObject tpl = templates.optJSONObject(i);
+                if (tpl != null && uri.equals(tpl.optString("save_dir_uri", ""))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     static void enrichTask(Context context, JSONObject task) {

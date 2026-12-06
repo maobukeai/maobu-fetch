@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { CustomSelect } from "./components/CustomSelect";
 import {
-  Archive, Bell, CalendarClock, ChevronRight, FolderCog, FolderOpen, Globe, Info,
-  KeyRound, Layers, QrCode, RotateCcw, Save, Search, SlidersHorizontal, Wifi, X,
+  Archive, Bell, CalendarClock, ChevronRight, Download, ExternalLink, FolderCog, FolderOpen, Gauge, Globe, HardDrive, Info,
+  KeyRound, Layers, Monitor, Moon, Package, Palette, QrCode, RotateCcw, Save, Search, Settings2, SlidersHorizontal, Sun, Wifi, X,
 } from "lucide-react";
 import {
   applyThemeMode, call, message,
@@ -47,16 +48,10 @@ import "./settings-workbench.css";
 export type SettingsSubPage = "about" | "categories" | "sessions" | "rules" | "schedule";
 
 const THEME_OPTIONS = [
-  { value: "system", label: "themeSystem" },
-  { value: "light", label: "themeLight" },
-  { value: "dark", label: "themeDark" },
+  { value: "system", label: "themeSystem", icon: <Monitor size={13} aria-hidden="true" /> },
+  { value: "light", label: "themeLight", icon: <Sun size={13} aria-hidden="true" /> },
+  { value: "dark", label: "themeDark", icon: <Moon size={13} aria-hidden="true" /> },
 ] as const;
-
-const DIR_MODE_LABELS = {
-  default_downloads: "dirPlatform",
-  saf_tree: "dirCustom",
-  app_internal: "dirPrivate",
-} as const;
 
 const GROUP_META: Record<SettingsGroupId, { labelKey: SettingsTextKey; icon: ReactNode }> = {
   storageTools: { labelKey: "groupStorageTools", icon: <FolderCog aria-hidden="true" /> },
@@ -206,70 +201,85 @@ function DownloadsSettingsCard({
   text: SettingsTranslator;
 }) {
   return <div className="settingsCard">
-    <h3>{text("downloads")}</h3>
+    <h3 className="settingsCardTitle"><Download size={14} aria-hidden="true" /><span>{text("downloads")}</span></h3>
     <div className="settingsSubGroup isFirst">
-      <span className="settingsSubTitle">{text("subSectionSwitches")}</span>
-      <div className="settingsToggleList">
+      <span className="settingsSubTitle"><SlidersHorizontal size={12} aria-hidden="true" /><span>{text("subSectionSwitches")}</span></span>
+      <div className="settingsInsetGroup settingsToggleList">
         <ToggleSwitch checked={value.metered_auto_pause !== false} label={text("meteredPause")}
           hint={text(online ? (metered ? "currentMetered" : "currentUnmetered") : "offline")}
           onChange={v => patch("metered_auto_pause", v)} />
         <ToggleSwitch checked={clipboard} label={text("clipboard")} onChange={onClipboardChange} />
-        <ToggleSwitch checked={value.low_memory_mode === true} label={text("lowMemory")} hint={text("lowMemoryHint")}
+        <ToggleSwitch checked={value.low_memory_mode === true} label={text("lowMemory")}
           onChange={v => patch("low_memory_mode", v)} />
-        <ToggleSwitch checked={value.verify_after_download === true} label={text("verify")} hint={text("verifyHint")}
+        <ToggleSwitch checked={value.verify_after_download === true} label={text("verify")}
           onChange={v => patch("verify_after_download", v)} />
         <ToggleSwitch checked={value.live_remux_mp4 !== false} label={text("remux")}
-          hint={text("remuxHint")} onChange={v => patch("live_remux_mp4", v)} />
+          onChange={v => patch("live_remux_mp4", v)} />
       </div>
     </div>
 
     <div className="settingsSubGroup">
-      <span className="settingsSubTitle">{text("subSectionPreferences")}</span>
-      <div className="settingsInlineList">
-        <label className="field fieldInline">{text("quality")}<select value={quality} onChange={e => onQualityChange(+e.target.value)}>
-          <option value="0">{text("bestQuality")}</option>
-          {[2160, 1440, 1080, 720, 480, 360].map(q => <option key={q} value={q}>{text("preferQuality", { size: q })}</option>)}
-        </select></label>
-        <label className="field fieldInline">{text("mediaOpen")}<select aria-label={text("mediaOpen")}
-          value={value.open_file_action === "system" ? "system" : "builtin"} disabled={busy}
-          onChange={e => patch("open_file_action", e.target.value === "system" ? "system" : "builtin")}>
-          <option value="builtin">{text("mediaBuiltIn")}</option>
-          <option value="system">{text("mediaSystem")}</option>
-        </select></label>
-        <label className="field fieldInline">{text("collision")}<select value={value.default_collision_policy}
-          onChange={e => patch("default_collision_policy", e.target.value as MobileAppSettings["default_collision_policy"])}>
-          <option value="rename">{text("rename")}</option>
-          <option value="skip">{text("skip")}</option>
-          <option value="overwrite">{text("overwrite")}</option>
-        </select></label>
+      <span className="settingsSubTitle"><Settings2 size={12} aria-hidden="true" /><span>{text("subSectionPreferences")}</span></span>
+      <div className="settingsInsetGroup settingsInlineList">
+        <label className="field fieldInline">{text("quality")}<CustomSelect
+          value={quality}
+          onChange={next => onQualityChange(Number(next))}
+          options={[
+            { value: 0, label: text("bestQuality") },
+            ...[2160, 1440, 1080, 720, 480, 360].map(q => ({ value: q, label: text("preferQuality", { size: q }) })),
+          ]}
+        /></label>
+        <label className="field fieldInline">{text("mediaOpen")}<CustomSelect
+          ariaLabel={text("mediaOpen")}
+          value={value.open_file_action === "system" ? "system" : "builtin"}
+          disabled={busy}
+          onChange={next => patch("open_file_action", next === "system" ? "system" : "builtin")}
+          options={[
+            { value: "builtin", label: text("mediaBuiltIn") },
+            { value: "system", label: text("mediaSystem") },
+          ]}
+        /></label>
+        <label className="field fieldInline">{text("collision")}<CustomSelect
+          value={value.default_collision_policy ?? "rename"}
+          onChange={next => patch("default_collision_policy", next as MobileAppSettings["default_collision_policy"])}
+          options={[
+            { value: "rename", label: text("rename") },
+            { value: "skip", label: text("skip") },
+            { value: "overwrite", label: text("overwrite") },
+          ]}
+        /></label>
         <DefaultCompletionSettings value={defaultCompletion ?? "none"} disabled={busy || defaultCompletion === undefined}
           onChange={onDefaultCompletionChange} />
       </div>
       <div className="pair">
-        <label className="field">{text("concurrency")}<select value={value.concurrent_downloads}
-          onChange={e => patch("concurrent_downloads", +e.target.value)}>
-          {Array.from({ length: 16 }, (_, index) => index + 1).map(n => <option value={n} key={n}>{text("taskCount", { count: n })}</option>)}
-        </select></label>
-        <label className="field">{text("perTaskConnections")}<select value={value.connections_per_download}
-          onChange={e => patch("connections_per_download", +e.target.value)}>
-          {[1, 2, 4, 8, 16, 32].map(n => <option value={n} key={n}>{text("connectionCount", { count: n })}</option>)}
-        </select></label>
+        <label className="field">{text("concurrency")}<CustomSelect
+          value={value.concurrent_downloads ?? 3}
+          onChange={next => patch("concurrent_downloads", Number(next))}
+          options={Array.from({ length: 16 }, (_, index) => index + 1).map(n => ({ value: n, label: text("taskCount", { count: n }) }))}
+        /></label>
+        <label className="field">{text("perTaskConnections")}<CustomSelect
+          value={value.connections_per_download ?? 8}
+          onChange={next => patch("connections_per_download", Number(next))}
+          options={[1, 2, 4, 8, 16, 32].map(n => ({ value: n, label: text("connectionCount", { count: n }) }))}
+        /></label>
       </div>
     </div>
 
     <div className="settingsSubGroup">
-      <span className="settingsSubTitle">{text("subSectionBandwidth")}</span>
-      <div className="settingsSpeedBlock">
-        <label className="field">{text("globalSpeedUnit")}<input aria-label={text("globalSpeed")} type="number" min="0" value={value.speed_limit_kbps}
-          onChange={e => patch("speed_limit_kbps", Math.max(0, +e.target.value))} /><small>{text("unlimitedHint")}</small></label>
-        <div className="presetRow" role="group" aria-label={text("speedPresets")}>
-          {SPEED_PRESETS.map(p => <button key={p.kbps} type="button"
-            className={"speedPresetBtn" + ((value.speed_limit_kbps ?? 0) === p.kbps ? " active" : "")}
-            aria-pressed={(value.speed_limit_kbps ?? 0) === p.kbps}
-            onClick={() => patch("speed_limit_kbps", p.kbps)}>{p.kbps === 0 ? text("unlimited") : p.label}</button>)}
+      <span className="settingsSubTitle"><Gauge size={12} aria-hidden="true" /><span>{text("subSectionBandwidth")}</span></span>
+      <div className="settingsInsetGroup settingsSpeedInset">
+        <div className="settingsSpeedBlock">
+          <label className="field">{text("globalSpeedUnit")}<input aria-label={text("globalSpeed")} type="number" min="0" value={value.speed_limit_kbps}
+            onChange={e => patch("speed_limit_kbps", Math.max(0, +e.target.value))} /></label>
+          <div className="presetRow" role="group" aria-label={text("speedPresets")}>
+            {SPEED_PRESETS.map(p => <button key={p.kbps} type="button"
+              className={"speedPresetBtn" + ((value.speed_limit_kbps ?? 0) === p.kbps ? " active" : "")}
+              aria-pressed={(value.speed_limit_kbps ?? 0) === p.kbps}
+              onClick={() => patch("speed_limit_kbps", p.kbps)}>{p.kbps === 0 ? text("unlimited") : p.label}</button>)}
+          </div>
         </div>
+        <ScheduledBandwidthSettings value={value.scheduled_limit} onChange={schedule => patch("scheduled_limit", schedule)} />
       </div>
-      <ScheduledBandwidthSettings value={value.scheduled_limit} onChange={schedule => patch("scheduled_limit", schedule)} />
     </div>
   </div>;
 }
@@ -291,13 +301,16 @@ function ProxySettingsFold({
 }) {
   const proxyBadge = formatProxySummary(value.proxy_mode, text);
   return <details className="settingsFold">
-    <summary data-summary={proxyBadge.text} data-summary-tone={proxyBadge.tone}>{text("proxy")}</summary>
-    <label className="field fieldInline">{text("downloadProxy")}<select value={value.proxy_mode || "system"}
-      onChange={e => patch("proxy_mode", e.target.value as MobileAppSettings["proxy_mode"])}>
-      <option value="system">{text("themeSystem")}</option>
-      <option value="none">{text("direct")}</option>
-      <option value="manual">{text("manualProxy")}</option>
-    </select></label>
+    <summary data-summary={proxyBadge.text} data-summary-tone={proxyBadge.tone}><Globe size={14} aria-hidden="true" /><span>{text("proxy")}</span></summary>
+    <label className="field fieldInline">{text("downloadProxy")}<CustomSelect
+      value={value.proxy_mode || "system"}
+      onChange={next => patch("proxy_mode", next as MobileAppSettings["proxy_mode"])}
+      options={[
+        { value: "system", label: text("themeSystem") },
+        { value: "none", label: text("direct") },
+        { value: "manual", label: text("manualProxy") },
+      ]}
+    /></label>
     {value.proxy_mode === "manual" && <>
       <label className="field">{text("proxyAddress")}<input autoCapitalize="none" placeholder={text("proxyUrl")}
         value={value.proxy_url || ""} onChange={e => patch("proxy_url", e.target.value.trim())} /></label>
@@ -596,18 +609,18 @@ export function Settings({
   }) : 0;
   const extractorBadge = formatExtractorSummary(extractor, text);
   const navRows = [
-    { key: "about", tone: "tileTone-blue", icon: <Info />, title: text("about"), hint: text("aboutHint"),
+    { key: "about", tone: "tileTone-blue", icon: <Info />, title: text("about"),
       meta: hasUpdate ? <span className="updateTag">v{updateResult!.latest!.version}</span> : version ? `v${version}` : null,
       onClick: () => onOpenSubPage("about") },
-    { key: "categories", tone: "tileTone-indigo", icon: <Layers />, title: text("categories"), hint: text("categoriesHint"),
+    { key: "categories", tone: "tileTone-indigo", icon: <Layers />, title: text("categories"),
       meta: null, onClick: () => onOpenSubPage("categories") },
-    { key: "sessions", tone: "tileTone-amber", icon: <KeyRound />, title: text("sessions"), hint: text("sessionsHint"),
+    { key: "sessions", tone: "tileTone-amber", icon: <KeyRound />, title: text("sessions"),
       meta: null, onClick: () => onOpenSubPage("sessions") },
-    { key: "rules", tone: "tileTone-ok", icon: <SlidersHorizontal />, title: text("rules"), hint: text("rulesHint"),
+    { key: "rules", tone: "tileTone-ok", icon: <SlidersHorizontal />, title: text("rules"),
       meta: null, onClick: () => onOpenSubPage("rules") },
-    { key: "schedule", tone: "tileTone-soft", icon: <CalendarClock />, title: text("schedule"), hint: text("scheduleHint"),
+    { key: "schedule", tone: "tileTone-soft", icon: <CalendarClock />, title: text("schedule"),
       meta: null, onClick: () => onOpenSubPage("schedule") },
-    ...(onOpenLanDrop ? [{ key: "lan", tone: "tileTone-blue", icon: <QrCode />, title: text("lan"), hint: text("lanHint"),
+    ...(onOpenLanDrop ? [{ key: "lan", tone: "tileTone-blue", icon: <QrCode />, title: text("lan"),
       meta: null, onClick: onOpenLanDrop }] : []),
   ];
 
@@ -628,7 +641,7 @@ export function Settings({
     >
       {hasUpdate && updateResult && !hasSearch && (activeCategory === "all" || activeCategory === "storage") && (
         <div className="aboutUpdateBanner" role="status">
-          <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong><small>{text("reviewUpdate")}</small></div>
+          <div className="aboutUpdateBannerText"><strong>{text("versionReady", { version: updateResult.latest!.version })}</strong></div>
           <button type="button" onClick={() => onOpenUpdateModal(updateResult)}>{text("viewUpdate")}</button>
         </div>
       )}
@@ -642,14 +655,14 @@ export function Settings({
 
       <SectionHeading groupId="storageTools" visible={showGroup("storageTools")} text={text} />
 
-      <div className="settingsBlock" hidden={!showBlock("folder")}>
+      <div className="settingsBlock settingsBlockWide" hidden={!showBlock("folder")}>
         <div className="settingsCard settingsDashCard" aria-label={text("saveFolder")}>
           <div className="between">
             <div className="dirCardHead"><span className="settingsNavIcon tileTone-blue"><FolderCog /></span>
-              <div><h3>{text("saveFolder")}</h3><small className="subHint">{text(DIR_MODE_LABELS[dir.mode] ?? "dirPlatform")}</small></div></div>
+              <div><h3>{text("saveFolder")}</h3></div></div>
             <span className="aboutPill aboutPillAccent">{text(dir.mode === "saf_tree" ? "custom" : "default")}</span>
           </div>
-          <div className="dirPathBox"><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
+          <div className="dirPathBox"><FolderOpen size={13} className="dirPathIcon" aria-hidden="true" /><span className="dirPathText">{dir.label || "Download/MaobuFetch"}</span></div>
           {storage && totalStorageBytes > 0 && <div className="settingsStorageBar" aria-hidden="true">
             <i style={{ width: `${usedStoragePct}%` }} />
           </div>}
@@ -660,25 +673,25 @@ export function Settings({
           </div>}
           <div className="tools">
             <button type="button" className="primary compactPrimary" disabled={busy} onClick={pickDownloadDir}><FolderOpen />{text("changeFolder")}</button>
-            <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}>{text("openFolder")}</button>
+            <button type="button" disabled={busy} onClick={() => void call("dir_open").catch(e => setError(message(e)))}><ExternalLink size={13.5} aria-hidden="true" />{text("openFolder")}</button>
             {dir.mode !== "default_downloads" && <button type="button" disabled={busy} onClick={resetDownloadDir}><RotateCcw />{text("resetFolder")}</button>}
           </div>
-          <div className="settingsToggleList">
+          <div className="settingsInsetGroup settingsToggleList">
             <ToggleSwitch checked={dir.autoSaveOnComplete} disabled={busy} label={text("autoSave")}
-              hint={text("autoSaveHint")} onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
+              onChange={v => void updateDirAutoSave({ autoSaveOnComplete: v })} />
             <ToggleSwitch checked={dir.autoCategorySubfolder} disabled={busy || !dir.autoSaveOnComplete} label={text("autoCategory")}
-              hint={text("autoCategoryHint")} onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
+              onChange={v => void updateDirAutoSave({ autoCategorySubfolder: v })} />
           </div>
         </div>
       </div>
 
-      <div className="settingsBlock" hidden={!showBlock("tools")}>
+      <div className="settingsBlock settingsBlockWide" hidden={!showBlock("tools")}>
         <div className="settingsNavList settingsTileGrid" aria-label={text("tools")}>
           {navRows.map(row => <button key={row.key} type="button" className="settingsNavRow settingsToolTile" onClick={row.onClick}>
             <span className={`settingsNavIcon ${row.tone}`}>{row.icon}</span>
             <span className="settingsNavText">
               <strong>{row.title}</strong>
-              <small className="subHint">{row.meta ?? row.hint}</small>
+              {row.meta && <small className="subHint">{row.meta}</small>}
             </span>
             <ChevronRight className="settingsTileChevron" aria-hidden="true" />
           </button>)}
@@ -690,14 +703,21 @@ export function Settings({
 
         <div className="settingsBlock" hidden={!showBlock("appearance")}>
           <div className="settingsCard">
-            <h3>{text("appearance")}</h3>
+            <h3 className="settingsCardTitle"><Palette size={14} aria-hidden="true" /><span>{text("appearance")}</span></h3>
             <SegmentedSlider options={THEME_OPTIONS.map(option => ({ ...option, label: text(option.label) }))}
-              value={themeMode} onChange={m => void selectTheme(m)} variant="pill" role="radiogroup" ariaLabel={text("theme")} />
-            <label className="field fieldInline">{text("language")}<select aria-label={text("language")} value={language} disabled={busy}
-              onChange={e => selectLanguage(e.target.value === "en" ? "en" : "zh-CN")}>
-              <option value="zh-CN">{text("languageChinese")}</option>
-              <option value="en">{text("languageEnglish")}</option>
-            </select></label>
+              value={themeMode} onChange={m => void selectTheme(m)} variant="pill" size="sm" role="radiogroup" ariaLabel={text("theme")} />
+            <div className="settingsInsetGroup">
+              <label className="field fieldInline">{text("language")}<CustomSelect
+                ariaLabel={text("language")}
+                value={language}
+                disabled={busy}
+                onChange={next => selectLanguage(next === "en" ? "en" : "zh-CN")}
+                options={[
+                  { value: "zh-CN", label: text("languageChinese") },
+                  { value: "en", label: text("languageEnglish") },
+                ]}
+              /></label>
+            </div>
           </div>
         </div>
 
@@ -747,7 +767,7 @@ export function Settings({
 
         <div className="settingsBlock" hidden={!showBlock("extractor")}>
           <details className="settingsFold">
-            <summary data-summary={extractorBadge.text} data-summary-tone={extractorBadge.tone}>{text("extractor")}</summary>
+            <summary data-summary={extractorBadge.text} data-summary-tone={extractorBadge.tone}><Package size={14} aria-hidden="true" /><span>{text("extractor")}</span></summary>
             <div className="extractorRow">
               <div><strong>{text("extractor")}</strong>
                 <small className="subHint">{extractor?.installed
@@ -778,8 +798,14 @@ export function Settings({
 
         <div className="settingsBlock" hidden={!showBlock("storageCache")}>
           <div className="settingsCard">
-            <h3>{text("storage")}</h3>
-            {storage && <p className="storageMeta">{text("storageSummary", { used: bytes(storage.used_bytes), files: storage.file_count, available: bytes(storage.available_bytes) })}</p>}
+            <h3 className="settingsCardTitle"><HardDrive size={14} aria-hidden="true" /><span>{text("storage")}</span></h3>
+            {storage && <div className="settingsStorageStrip">
+              <div className="settingsStorageMetaRow">
+                <HardDrive size={13} aria-hidden="true" />
+                <p className="storageMeta">{text("storageSummary", { used: bytes(storage.used_bytes), files: storage.file_count, available: bytes(storage.available_bytes) })}</p>
+              </div>
+              {totalStorageBytes > 0 && <div className="settingsStorageBar" aria-hidden="true"><i style={{ width: `${usedStoragePct}%` }} /></div>}
+            </div>}
             <DownloadCacheSettings disabled={busy} onNotify={onNotify} onReview={onReview}
               onCleared={() => { void call<StorageInfo>("storage_info").then(setStorage).catch(e => setError(message(e))); }} />
           </div>

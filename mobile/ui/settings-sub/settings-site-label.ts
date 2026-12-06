@@ -10,6 +10,7 @@ const englishSiteNames: Readonly<Record<string, string>> = {
   baidupan: "Baidu Netdisk",
   quark: "Quark Drive",
   pan123: "123Pan",
+  lanzou: "Lanzou Cloud",
 };
 
 export function settingsSiteLabel(key: string, name: string): string {

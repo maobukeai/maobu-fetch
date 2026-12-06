@@ -292,6 +292,46 @@ async fn dispatch_inner(command: &str, mut p: Value) -> Result<Value, String> {
             required(&p,"staged_name")?, required(&p,"filename")?,
             p["size"].as_u64().ok_or("Telegram 暂存附件大小无效")?,
         ).await?),
+        "tg_mtproto_status" => serde_json::to_value(crate::telegram_mtproto::status(m).await?).map_err(|_| "序列化状态失败".into()),
+        "tg_mtproto_configure" => {
+            let api_id = p["api_id"].as_i64().and_then(|v| i32::try_from(v).ok()).ok_or("API ID 必须为正整数")?;
+            let api_hash = required(&p, "api_hash")?;
+            serde_json::to_value(crate::telegram_mtproto::configure(m, api_id, api_hash).await?).map_err(|_| "序列化状态失败".into())
+        }
+        "tg_mtproto_qr_start" | "tg_mtproto_qr_poll" => {
+            serde_json::to_value(crate::telegram_mtproto::qr_start_or_poll(m).await?).map_err(|_| "序列化登录状态失败".into())
+        }
+        "tg_mtproto_send_code" => {
+            crate::telegram_mtproto::send_code(m, required(&p, "phone")?).await?;
+            Ok(Value::Bool(true))
+        }
+        "tg_mtproto_sign_in" => {
+            serde_json::to_value(crate::telegram_mtproto::sign_in(m, required(&p, "code")?).await?).map_err(|_| "序列化登录结果失败".into())
+        }
+        "tg_mtproto_password" => {
+            serde_json::to_value(crate::telegram_mtproto::submit_password(m, required(&p, "password")?).await?).map_err(|_| "序列化验证结果失败".into())
+        }
+        "tg_mtproto_logout" => {
+            crate::telegram_mtproto::logout(m, p["clear_config"].as_bool().unwrap_or(false)).await?;
+            Ok(Value::Bool(true))
+        }
+        "tg_mtproto_inspect" => {
+            serde_json::to_value(crate::telegram_mtproto::inspect_url(m, required(&p, "url")?).await?).map_err(|_| "序列化消息附件失败".into())
+        }
+        "tg_mtproto_download" => {
+            let key = required(&p, "key")?;
+            let ids: Vec<usize> = p["ids"]
+                .as_array()
+                .ok_or("请选择要下载的 Telegram 附件")?
+                .iter()
+                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .collect();
+            let filename = p["filename"].as_str().map(str::to_owned);
+            let connections = p["connections"].as_u64().map(|n| n as usize);
+            let limit = p["per_task_speed_limit"].as_u64();
+            let tasks = crate::telegram_mtproto::download_selected(m, key, &ids, filename, connections, limit).await?;
+            serde_json::to_value(tasks).map_err(|_| "序列化下载任务失败".into())
+        }
         cmd @ ("tiktok_inspect" | "weibo_inspect" | "kuaishou_inspect") => {
             let client=crate::manager::build_client_with_redirect_policy(&m.settings().await,reqwest::redirect::Policy::none())?;
             let page=required(&p,"url")?;

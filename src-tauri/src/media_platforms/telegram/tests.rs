@@ -100,6 +100,7 @@ fn looks_like_first_party_only_with_secure_correct_origin() {
     for valid in [
         CLIP,
         "https://cdn1.cdn-telegram.org/file/photo_1.jpg",
+        "https://cdn-1.cdn-telegram.org/file/photo_1.jpg",
         "https://cdn4.telegram-cdn.org/file/clip-2.mp4?token=1",
     ] {
         assert!(media(&Url::parse(valid).unwrap()), "{valid}");
@@ -152,6 +153,12 @@ fn normalizes_http_www_tg_scheme_topic_and_trailing_punctuation() {
         .unwrap()
         .as_str(),
         "https://t.me/TelegramTips/298?single=&t=90s"
+    );
+    assert_eq!(
+        normalize_official_url("t.me/TelegramTips/298")
+            .unwrap()
+            .as_str(),
+        "https://t.me/TelegramTips/298"
     );
     assert!(normalize_official_url("http://user:pass@t.me/TelegramTips/298").is_none());
     assert!(normalize_official_url("https://t.me:8443/TelegramTips/298").is_none());

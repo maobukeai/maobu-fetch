@@ -74,6 +74,13 @@ final class TelegramShareChecks {
         official.exported = false;
         official.packageName = "app.foreign.test";
         EngineSmokeRunner.check(!TelegramSharedAttachments.isOfficialProvider(FIRST, official), "冒用 authority 的包被接受");
+        Uri groupUri = Uri.parse("content://org.telegram.group.provider/media/example.pdf");
+        ProviderInfo groupProvider = new ProviderInfo();
+        groupProvider.authority = groupUri.getAuthority();
+        groupProvider.packageName = "org.telegram.group";
+        groupProvider.name = "androidx.core.content.FileProvider";
+        groupProvider.grantUriPermissions = true;
+        EngineSmokeRunner.check(TelegramSharedAttachments.isOfficialProvider(groupUri, groupProvider), "org.telegram.group FileProvider 验证失败");
     }
 
     private static void mustReject(Runnable invalid) {
@@ -96,7 +103,7 @@ final class TelegramShareChecks {
         else Files.write(source.toPath(), "Telegram shared file fixture".getBytes(StandardCharsets.UTF_8));
         String digest = PublicPostChecks.digest(source);
         EngineSmokeRunner.check(!pdf || (source.length() == 13264L && PDF_SHA.equals(digest)), "实测 PDF 校验失败");
-        ContentResolver resolver = fixtureResolver(context, source, name);
+        ContentResolver resolver = fixtureResolver(context, source, name, source.length());
         JSONObject task = TelegramAttachmentImports.importFromResolver(resolver, inbox, TEST_FILE, null,
                 () -> { throw new AssertionError("共享附件暂存未清理"); });
         String id = task.getString("id");
@@ -112,6 +119,19 @@ final class TelegramShareChecks {
             result.putBoolean("source_uri_not_persisted", true);
         } finally {
             EngineSmokeRunner.call("task_remove", "id", id, "deleteFiles", true);
+        }
+        // Verify ContentProviders reporting SIZE=0 (streaming/virtual Telegram attachments) still import cleanly.
+        ContentResolver zeroSizeResolver = fixtureResolver(context, source, "zero-size-" + name, 0L);
+        JSONObject zeroTask = TelegramAttachmentImports.importFromResolver(zeroSizeResolver, inbox, TEST_FILE, null,
+                () -> { throw new AssertionError("零大小元数据共享附件暂存未清理"); });
+        String zeroId = zeroTask.getString("id");
+        try {
+            File zeroFile = EngineSmokeRunner.awaitFile(zeroId);
+            EngineSmokeRunner.check(zeroFile.length() == source.length()
+                    && digest.equals(PublicPostChecks.digest(zeroFile)), "SIZE=0 共享附件导入校验失败");
+            result.putBoolean("zero_size_metadata_import", true);
+        } finally {
+            EngineSmokeRunner.call("task_remove", "id", zeroId, "deleteFiles", true);
             Files.deleteIfExists(source.toPath());
         }
     }
@@ -126,13 +146,13 @@ final class TelegramShareChecks {
     }
 
     @android.annotation.TargetApi(29)
-    private static ContentResolver fixtureResolver(Context context, File source, String name) {
+    private static ContentResolver fixtureResolver(Context context, File source, String name, long reportedSize) {
         ContentProvider provider = new ContentProvider() {
             @Override public boolean onCreate() { return true; }
             @Override public String getType(Uri uri) { return "application/octet-stream"; }
             @Override public Cursor query(Uri uri, String[] columns, String selection, String[] args, String sort) {
                 MatrixCursor row = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
-                row.addRow(new Object[]{name, source.length()});
+                row.addRow(new Object[]{name, reportedSize});
                 return row;
             }
             @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {

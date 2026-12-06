@@ -1,13 +1,13 @@
-.taskTemplateForm {
+.taskDetailSheet .taskTemplateForm {
   display: grid;
-  gap: 10px;
+  gap: 7px;
   margin-top: 2px;
   min-width: 0;
 }
 
-.taskTemplateForm .facts {
-  padding: 2px 10px;
-  border-radius: 9px;
+.taskDetailSheet .taskTemplateForm .facts {
+  padding: 2px 8px;
+  border-radius: 8px;
   background: var(--surface);
   border: 1px solid var(--line);
 }
@@ -52,13 +52,13 @@
   color: var(--blue);
 }
 
-.checksumCompareBox {
+.taskDetailSheet .checksumCompareBox {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
-  padding: 8px 9px;
-  border-radius: 9px;
+  padding: 6px 8px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface);
   box-sizing: border-box;
@@ -72,29 +72,31 @@
   max-width: 100%;
 }
 
-.checksumCompareInput {
+.taskDetailSheet .checksumCompareInput {
   flex: 1 1 0;
   min-width: 0;
   width: 100%;
+  height: 30px;
+  min-height: 30px;
   box-sizing: border-box;
-  padding: 7px 9px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--page);
   color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 11.5px;
+  line-height: 1.35;
 }
 
-.checksumCompareInput:focus {
+.taskDetailSheet .checksumCompareInput:focus {
   border-color: var(--blue);
 }
 
-.checksumCompareToolBtn {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
+.taskDetailSheet .checksumCompareToolBtn {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border-radius: 7px;
   flex-shrink: 0;

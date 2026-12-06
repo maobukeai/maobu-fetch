@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Network, RefreshCw, CheckSquare, Square, Play, Film, FileAudio, FileText, File } from "lucide-react";
 import { api } from "../api";
 import type { BtFileEntry, DownloadTask } from "../types";
@@ -41,11 +41,18 @@ export function BtDetailsPanel({ task, notify }: { task: DownloadTask; notify?: 
     }
   };
 
+  const loadSeqRef = useRef(0);
+  const activeTaskIdRef = useRef(task.id);
+  activeTaskIdRef.current = task.id;
+
   const loadFiles = useCallback(async (silent = false) => {
+    const reqTaskId = task.id;
+    const seq = ++loadSeqRef.current;
     if (!silent) setLoading(true);
     setFilesError(null);
     try {
-      const entries = await api.btTaskFiles(task.id);
+      const entries = await api.btTaskFiles(reqTaskId);
+      if (activeTaskIdRef.current !== reqTaskId || loadSeqRef.current !== seq) return;
       setFiles(entries);
       setPending((current) => {
         if (!current) {
@@ -54,6 +61,7 @@ export function BtDetailsPanel({ task, notify }: { task: DownloadTask; notify?: 
         return current;
       });
     } catch (reason) {
+      if (activeTaskIdRef.current !== reqTaskId || loadSeqRef.current !== seq) return;
       const message = String(reason);
       if (!silent) {
         setFiles(null);
@@ -64,11 +72,14 @@ export function BtDetailsPanel({ task, notify }: { task: DownloadTask; notify?: 
         );
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && activeTaskIdRef.current === reqTaskId && loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [task.id]);
 
   useEffect(() => {
+    loadSeqRef.current += 1;
     setFiles(null);
     setFilesError(null);
     setPending(null);

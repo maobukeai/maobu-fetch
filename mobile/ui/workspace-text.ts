@@ -18,6 +18,9 @@ export const FILE_TYPE_LABELS = {
 export const SORT_LABELS = {
   最新添加: "sort.added", 文件名: "sort.name", 文件大小: "sort.size", 下载速度: "sort.speed", 完成时间: "sort.completed", 队列顺序: "sort.queue",
 } as const satisfies Record<SortKey, Key>;
+export const SHORT_SORT_LABELS = {
+  最新添加: "sortShort.added", 文件名: "sortShort.name", 文件大小: "sortShort.size", 下载速度: "sortShort.speed", 完成时间: "sortShort.completed", 队列顺序: "sortShort.queue",
+} as const satisfies Record<SortKey, Key>;
 export const DIRECTION_LABELS = {
   default: "direction.default", asc: "direction.asc", desc: "direction.desc",
 } as const satisfies Record<SortDirection, Key>;

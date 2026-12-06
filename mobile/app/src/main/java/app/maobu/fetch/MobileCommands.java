@@ -50,8 +50,18 @@ final class MobileCommands {
             case "telegram_scan": activity.io.execute(() -> telegram.scan(id, args)); return;
             case "telegram_add": TransferRuntime.commands.execute(() -> telegram.add(id, args)); return;
             case "telegram_open": activity.runOnUiThread(() -> telegram.open(id, args)); return;
+            case "telegram_web_open": activity.runOnUiThread(() -> telegram.openWeb(id, args)); return;
             case "telegram_pick_saved": activity.runOnUiThread(() -> activity.telegramImports.pick(id, args.optString("message"))); return;
             case "telegram_cancel_import": activity.runOnUiThread(() -> activity.telegramImports.cancel(id, args.optString("message"))); return;
+            case "tg_mtproto_status": case "tg_mtproto_configure":
+            case "tg_mtproto_qr_start": case "tg_mtproto_qr_poll":
+            case "tg_mtproto_send_code": case "tg_mtproto_sign_in":
+            case "tg_mtproto_password": case "tg_mtproto_logout":
+            case "tg_mtproto_inspect":
+                activity.io.execute(() -> execute(id, name, args)); return;
+            case "tg_mtproto_download":
+                activity.runOnUiThread(activity::startTransfer);
+                activity.io.execute(() -> execute(id, name, args)); return;
             case "lan_drop_scan_qr": activity.runOnUiThread(() -> activity.startLanDropQrScan(id)); return;
             case "clipboard_enabled": activity.runOnUiThread(() -> {
                 if (args.has("value")) activity.clipLinks.setEnabled(args.optBoolean("value"));
@@ -170,7 +180,12 @@ final class MobileCommands {
                 case "storage_info": result = storageInfo(); break;
                 case "app_info": result = AppUpdater.appInfo(activity, storageInfo()); break;
                 case "app_check_update": result = AppUpdater.checkUpdate(activity, args); break;
-                case "app_update_download": result = NativeEngine.run(name, args); break;
+                case "app_update_download":
+                    result = NativeEngine.run(name, args);
+                    if (result instanceof JSONObject) {
+                        AppUpdater.rememberVerifiedApk(((JSONObject) result).optString("path", ""));
+                    }
+                    break;
                 case "app_install_apk": result = AppUpdater.installApk(activity, args.optString("path")); break;
                 case "open_external_url": result = AppUpdater.openExternalUrl(activity, args.optString("url")); break;
                 case "task_open_source": TaskSourceBrowser.open(activity, id, args.getString("id")); return;
@@ -206,6 +221,9 @@ final class MobileCommands {
                 case "task_action": case "bt_request_seeding":
                     String action = args.optString("action");
                     boolean resumeTransfer = "resume".equals(action) || "retry".equals(action);
+                    if ("redownload".equals(action)) {
+                        DownloadDirectories.clearExportState(activity, args.optString("id"));
+                    }
                     if (resumeTransfer || "redownload".equals(action) || args.optBoolean("requested")) activity.runOnUiThread(activity::startTransfer);
                     result = NativeEngine.run(name, args);
                     if ("pause".equals(action) || "cancel".equals(action) || "redownload".equals(action)) PlannedDownload.forget(activity, args.optString("id"));
@@ -277,6 +295,12 @@ final class MobileCommands {
                     result = NativeEngine.run(name, args); break;
                 case "precheck_url": result = NativeEngine.run(name, DocumentActions.sanitizeTaskRequest(args)); break;
                 case "page_filter_links": result = NativeEngine.run(name, args); break;
+                case "tg_mtproto_status": case "tg_mtproto_configure":
+                case "tg_mtproto_qr_start": case "tg_mtproto_qr_poll":
+                case "tg_mtproto_send_code": case "tg_mtproto_sign_in":
+                case "tg_mtproto_password": case "tg_mtproto_logout":
+                case "tg_mtproto_inspect": case "tg_mtproto_download":
+                    result = NativeEngine.run(name, args); break;
                 default: throw new Exception("无法识别此操作");
             }
             activity.done(id, result);

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { PlatformNamingTemplate } from "../../../src/types";
 import { call, message } from "../bridge";
+import { CustomSelect } from "../components/CustomSelect";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { settingsSiteLabel } from "./settings-site-label";
 
@@ -68,10 +69,13 @@ export function PlatformNamingSettings({ onNotify }: { onNotify: (message: strin
         })}><Plus />{text("addNaming")}</button>
       </div>
       {draft && <div className="ruleForm sessNamingForm" aria-label={text("editNaming")}>
-        <label className="field">{text("platform")}<select aria-label={text("platform")} disabled={busy || draft.is_builtin} value={draft.platform}
-          onChange={e => edit({ ...draft, platform: e.target.value })}>
-          {data.platforms.map(platform => <option key={platform.id} value={platform.id}>{settingsSiteLabel(platform.id, platform.label)}</option>)}
-        </select></label>
+        <label className="field">{text("platform")}<CustomSelect
+          ariaLabel={text("platform")}
+          disabled={busy || draft.is_builtin}
+          value={draft.platform}
+          onChange={next => edit({ ...draft, platform: String(next) })}
+          options={data.platforms.map(platform => ({ value: platform.id, label: settingsSiteLabel(platform.id, platform.label) }))}
+        /></label>
         <label className="field">{text("namingTemplate")}<input aria-label={text("namingTemplate")} placeholder="{author}_{title}_{date}" value={draft.template}
           disabled={busy} spellCheck={false} autoCapitalize="none" onChange={e => edit({ ...draft, template: e.target.value })} />
           <div className="sessVarChips">

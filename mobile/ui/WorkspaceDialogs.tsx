@@ -1,5 +1,6 @@
+import { useEffect, useRef } from "react";
 import {
-  AlertTriangle, Archive, CheckCheck, ChevronRight, Eraser, FileJson, FileText, Gauge, Laptop, Link2, LoaderCircle, Pause, Play, Trash2,
+  AlertTriangle, Archive, CheckCheck, Eraser, FileJson, FileText, Gauge, Laptop, Link2, LoaderCircle, Pause, Play, Trash2,
 } from "lucide-react";
 import type { DownloadTask } from "./bridge";
 import { Sheet } from "./Sheet";
@@ -64,6 +65,7 @@ export function BatchActionsDialog({
   onClearCompleted,
 }: BatchActionsDialogProps) {
   const t = useWorkspaceText();
+  const popoverRef = useRef<HTMLDivElement>(null);
   const quickSpeedLabel = t("quickSpeedTile");
   const lanLabel = t("lanDrop");
   const exportAllLabel = t("exportAll", { count: totalCount });
@@ -72,137 +74,134 @@ export function BatchActionsDialog({
   const resumeAllLabel = t("resumeAll", { count: resumableCount });
   const clearCompletedLabel = t("clearCompletedMenu", { count: completedCount });
 
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (working) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (popoverRef.current?.contains(target) || target.closest("[data-batch-menu-toggle]")) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !working) close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [close, working]);
+
   return (
-    <Sheet
-      variant="dialog"
-      title={t("batch")}
-      subtitle={t("batchSummary", { total: totalCount, active: pauseableCount, completed: completedCount })}
-      close={close}
-      className="mbActionSheet wsBatchDialog"
+    <div
+      ref={popoverRef}
+      role="menu"
+      aria-label={t("batch")}
+      data-state="open"
+      className="wsBatchDialog"
     >
-      <div className="mbActionGroups">
-        <section className="mbActionGroup" aria-label={t("batchQuickGroup")}>
-          <div className="mbActionQuickGrid wsBatchQuickGrid">
-            <button
-              type="button"
-              className="mbActionItem mbActionTile sortItem wsBatchTile"
-              aria-label={lanLabel}
-              onClick={() => { close(); onLanDrop(); }}
-            >
-              <span className="mbActionItemIcon wsToneBlue" aria-hidden="true"><Laptop /></span>
-              <strong>{lanLabel}</strong>
-              <small className="wsTileHint">{t("batchLanHint")}</small>
-            </button>
-            <button
-              type="button"
-              className="mbActionItem mbActionTile sortItem wsBatchTile"
-              aria-label={exportAllLabel}
-              disabled={!totalCount || working}
-              onClick={onExportAll}
-            >
-              <span className="mbActionItemIcon wsToneIndigo" aria-hidden="true"><Link2 /></span>
-              <strong>{exportAllLabel}</strong>
-              <small className="wsTileHint">{t("batchExportAllHint")}</small>
-            </button>
-            <button
-              type="button"
-              className="mbActionItem mbActionTile sortItem wsBatchTile wsBatchTileWide"
-              aria-label={quickSpeedLabel}
-              disabled={working}
-              onClick={() => { close(); onQuickSpeed(); }}
-            >
-              <span className="mbActionItemIcon wsToneAmber" aria-hidden="true"><Gauge /></span>
-              <span className="wsWideTileText">
-                <strong>{quickSpeedLabel}</strong>
-                <small className="wsTileHint">{t("batchQuickSpeedHint")}</small>
-              </span>
-              <ChevronRight className="mbActionChevron" aria-hidden="true" />
-            </button>
-            {selectedCount > 0 && (
-              <button
-                type="button"
-                className="mbActionItem mbActionTile sortItem wsBatchTile wsBatchTileWide"
-                aria-label={exportSelectedLabel}
-                disabled={working}
-                onClick={onExportSelected}
-              >
-                <span className="mbActionItemIcon wsToneOk" aria-hidden="true"><FileJson /></span>
-                <span className="wsWideTileText">
-                  <strong>{exportSelectedLabel}</strong>
-                  <small className="wsTileHint">{t("batchExportSelectedHint")}</small>
-                </span>
-                <ChevronRight className="mbActionChevron" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </section>
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem"
+        aria-label={pauseAllLabel}
+        disabled={!pauseableCount || working}
+        onClick={onPauseAll}
+      >
+        <span className="wsBatchMenuLeft">
+          <Pause aria-hidden="true" />
+          <span>{t("pauseAllShort")}</span>
+        </span>
+        <span className={"wsCountPill num" + (pauseableCount > 0 ? " isAmber" : "")} aria-hidden="true">{pauseableCount}</span>
+      </button>
 
-        <section className="mbActionGroup" aria-label={t("batchQueueGroup")}>
-          <h3 className="mbActionGroupTitle">{t("batchQueueGroup")}</h3>
-          <div className="mbActionCard wsBatchCard">
-            <button
-              type="button"
-              className="mbActionItem sortItem wsBatchRow"
-              aria-label={pauseAllLabel}
-              disabled={!pauseableCount || working}
-              onClick={onPauseAll}
-            >
-              <span className="mbActionItemMain">
-                <span className="mbActionItemIcon wsToneAmber" aria-hidden="true"><Pause /></span>
-                <span className="mbActionItemText">
-                  <strong>{pauseAllLabel}</strong>
-                  <small>{t("batchPauseHint")}</small>
-                </span>
-              </span>
-              <span className="wsBatchMeta">
-                <span className={"wsCountPill num" + (pauseableCount > 0 ? " isAmber" : "")} aria-hidden="true">{pauseableCount}</span>
-                <ChevronRight className="mbActionChevron" aria-hidden="true" />
-              </span>
-            </button>
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem"
+        aria-label={resumeAllLabel}
+        disabled={!resumableCount || working}
+        onClick={onResumeAll}
+      >
+        <span className="wsBatchMenuLeft">
+          <Play aria-hidden="true" />
+          <span>{t("resumeAllShort")}</span>
+        </span>
+        <span className={"wsCountPill num" + (resumableCount > 0 ? " isBlue" : "")} aria-hidden="true">{resumableCount}</span>
+      </button>
 
-            <button
-              type="button"
-              className="mbActionItem sortItem wsBatchRow"
-              aria-label={resumeAllLabel}
-              disabled={!resumableCount || working}
-              onClick={onResumeAll}
-            >
-              <span className="mbActionItemMain">
-                <span className="mbActionItemIcon wsToneBlue" aria-hidden="true"><Play /></span>
-                <span className="mbActionItemText">
-                  <strong>{resumeAllLabel}</strong>
-                  <small>{t("batchResumeHint")}</small>
-                </span>
-              </span>
-              <span className="wsBatchMeta">
-                <span className={"wsCountPill num" + (resumableCount > 0 ? " isBlue" : "")} aria-hidden="true">{resumableCount}</span>
-                <ChevronRight className="mbActionChevron" aria-hidden="true" />
-              </span>
-            </button>
+      <div className="wsBatchMenuSep" role="separator" />
 
-            <button
-              type="button"
-              className="mbActionItem sortItem wsBatchRow isDanger"
-              aria-label={clearCompletedLabel}
-              disabled={!completedCount || working}
-              onClick={onClearCompleted}
-            >
-              <span className="mbActionItemMain">
-                <span className="mbActionItemIcon wsToneBad" aria-hidden="true"><Eraser /></span>
-                <span className="mbActionItemText">
-                  <strong>{clearCompletedLabel}</strong>
-                  <small>{t("batchClearHint")}</small>
-                </span>
-              </span>
-              <span className="wsBatchMeta">
-                <span className={"wsCountPill num" + (completedCount > 0 ? " isBad" : "")} aria-hidden="true">{completedCount}</span>
-                <ChevronRight className="mbActionChevron" aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-        </section>
-      </div>
-    </Sheet>
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem"
+        aria-label={lanLabel}
+        onClick={() => { close(); onLanDrop(); }}
+      >
+        <span className="wsBatchMenuLeft">
+          <Laptop aria-hidden="true" />
+          <span>{lanLabel}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem"
+        aria-label={quickSpeedLabel}
+        disabled={working}
+        onClick={() => { close(); onQuickSpeed(); }}
+      >
+        <span className="wsBatchMenuLeft">
+          <Gauge aria-hidden="true" />
+          <span>{quickSpeedLabel}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem"
+        aria-label={exportAllLabel}
+        disabled={!totalCount || working}
+        onClick={onExportAll}
+      >
+        <span className="wsBatchMenuLeft">
+          <Link2 aria-hidden="true" />
+          <span>{t("exportAllShort")}</span>
+        </span>
+        <span className="wsCountPill num" aria-hidden="true">{totalCount}</span>
+      </button>
+
+      {selectedCount > 0 && (
+        <button
+          type="button"
+          className="sortItem wsBatchMenuItem"
+          aria-label={exportSelectedLabel}
+          disabled={working}
+          onClick={onExportSelected}
+        >
+          <span className="wsBatchMenuLeft">
+            <FileJson aria-hidden="true" />
+            <span>{t("exportSelectedShort")}</span>
+          </span>
+          <span className="wsCountPill num isBlue" aria-hidden="true">{selectedCount}</span>
+        </button>
+      )}
+
+      <div className="wsBatchMenuSep" role="separator" />
+
+      <button
+        type="button"
+        className="sortItem wsBatchMenuItem isDanger"
+        aria-label={clearCompletedLabel}
+        disabled={!completedCount || working}
+        onClick={() => { close(); onClearCompleted(); }}
+      >
+        <span className="wsBatchMenuLeft">
+          <Eraser aria-hidden="true" />
+          <span>{t("clearCompleted")}</span>
+        </span>
+        <span className={"wsCountPill num" + (completedCount > 0 ? " isBad" : "")} aria-hidden="true">{completedCount}</span>
+      </button>
+    </div>
   );
 }
 

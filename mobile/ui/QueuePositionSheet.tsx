@@ -3,6 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { message, type DownloadTask } from "./bridge";
 import { samePriorityWaitingQueue } from "./model";
 import { Sheet } from "./Sheet";
+import { CustomSelect } from "./components/CustomSelect";
 import { taskTitle, useTaskText } from "./task-list-text";
 import { useWorkspaceText } from "./workspace-text";
 
@@ -53,22 +54,37 @@ export function QueuePositionSheet({ tasks, id, priority, working, close, onMove
     </button>}>
     <div className="queuePosFields" aria-busy={working}>
       <label className="field">{text("queueMoveAnchor")}
-        <select value={anchor?.id ?? ""} disabled={working || !available} onChange={event => {
-          setAnchorId(event.target.value);
-          setError(undefined);
-        }}>
-          <option value="">{text("queueMoveChoose")}</option>
-          {bucket.map((task, index) => task.id === id ? null : <option key={task.id} value={task.id}>
-            {text("queueMoveChoice", { position: index + 1, name: taskTitle(task, taskText) })}
-          </option>)}
-        </select>
+        <CustomSelect
+          value={anchor?.id ?? ""}
+          disabled={working || !available}
+          onChange={next => {
+            setAnchorId(String(next));
+            setError(undefined);
+          }}
+          options={[
+            { value: "", label: text("queueMoveChoose") },
+            ...bucket.reduce<Array<{ value: string; label: string }>>((acc, task, index) => {
+              if (task.id !== id) {
+                acc.push({
+                  value: task.id,
+                  label: text("queueMoveChoice", { position: index + 1, name: taskTitle(task, taskText) }),
+                });
+              }
+              return acc;
+            }, []),
+          ]}
+        />
       </label>
       <label className="field">{text("queueMovePlacement")}
-        <select value={placement} disabled={working || !available}
-          onChange={event => setPlacement(event.target.value === "after" ? "after" : "before")}>
-          <option value="before">{text("queueMoveBefore")}</option>
-          <option value="after">{text("queueMoveAfter")}</option>
-        </select>
+        <CustomSelect
+          value={placement}
+          disabled={working || !available}
+          onChange={next => setPlacement(next === "after" ? "after" : "before")}
+          options={[
+            { value: "before", label: text("queueMoveBefore") },
+            { value: "after", label: text("queueMoveAfter") },
+          ]}
+        />
       </label>
     </div>
     {notice && <p className="notice" role="status">{notice}</p>}

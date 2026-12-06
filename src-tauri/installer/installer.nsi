@@ -134,16 +134,19 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MUI_ICON "${INSTALLERICON}"
 !endif
 
-; Installer sidebar image
+; Installer & Uninstaller sidebar image
 !if "${SIDEBARIMAGE}" != ""
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
+  !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
 !endif
 
-; Enable header images for installer and uninstaller pages when either image is configured.
+; Enable right-aligned header images for installer and uninstaller pages
 !if "${HEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
+  !define MUI_HEADERIMAGE_RIGHT
 !else if "${UNINSTALLERHEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
+  !define MUI_HEADERIMAGE_RIGHT
 !endif
 
 ; Installer header image
@@ -151,9 +154,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MUI_HEADERIMAGE_BITMAP "${HEADERIMAGE}"
 !endif
 
-; Uninstaller header image
+; Uninstaller header image (reuse installer header branding when dedicated uninstaller image is unset)
 !if "${UNINSTALLERHEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE_UNBITMAP "${UNINSTALLERHEADERIMAGE}"
+!else if "${HEADERIMAGE}" != ""
+  !define MUI_HEADERIMAGE_UNBITMAP "${HEADERIMAGE}"
 !endif
 
 ; Uninstaller icon
@@ -389,47 +394,179 @@ Function PageLeaveReinstall
   reinst_done:
 FunctionEnd
 
-; 3. Choose install directory page（极速安装主界面）
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-!insertmacro MUI_PAGE_DIRECTORY
-
-; 3.5 安装选项页（猫步下载器定制）：开机自动启动
-Var AutoStartCheckbox
+; 3. 方案 A（Win11 极简一键安装卡）：将目录选择与启动项合并至单屏，默认收起自定义抽屉，一键直达安装
+Var ExpressDialog
+Var ExpressTitleFont
+Var ExpressPathLabel
+Var ExpressSummaryLabel
+Var ExpressToggleBtn
+Var ExpressDirGroup
+Var ExpressDirInput
+Var ExpressBrowseBtn
+Var ExpressAutoStartCb
+Var ExpressDesktopCb
+Var ExpressCustomOpen
 Var AutoStartState
-Page custom InstallOptionsShow InstallOptionsLeave
-Function InstallOptionsShow
+Var CreateDesktopShortcutState
+
+Page custom PageExpressSetup PageExpressSetupLeave
+
+Function UpdateExpressSummary
+  ${NSD_SetText} $ExpressPathLabel "安装位置：$INSTDIR"
+  ${If} $AutoStartState <> 0
+    ${If} $CreateDesktopShortcutState <> 0
+      ${NSD_SetText} $ExpressSummaryLabel "当前配置：开机自动启动 · 创建桌面快捷方式（支持覆盖升级保留任务）"
+    ${Else}
+      ${NSD_SetText} $ExpressSummaryLabel "当前配置：开机自动启动 · 不创建桌面快捷方式（支持覆盖升级保留任务）"
+    ${EndIf}
+  ${Else}
+    ${If} $CreateDesktopShortcutState <> 0
+      ${NSD_SetText} $ExpressSummaryLabel "当前配置：不开启自启 · 创建桌面快捷方式（支持覆盖升级保留任务）"
+    ${Else}
+      ${NSD_SetText} $ExpressSummaryLabel "当前配置：不开启自启 · 不创建桌面快捷方式（支持覆盖升级保留任务）"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function ApplyExpressCustomVisibility
+  ${If} $ExpressCustomOpen = 1
+    ${NSD_SetText} $ExpressToggleBtn "收起自定义选项 ▲"
+    ShowWindow $ExpressDirGroup ${SW_SHOW}
+    ShowWindow $ExpressDirInput ${SW_SHOW}
+    ShowWindow $ExpressBrowseBtn ${SW_SHOW}
+    ShowWindow $ExpressAutoStartCb ${SW_SHOW}
+    ShowWindow $ExpressDesktopCb ${SW_SHOW}
+  ${Else}
+    ${NSD_SetText} $ExpressToggleBtn "自定义安装选项 ▼"
+    ShowWindow $ExpressDirGroup ${SW_HIDE}
+    ShowWindow $ExpressDirInput ${SW_HIDE}
+    ShowWindow $ExpressBrowseBtn ${SW_HIDE}
+    ShowWindow $ExpressAutoStartCb ${SW_HIDE}
+    ShowWindow $ExpressDesktopCb ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
+
+Function OnExpressToggleCustom
+  ${If} $ExpressCustomOpen = 1
+    StrCpy $ExpressCustomOpen 0
+  ${Else}
+    StrCpy $ExpressCustomOpen 1
+  ${EndIf}
+  Call ApplyExpressCustomVisibility
+FunctionEnd
+
+Function OnExpressDirChanged
+  ${NSD_GetText} $ExpressDirInput $INSTDIR
+  Call UpdateExpressSummary
+FunctionEnd
+
+Function OnExpressBrowse
+  nsDialogs::SelectFolderDialog "选择 猫步下载器 安装目录" "$INSTDIR"
+  Pop $0
+  ${If} $0 != "error"
+  ${AndIf} $0 != ""
+    StrCpy $INSTDIR "$0\${PRODUCTNAME}"
+    ${NSD_SetText} $ExpressDirInput "$INSTDIR"
+    Call UpdateExpressSummary
+  ${EndIf}
+FunctionEnd
+
+Function OnExpressOptionsChanged
+  ${NSD_GetState} $ExpressAutoStartCb $AutoStartState
+  ${NSD_GetState} $ExpressDesktopCb $CreateDesktopShortcutState
+  Call UpdateExpressSummary
+FunctionEnd
+
+Function PageExpressSetup
   ${If} $PassiveMode = 1
     Abort
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "安装选项" "选择猫步下载器的启动方式"
+
+  !insertmacro MUI_HEADER_TEXT "安装 猫步下载器 v${VERSION}" "点击下方“一键安装”即可极速部署，或按需展开自定义路径与启动项"
   nsDialogs::Create 1018
-  Pop $0
-  ${NSD_CreateCheckbox} 0 10u 100% 12u "开机自动启动 猫步下载器（可随时在 设置 → 通用 中关闭）"
-  Pop $AutoStartCheckbox
-  ${NSD_Check} $AutoStartCheckbox
-  ${If} $AutoStartState == 0
-    ${NSD_Uncheck} $AutoStartCheckbox
+  Pop $ExpressDialog
+  ${If} $ExpressDialog == error
+    Abort
   ${EndIf}
+
+  CreateFont $ExpressTitleFont "Microsoft YaHei UI" 11 700
+
+  ${NSD_CreateLabel} 0 0 100% 15u "猫步下载器 · Maobu Fetch v${VERSION}"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $ExpressTitleFont 0
+  SetCtlColors $0 111827 transparent
+
+  ${NSD_CreateLabel} 0 17u 100% 11u "本地优先 · 多线程 HTTP / BT / 浏览器接管 · 开源免费无捆绑"
+  Pop $0
+  SetCtlColors $0 4B5563 transparent
+
+  ${NSD_CreateLabel} 0 33u 100% 12u "安装位置：$INSTDIR"
+  Pop $ExpressPathLabel
+  SetCtlColors $ExpressPathLabel 111827 transparent
+
+  ${NSD_CreateLabel} 0 46u 100% 11u ""
+  Pop $ExpressSummaryLabel
+  SetCtlColors $ExpressSummaryLabel 6B7280 transparent
+
+  ${NSD_CreateButton} 0 61u 104u 15u "自定义安装选项 ▼"
+  Pop $ExpressToggleBtn
+  ${NSD_OnClick} $ExpressToggleBtn OnExpressToggleCustom
+
+  ; 自定义安装抽屉（默认收起，保持首屏极简）
+  ${NSD_CreateGroupBox} 0 80u 100% 58u "自定义安装目录与选项"
+  Pop $ExpressDirGroup
+
+  ${NSD_CreateDirRequest} 8u 92u 228u 13u "$INSTDIR"
+  Pop $ExpressDirInput
+  ${NSD_OnChange} $ExpressDirInput OnExpressDirChanged
+
+  ${NSD_CreateButton} 240u 91u 52u 15u "浏览..."
+  Pop $ExpressBrowseBtn
+  ${NSD_OnClick} $ExpressBrowseBtn OnExpressBrowse
+
+  ${NSD_CreateCheckbox} 8u 110u 284u 11u "开机自动启动 猫步下载器（可随时在 设置 → 通用 中关闭）"
+  Pop $ExpressAutoStartCb
+  ${If} $AutoStartState <> 0
+    ${NSD_Check} $ExpressAutoStartCb
+  ${EndIf}
+  ${NSD_OnClick} $ExpressAutoStartCb OnExpressOptionsChanged
+
+  ${NSD_CreateCheckbox} 8u 123u 284u 11u "创建桌面快捷方式"
+  Pop $ExpressDesktopCb
+  ${If} $CreateDesktopShortcutState <> 0
+    ${NSD_Check} $ExpressDesktopCb
+  ${EndIf}
+  ${NSD_OnClick} $ExpressDesktopCb OnExpressOptionsChanged
+
+  Call UpdateExpressSummary
+  Call ApplyExpressCustomVisibility
+
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:一键安装(&I)"
+
   nsDialogs::Show
 FunctionEnd
-Function InstallOptionsLeave
-  ${NSD_GetState} $AutoStartCheckbox $AutoStartState
+
+Function PageExpressSetupLeave
+  ${NSD_GetText} $ExpressDirInput $INSTDIR
+  ${If} $INSTDIR == ""
+    MessageBox MB_ICONEXCLAMATION|MB_OK "请先指定有效的安装目录。"
+    Abort
+  ${EndIf}
+  ${NSD_GetState} $ExpressAutoStartCb $AutoStartState
+  ${NSD_GetState} $ExpressDesktopCb $CreateDesktopShortcutState
 FunctionEnd
 
-; 4. Installation page（安装释放中）
+; 4. Installation page（安装释放中，完成后自动进入完成页）
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "安装已完成"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "猫步下载器程序文件与快捷方式已部署完成。"
 !insertmacro MUI_PAGE_INSTFILES
 
-; 5. Finish page（极速完成）
-;
-; Don't auto jump to finish page after installation page,
-; because the installation page has useful info that can be used debug any issues with the installer.
-!define MUI_FINISHPAGE_NOAUTOCLOSE
-; Use show readme button in the finish page as a button create a desktop shortcut
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
-; Show run app after installation.
+; 5. Finish page（极速完成，默认勾选立即启动）
+!define MUI_FINISHPAGE_TITLE "猫步下载器 v${VERSION} 安装完成"
+!define MUI_FINISHPAGE_TEXT "猫步下载器已安装到你的电脑。$\r$\n$\r$\n所有本地配置与任务数据库均安全存储在本地目录，点击下方“完成”即可退出安装向导。"
 !define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 猫步下载器"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_FINISH
@@ -439,49 +576,95 @@ Function RunMainBinary
 FunctionEnd
 
 ; Uninstaller Pages
-; 1. Confirm uninstall page
+; 1. 方案 A（Win11 极简安全卸载确认页）：高 DPI 原生布局 + 数据保留安全护栏
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
-!define /ifndef WS_EX_LAYOUTRTL         0x00400000
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow ; Add add a `Delete app data` check box
-  ; $1 inner dialog HWND
-  ; $2 window DPI
-  ; $3 style
-  ; $4 x
-  ; $5 y
-  ; $6 width
-  ; $7 height
-  FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
-  System::Call "user32::GetDpiForWindow(p r1) i .r2"
-  ${If} $(^RTL) = 1
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE} | ${WS_EX_LAYOUTRTL}"
-    IntOp $4 50 * $2
+Var UnConfirmDialog
+Var UnTitleFont
+Var UnDataHintLabel
+!define /ifndef EM_SETREADONLY 0x00CF
+
+UninstPage custom un.PageUninstallConfirm un.PageUninstallConfirmLeave
+
+Function un.UpdateDataHint
+  ${NSD_GetState} $DeleteAppDataCheckbox $DeleteAppDataCheckboxState
+  ShowWindow $UnDataHintLabel ${SW_HIDE}
+  ${If} $DeleteAppDataCheckboxState = 1
+    SetCtlColors $UnDataHintLabel DC2626 transparent
+    ${NSD_SetText} $UnDataHintLabel "注意：勾选后将同时清空本地任务记录、浏览器配对与设置（不可恢复），但绝不会删除你已下载到磁盘的文件。"
   ${Else}
-    StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
-    IntOp $4 0 * $2
+    SetCtlColors $UnDataHintLabel 15803D transparent
+    ${NSD_SetText} $UnDataHintLabel "安全提示：默认仅卸载程序本体并保留本地任务库与偏好配置（重装后自动恢复），且绝不会删除你已下载到磁盘的文件。"
   ${EndIf}
-  IntOp $5 100 * $2
-  IntOp $6 400 * $2
-  IntOp $7 25 * $2
-  IntOp $4 $4 / 96
-  IntOp $5 $5 / 96
-  IntOp $6 $6 / 96
-  IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  ShowWindow $UnDataHintLabel ${SW_SHOW}
+FunctionEnd
+
+Function un.PageUninstallConfirm
+  ${If} $PassiveMode = 1
+  ${OrIf} $UpdateMode = 1
+    Abort
+  ${EndIf}
+
+  !insertmacro MUI_HEADER_TEXT "卸载 猫步下载器 v${VERSION}" "确认移除程序本体与本地数据保留方式"
+  nsDialogs::Create 1018
+  Pop $UnConfirmDialog
+  ${If} $UnConfirmDialog == error
+    Abort
+  ${EndIf}
+
+  CreateFont $UnTitleFont "Microsoft YaHei UI" 11 700
+
+  ${NSD_CreateLabel} 0 0 100% 15u "确定要卸载 猫步下载器 v${VERSION} 吗？"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $UnTitleFont 0
+  SetCtlColors $0 111827 transparent
+
+  ${NSD_CreateLabel} 0 18u 100% 12u "将从以下目录移除程序本体、桌面快捷方式、开始菜单及开机自启项："
+  Pop $0
+  SetCtlColors $0 4B5563 transparent
+
+  ${NSD_CreateText} 0 32u 100% 13u "$INSTDIR"
+  Pop $0
+  SendMessage $0 ${EM_SETREADONLY} 1 0
+
+  ${NSD_CreateGroupBox} 0 53u 100% 66u "本地数据与安全保护"
+  Pop $0
+
+  ${NSD_CreateCheckbox} 10u 68u 280u 12u "同时删除本地任务记录、浏览器配对与设置（%APPDATA%\app.lumaget.desktop）"
   Pop $DeleteAppDataCheckbox
-  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
-  SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
+  ${If} $DeleteAppDataCheckboxState = 1
+    ${NSD_Check} $DeleteAppDataCheckbox
+  ${EndIf}
+  ${NSD_OnClick} $DeleteAppDataCheckbox un.UpdateDataHint
+
+  ${NSD_CreateLabel} 10u 85u 280u 28u ""
+  Pop $UnDataHintLabel
+  Call un.UpdateDataHint
+
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:卸载(&U)"
+
+  nsDialogs::Show
 FunctionEnd
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
-Function un.ConfirmLeave
-  SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
+
+Function un.PageUninstallConfirmLeave
+  ${NSD_GetState} $DeleteAppDataCheckbox $DeleteAppDataCheckboxState
 FunctionEnd
-!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
-!insertmacro MUI_UNPAGE_CONFIRM
 
 ; 2. Uninstalling Page
 !insertmacro MUI_UNPAGE_INSTFILES
+
+; 3. Uninstall Finish Page（静默/覆盖升级模式自动跳过）
+Function un.SkipIfPassiveOrUpdate
+  ${If} $PassiveMode = 1
+  ${OrIf} $UpdateMode = 1
+    Abort
+  ${EndIf}
+FunctionEnd
+!define MUI_FINISHPAGE_TITLE "已卸载 猫步下载器"
+!define MUI_FINISHPAGE_TEXT "猫步下载器已从你的电脑移除。$\r$\n$\r$\n你已下载到磁盘的所有文件均保持完整；若未勾选清除本地数据，重装后任务记录与设置将自动恢复。"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassiveOrUpdate
+!insertmacro MUI_UNPAGE_FINISH
 
 ;Languages
 {{#each languages}}
@@ -493,8 +676,10 @@ FunctionEnd
 {{/each}}
 
 Function .onInit
-  ; 默认开机自启（用户可在安装选项页取消）
+  ; 方案 A 默认配置：开机自启 + 桌面快捷方式，自定义抽屉默认收起
   StrCpy $AutoStartState 1
+  StrCpy $CreateDesktopShortcutState 1
+  StrCpy $ExpressCustomOpen 0
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -741,9 +926,9 @@ Section Install
   ; Create start menu shortcut
   Call CreateOrUpdateStartMenuShortcut
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
-  ${If} $PassiveMode = 1
+  ; Create desktop shortcut if enabled on Express Setup page, or for silent/passive installers
+  ${If} $CreateDesktopShortcutState <> 0
+  ${OrIf} $PassiveMode = 1
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}

@@ -274,9 +274,9 @@ async function checkComposerCurlAndMixedText(page, showcaseDir) {
     await page.screenshot({ path: join(showcaseDir, "mobile-composer-curl-dark.png") });
   }
 
-  // Switch to Advanced tab via smart badge inspect button and verify Referer & User-Agent values.
+  // Expand Advanced options via smart badge inspect button and verify Referer & User-Agent values.
   await page.click(".composerSmartInspectBtn");
-  await page.waitForSelector(".composerAdvFold.isTabMode[open]", { timeout: 5000 });
+  await page.waitForSelector(".composerAdvPanel", { timeout: 5000 });
   const advHeaders = await page.evaluate(() => {
     const labels = Array.from(document.querySelectorAll(".composer-options label.field"));
     const findVal = prefix => {
@@ -292,8 +292,7 @@ async function checkComposerCurlAndMixedText(page, showcaseDir) {
   assert.equal(advHeaders.referer, "https://example.com", "Advanced tab Referer must be auto-filled from cURL");
   assert.equal(advHeaders.userAgent, "MaobuTest/1.0", "Advanced tab User-Agent must be auto-filled from cURL");
 
-  // Return to Basic tab and verify mixed prose 2-link extraction pill.
-  await clickButtonIn(page, ".composerSegBar", "基础下载", "Switch Composer back to Basic tab");
+  // Verify mixed prose 2-link extraction pill directly in the unified Composer sheet.
   await setControlledInput(page, "#composer-url-input", NOISY_PROSE_TWO_LINKS);
   await page.waitForSelector(".composerSmartPill", { timeout: 5000 });
   const pillText = await page.$eval(".composerSmartPill", el => (el.textContent || "").trim());
@@ -393,11 +392,12 @@ async function checkQuickSpeedSheet(page, showcaseDir) {
 
   await page.waitForSelector(".topBar .speedPill", { timeout: 5000 });
   await page.click(".topBar .speedPill");
-  await page.waitForSelector('.wsQuickSpeedSheet[data-state="open"]', { timeout: 5000 });
+  await page.waitForSelector('.wsQuickSpeedPopover[data-state="open"]', { timeout: 5000 });
+  assert.equal(await page.$(".sheet"), null, "QuickSpeed popover must not open a full modal sheet");
   await page.waitForSelector(".wsSpeedPresetGrid .wsSpeedChip", { timeout: 5000 });
   await assertNoHorizontalOverflow(
     page,
-    [".wsQuickSpeedSheet", ".wsSpeedPresetGrid", ".wsConcurrentRow"],
+    [".wsQuickSpeedPopover", ".wsSpeedPresetGrid", ".wsConcurrentRow"],
     "quick-speed-390-light",
   );
 
@@ -406,10 +406,10 @@ async function checkQuickSpeedSheet(page, showcaseDir) {
   }
 
   await page.evaluate(() => { window.lastSavedSettings = null; });
-  await clickButtonIn(page, ".wsQuickSpeedSheet", "2 MB/s", "Select 2 MB/s speed preset");
-  await page.waitForSelector(".wsQuickSpeedSheet", { hidden: true, timeout: 4000 });
+  await clickButtonIn(page, ".wsQuickSpeedPopover", "2 MB/s", "Select 2 MB/s speed preset");
+  await page.waitForSelector(".wsQuickSpeedPopover", { hidden: true, timeout: 4000 });
   const savedAfterPreset = await page.evaluate(() => window.lastSavedSettings);
-  assert.equal(savedAfterPreset?.speed_limit_kbps, 2048, "QuickSpeedSheet 2 MB/s preset must save speed_limit_kbps=2048");
+  assert.equal(savedAfterPreset?.speed_limit_kbps, 2048, "QuickSpeed popover 2 MB/s preset must save speed_limit_kbps=2048");
 
   // Also verify BatchActionsDialog exposes the Quick Speed tile and saves concurrency change.
   await dismissToast(page);
@@ -421,13 +421,13 @@ async function checkQuickSpeedSheet(page, showcaseDir) {
   });
   assert.equal(hasQuickSpeedTile, true, "BatchActionsDialog must expose 全局限速 tile");
 
-  await clickButtonIn(page, ".wsBatchDialog", /全局限速/, "Open QuickSpeedSheet from BatchActionsDialog");
-  await page.waitForSelector('.wsQuickSpeedSheet[data-state="open"]', { timeout: 5000 });
+  await clickButtonIn(page, ".wsBatchDialog", /全局限速/, "Open QuickSpeed popover from BatchActionsDialog");
+  await page.waitForSelector('.wsQuickSpeedPopover[data-state="open"]', { timeout: 5000 });
   await page.waitForSelector(".wsConcurrentRow .wsConcurrentPill", { timeout: 5000 });
 
   await page.evaluate(() => { window.lastSavedSettings = null; });
   await clickButtonIn(page, ".wsConcurrentRow", "4 个", "Select 4 concurrent downloads pill");
-  await page.waitForSelector(".wsQuickSpeedSheet", { hidden: true, timeout: 4000 });
+  await page.waitForSelector(".wsQuickSpeedPopover", { hidden: true, timeout: 4000 });
   const savedAfterConcurrent = await page.evaluate(() => window.lastSavedSettings);
   assert.equal(savedAfterConcurrent?.speed_limit_kbps, 2048, "Concurrent update must preserve speed_limit_kbps=2048");
   assert.equal(savedAfterConcurrent?.concurrent_downloads, 4, "Concurrent pill 4 个 must save concurrent_downloads=4");
@@ -435,15 +435,15 @@ async function checkQuickSpeedSheet(page, showcaseDir) {
   // Restore global settings back to unlimited / 3 concurrent so later tests see clean baseline.
   await dismissToast(page);
   await page.click(".topBar .speedPill");
-  await page.waitForSelector('.wsQuickSpeedSheet[data-state="open"]', { timeout: 5000 });
+  await page.waitForSelector('.wsQuickSpeedPopover[data-state="open"]', { timeout: 5000 });
   await page.waitForSelector(".wsSpeedPresetGrid .wsSpeedChip", { timeout: 5000 });
   await clickButtonIn(page, ".wsSpeedPresetGrid", "不限速", "Restore unlimited speed");
-  await page.waitForSelector(".wsQuickSpeedSheet", { hidden: true, timeout: 4000 });
+  await page.waitForSelector(".wsQuickSpeedPopover", { hidden: true, timeout: 4000 });
   await page.click(".topBar .speedPill");
-  await page.waitForSelector('.wsQuickSpeedSheet[data-state="open"]', { timeout: 5000 });
+  await page.waitForSelector('.wsQuickSpeedPopover[data-state="open"]', { timeout: 5000 });
   await page.waitForSelector(".wsConcurrentRow .wsConcurrentPill", { timeout: 5000 });
   await clickButtonIn(page, ".wsConcurrentRow", "3 个", "Restore 3 concurrent downloads");
-  await page.waitForSelector(".wsQuickSpeedSheet", { hidden: true, timeout: 4000 });
+  await page.waitForSelector(".wsQuickSpeedPopover", { hidden: true, timeout: 4000 });
   await dismissToast(page);
 }
 
@@ -475,11 +475,12 @@ async function checkBatchTagSheet(page, showcaseDir) {
   // http-seg already has at least one tag; r3-audio has none -> guarantees mixed tri-state.
   await selectTasksInMultiSelect(page, ["Maobu-Release-2026.iso", "极简播客-EP42.flac"]);
   await page.waitForFunction(
-    () => (document.querySelector(".selectBarHeader strong")?.textContent || "").includes("2"),
+    () => (document.querySelector(".selectBar strong")?.textContent || "").includes("2"),
     { timeout: 4000 },
   );
 
-  await clickButtonIn(page, ".selectBarHeader", "标签", "Open BatchTagSheet from selectBarHeader");
+  await clickButtonIn(page, ".selectBar", "更多已选操作", "Open more selection actions popover");
+  await clickButtonIn(page, ".selectBar", "批量设置标签", "Open BatchTagSheet from selection more popover");
   await page.waitForSelector('.wsBatchTagSheet[data-state="open"]', { timeout: 5000 });
   await page.waitForSelector(".wsBatchTagChip", { timeout: 5000 });
 
@@ -548,7 +549,7 @@ async function checkBatchTagSheet(page, showcaseDir) {
   );
 
   // Exit multi-select mode cleanly.
-  await clickButtonIn(page, ".selectBarHeader", "结束多选", "Exit multi-select mode");
+  await clickButtonIn(page, ".selectBar", "结束多选", "Exit multi-select mode");
   await page.waitForSelector(".selectBar", { hidden: true, timeout: 4000 });
   await dismissToast(page);
 }
@@ -636,16 +637,18 @@ async function checkResponsiveMatrix(page) {
       await ensureTasksAllTab(page);
       await dismissToast(page);
 
-      // 1. QuickSpeedSheet
+      // 1. QuickSpeedPopover (zero modal sheet)
       await page.click(".topBar .speedPill");
-      await page.waitForSelector('.wsQuickSpeedSheet[data-state="open"]', { timeout: 5000 });
+      await page.waitForSelector('.wsQuickSpeedPopover[data-state="open"]', { timeout: 5000 });
+      assert.equal(await page.$(".sheet"), null, `QuickSpeedPopover must not open modal sheet (${tag})`);
       await page.waitForSelector(".wsSpeedPresetGrid .wsSpeedChip", { timeout: 5000 });
       await assertNoHorizontalOverflow(
         page,
-        [".wsQuickSpeedSheet", ".wsSpeedPresetGrid", ".wsConcurrentRow"],
+        [".wsQuickSpeedPopover", ".wsSpeedPresetGrid", ".wsConcurrentRow"],
         `matrix-quick-speed-${tag}`,
       );
-      await closeSheetIfOpen(page);
+      await page.click(".topBar .speedPill");
+      await page.waitForSelector(".wsQuickSpeedPopover", { hidden: true, timeout: 4000 });
 
       // 2. Composer cURL badge
       await openComposer(page);
@@ -672,7 +675,8 @@ async function checkResponsiveMatrix(page) {
 
       // 4. Multi-select BatchTagSheet
       await selectTasksInMultiSelect(page, ["Maobu-Release-2026.iso", "极简播客-EP42.flac"]);
-      await clickButtonIn(page, ".selectBarHeader", "标签", "Open BatchTagSheet in matrix");
+      await clickButtonIn(page, ".selectBar", "更多已选操作", "Open more selection popover in matrix");
+      await clickButtonIn(page, ".selectBar", "批量设置标签", "Open BatchTagSheet in matrix");
       await page.waitForSelector('.wsBatchTagSheet[data-state="open"]', { timeout: 5000 });
       await assertNoHorizontalOverflow(
         page,
@@ -680,7 +684,7 @@ async function checkResponsiveMatrix(page) {
         `matrix-batch-tag-${tag}`,
       );
       await closeSheetIfOpen(page);
-      await clickButtonIn(page, ".selectBarHeader", "结束多选", "Exit multi-select in matrix");
+      await clickButtonIn(page, ".selectBar", "结束多选", "Exit multi-select in matrix");
       await page.waitForSelector(".selectBar", { hidden: true, timeout: 4000 });
 
       // 5. Media Library Search (compact topBar search toggle + collapsible bar)

@@ -602,25 +602,77 @@ async function checkResponsiveAuditMatrix(page, showcaseDir) {
       await setTheme(page, theme);
       await dismissToast(page);
 
-      // 1. Tasks tab: FAB clearance + zero overflow
+      const measureTopBar = () => page.evaluate(() => {
+        const bar = document.querySelector(".topBar");
+        const img = bar?.querySelector(".topBrand > img");
+        const h1 = bar?.querySelector(".topBrand h1");
+        const speed = bar?.querySelector(".speedPill");
+        if (!bar || !img || !h1) return null;
+        const br = bar.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        const hr = h1.getBoundingClientRect();
+        const sr = speed?.getBoundingClientRect();
+        return {
+          barHeight: br.height,
+          imgTop: ir.top,
+          h1CenterY: hr.top + hr.height / 2,
+          speedCenterY: sr ? sr.top + sr.height / 2 : null,
+        };
+      });
+
+      // 1. Tasks tab: FAB clearance + uniform topBar + zero overflow
       await ensureTasksAllTab(page);
+      const tasksTop = await measureTopBar();
+      assert.ok(tasksTop && Math.abs(tasksTop.barHeight - 48) <= 0.5, `Tasks .topBar height must be 48px (${tag}, got ${tasksTop?.barHeight})`);
+      if (tasksTop.speedCenterY !== null) {
+        assert.ok(Math.abs(tasksTop.speedCenterY - tasksTop.h1CenterY) <= 2, `Speed pill must stay inline with title (${tag}, diff=${Math.abs(tasksTop.speedCenterY - tasksTop.h1CenterY)})`);
+      }
       const fab = await checkFabClearance(page, tag);
       fabGaps.push({ tag, gap: Number(fab.gap.toFixed(1)) });
+      const dockInfo = await page.evaluate(() => {
+        const app = document.querySelector(".app")?.getBoundingClientRect();
+        const nav = document.querySelector(".bottomNav");
+        const slider = nav?.querySelector(".navSlider");
+        const activeBtn = nav?.querySelector(".navItem.active");
+        if (!app || !nav || !slider || !activeBtn) return null;
+        const nr = nav.getBoundingClientRect();
+        const sr = slider.getBoundingClientRect();
+        const ar = activeBtn.getBoundingClientRect();
+        const cs = getComputedStyle(nav);
+        return {
+          leftInset: nr.left - app.left,
+          rightInset: app.right - nr.right,
+          borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+          backdropFilter: cs.backdropFilter || cs.webkitBackdropFilter || "",
+          sliderWidthDiff: Math.abs(sr.width - ar.width),
+        };
+      });
+      assert.ok(dockInfo, `Floating dock metrics must exist (${tag})`);
+      assert.ok(dockInfo.leftInset >= 10 && dockInfo.rightInset >= 10, `Floating dock must have >= 10px side insets (${tag}, got L=${dockInfo.leftInset}, R=${dockInfo.rightInset})`);
+      assert.ok(dockInfo.borderRadius >= 20, `Floating dock must be capsule-rounded (${tag}, got ${dockInfo.borderRadius}px)`);
+      assert.ok(dockInfo.backdropFilter.includes("blur("), `Floating dock must have real backdrop blur (${tag}, got ${dockInfo.backdropFilter})`);
+      assert.ok(dockInfo.sliderWidthDiff <= 1.5, `Dock slider must wrap full active tab width (${tag}, diff=${dockInfo.sliderWidthDiff})`);
       await assertNoHorizontalOverflow(page, [".topBar", ".mainTabPanel", ".taskRow", ".bottomNav"], `r5-tasks-${tag}`);
       if (showcaseDir && vp.tag === "390" && theme === "light") {
         await page.screenshot({ path: join(showcaseDir, "r5-mobile-fab-tasks-light.png") });
       }
 
-      // 2. Media Library: compact header height <= 58px + 4 topBar controls + zero overflow
+      // 2. Media Library: compact header height <= 58px + 4 topBar controls + uniform topBar + zero overflow
       await clickButtonIn(page, ".bottomNav", "媒体库", `Media tab in ${tag}`);
       await page.waitForSelector(".mlToolbarRow", { timeout: 5000 });
+      const mediaTop = await measureTopBar();
+      assert.ok(mediaTop && Math.abs(mediaTop.barHeight - tasksTop.barHeight) <= 0.5, `Media .topBar height must match Tasks (${tag}, tasks=${tasksTop.barHeight}, media=${mediaTop?.barHeight})`);
+      assert.ok(Math.abs(mediaTop.imgTop - tasksTop.imgTop) <= 0.5, `Media logo top must match Tasks (${tag}, tasks=${tasksTop.imgTop}, media=${mediaTop.imgTop})`);
       const media = await checkCompactMediaHeader(page, tag);
       mediaHeights.push({ tag, height: Number(media.toolbarHeight.toFixed(1)) });
       await assertNoHorizontalOverflow(page, [".topBar", ".mlRoot", ".mlToolbarRow"], `r5-media-${tag}`);
 
-      // 3. Settings tab: slider present + zero overflow
+      // 3. Settings tab: slider present + uniform topBar + zero overflow
       await clickButtonIn(page, ".bottomNav", "下载设置", `Settings tab in ${tag}`);
       await page.waitForSelector(".settingsCatStrip .settingsCatSlider", { timeout: 5000 });
+      const settingsTop = await measureTopBar();
+      assert.ok(settingsTop && Math.abs(settingsTop.barHeight - tasksTop.barHeight) <= 0.5, `Settings .topBar height must match Tasks (${tag}, tasks=${tasksTop.barHeight}, settings=${settingsTop?.barHeight})`);
+      assert.ok(Math.abs(settingsTop.imgTop - tasksTop.imgTop) <= 0.5, `Settings logo top must match Tasks (${tag}, tasks=${tasksTop.imgTop}, settings=${settingsTop.imgTop})`);
       const sliderW = await page.$eval(".settingsCatStrip .settingsCatSlider", el => el.getBoundingClientRect().width);
       assert.ok(sliderW > 20, `Settings slider width must be > 20px (${tag}, got ${sliderW})`);
       await assertNoHorizontalOverflow(page, [".topBar", ".settingsPage", ".settingsWorkbench"], `r5-settings-${tag}`);

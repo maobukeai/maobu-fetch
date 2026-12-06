@@ -1,67 +1,128 @@
-/* Scheme C · 居中弹窗 + 基础/高级分段切换 + 整合浮卡 + 底栏摘要 */
+/* Scheme A · 底部悬浮一体抽屉（免分栏 · 一体输入卡 · 分组设置 · 全宽主按钮） */
 @keyframes composerFadeIn {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.composerDialog.sheetDialog {
-  max-height: min(88dvh, 720px);
+.veil:has(> .composerDialog) {
+  align-items: flex-end;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
-.composerDialog .sheetBody,
+.sheet.composerDialog {
+  max-width: 420px;
+  max-height: min(84dvh, 660px);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme="dark"] .sheet.composerDialog {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.52);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sheet.composerDialog {
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.52);
+  }
+}
+
+.composerDialog .sheetGrabber {
+  display: none;
+}
+
+.composerDialog .sheetHead {
+  padding: 10px 10px 7px 14px;
+  border-bottom: 0;
+}
+
+.composerDialog .sheetTitles h2 {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.composerDialog .sheetClose {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  border-radius: 9px;
+  background: transparent;
+}
+
+.composerDialog .sheetBody {
+  padding: 0 12px 10px;
+  gap: 8px;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.composerDialog .sheetBody::-webkit-scrollbar {
+  display: none;
+}
+
+.composerDialog:has(> .sheetFooter) .sheetBody {
+  padding-bottom: 10px;
+}
+
+.composerDialog > .sheetFooter,
+:root[data-theme="dark"] .composerDialog > .sheetFooter {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .composerDialog > .sheetFooter {
+    background: var(--surface);
+  }
+}
+
 .pageLinkSheet .sheetBody {
   overflow-x: hidden;
 }
 
-.composerSegBar {
-  margin-bottom: 2px;
-}
-
 .composerBasicPane {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  animation: composerFadeIn 160ms ease-out;
+  animation: composerFadeIn 150ms ease-out;
 }
 
-.composerBasicPane.isTabHidden {
-  display: none;
-}
-
-.composerInputCard {
-  background: var(--surface);
+.composerDialog .composerInputCard {
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 10px;
+  padding: 8px 10px;
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+  transition: border-color 140ms ease;
 }
 
-.composerCardHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.composerCardLabel {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
+.composerDialog .composerInputCard:focus-within {
+  border-color: color-mix(in srgb, var(--blue) 52%, var(--line));
 }
 
 .composerCountBadge {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 550;
+  font-weight: 600;
   background: var(--soft);
   color: var(--muted);
-  border: 1px solid var(--line);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.composerCountBadge.isBlue {
+  background: var(--blueSoft);
+  color: var(--blue);
 }
 
 .composerPasscodeField {
@@ -97,36 +158,80 @@
   height: 12px;
 }
 
-.composerInputCard textarea {
+.composerDialog .composerInputCard textarea {
   min-width: 0;
   width: 100%;
+  min-height: 54px;
   box-sizing: border-box;
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: var(--page);
   color: var(--ink);
-  font-size: 14px;
-  line-height: 1.55;
-  resize: vertical;
-  transition: border-color 140ms ease;
-}
-
-.composerInputCard textarea:focus {
-  border-color: var(--blue);
-}
-
-.composerQuickTools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.composerQuickTools button {
-  min-height: 36px;
-  padding: 0 10px;
   font-size: 12.5px;
-  border-radius: 8px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+  box-shadow: none;
+}
+
+.composerDialog .composerInputCard textarea:focus,
+.composerDialog .composerInputCard textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.composerDialog .composerQuickTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.composerDialog .composerQuickLeft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.composerDialog .composerChip {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.composerDialog .composerChip svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  stroke-width: 1.75;
+}
+
+.composerDialog .composerChip.isActive,
+.composerDialog .composerChip.isAccent {
+  border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
+  background: var(--blueSoft);
+  color: var(--blue);
+}
+
+.composerDialog .composerChip.isActive svg,
+.composerDialog .composerChip.isAccent svg {
+  color: var(--blue);
 }
 
 .composerSmartBar {
@@ -209,21 +314,207 @@
   overflow-wrap: anywhere;
 }
 
-.composerDialog .dirPickBar {
-  background: var(--surface);
+/* Grouped 2-Row Settings Card (Folder + Templates/Advanced Toggle) */
+.composerDialog .composerSettingsGroup {
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 9px 10px;
+  overflow: hidden;
+  min-width: 0;
 }
 
-.composerDialog .dirPickInfo svg {
-  width: 30px;
-  height: 30px;
-  padding: 6px;
-  border-radius: 9px;
+.composerDialog .composerSettingsGroup .dirPickBar {
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.composerDialog .composerSettingsGroup .dirPickBar:last-child {
+  border-bottom: 0;
+}
+
+.composerDialog .composerSettingsGroup .dirPickInfo {
+  gap: 7px;
+  min-width: 0;
+}
+
+.composerDialog .composerSettingsGroup .dirPickInfo svg {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.composerDialog .composerSettingsGroup .dirPathText {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.composerDirActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.composerDomainPrefix {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.composerDialog .composerLinkBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.composerDialog .composerLinkBtn:not(:disabled):hover,
+.composerDialog .composerLinkBtn:not(:disabled):active {
+  background: var(--blueSoft);
+}
+
+.composerDialog .composerTplRow {
+  min-height: 36px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composerTplList {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.composerTplList::-webkit-scrollbar {
+  display: none;
+}
+
+.composerDialog .composerTplPill {
+  min-height: 23px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.composerDialog .composerTplPill.active {
+  border-color: var(--blue);
   background: var(--blueSoft);
   color: var(--blue);
+  font-weight: 600;
+}
+
+.composerDialog .composerAdvPanel {
+  padding: 9px 10px 10px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 40%, var(--page));
+  min-width: 0;
+  animation: composerFadeIn 150ms ease-out;
+}
+
+.composerDialog .composerAdvPanel .composer-options {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.composerDialog .composerAdvGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.composerDialog .composerAdvPanel .field {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.composerDialog .composerAdvPanel .field input,
+.composerDialog .composerAdvPanel .field .mbSelectTrigger {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
   box-sizing: border-box;
+}
+
+.composerDialog .composerAdvPanel .field .mbSelectTrigger {
+  padding-right: 7px;
+}
+
+.composerDialog .composerAdvPanel .field .mbSelectChevron {
+  width: 13px;
+  height: 13px;
+}
+
+.composerDialog .composerAdvPanel .field input::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+  font-weight: 400;
+}
+
+.composerDialog .composerAdvHint {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: -2px;
+}
+
+.composerDialog .composerAdvSection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
 }
 
 /* Precheck & Conflict Cards */
@@ -293,120 +584,111 @@
 }
 
 /* Unified Accordion Controls inside Composer */
-.composerAdvFold,
-.composer-history,
 .composerBtFold {
-  background: var(--surface);
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 8px 11px;
   min-width: 0;
 }
 
+.composerSettingsGroup > .composerAdvFold {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0 11px;
+  min-width: 0;
+}
+
+.composerSettingsGroup > .composerAdvFold[open] {
+  padding-bottom: 10px;
+  background: color-mix(in srgb, var(--surface) 45%, var(--page));
+}
+
 .composerAdvFold > summary,
-.composer-history > summary,
 .composerBtFold > summary {
   position: relative;
   list-style: none;
   cursor: pointer;
-  min-height: 34px;
+  min-height: 36px;
   line-height: 1.35;
   padding: 4px 22px 4px 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
   color: var(--ink);
   user-select: none;
 }
 
+.composerAdvFold > summary svg,
+.composerBtFold > summary svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
 .composerAdvFold > summary::-webkit-details-marker,
-.composer-history > summary::-webkit-details-marker,
 .composerBtFold > summary::-webkit-details-marker {
   display: none;
 }
 
 .composerAdvFold > summary::after,
-.composer-history > summary::after,
 .composerBtFold > summary::after {
   content: "";
   position: absolute;
-  right: 5px;
+  right: 4px;
   top: 50%;
-  width: 7px;
-  height: 7px;
-  border-right: 1.75px solid var(--muted);
-  border-bottom: 1.75px solid var(--muted);
+  width: 6.5px;
+  height: 6.5px;
+  border-right: 1.65px solid var(--muted);
+  border-bottom: 1.65px solid var(--muted);
   transform: translateY(-60%) rotate(-45deg);
   transition: transform 160ms ease, border-color 160ms ease;
 }
 
 .composerAdvFold[open] > summary::after,
-.composer-history[open] > summary::after,
 .composerBtFold[open] > summary::after {
   transform: translateY(-65%) rotate(45deg);
   border-color: var(--blue);
 }
 
 .composerAdvFold[open] > :not(summary),
-.composer-history[open] > :not(summary),
 .composerBtFold[open] > :not(summary) {
-  animation: composerFadeIn 160ms ease-out;
-}
-
-.composerAdvFold.isTabMode {
-  padding: 10px;
-  animation: composerFadeIn 160ms ease-out;
-}
-
-.composerAdvFold.isTabMode > summary {
-  display: none;
+  animation: composerFadeIn 150ms ease-out;
 }
 
 .composerAdvFold[open] .composer-options,
 .composerBtFold[open] .composer-options {
   padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 
-/* Composer Footer */
-.composerFooterRow {
+/* Composer Footer (Full-Width Primary Action) */
+.composerDialog .composerFooterRow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.composerFooterMeta {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
-.composerFooterMeta strong {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composerFooterMeta small {
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composerSubmitBtn {
-  flex-shrink: 0;
-  min-height: 40px;
+.composerDialog .composerSubmitBtn {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  border-radius: 10px;
   padding: 0 16px;
+  font-size: 13px;
+  font-weight: 650;
   white-space: nowrap;
+}
+
+.composerDialog .composerSubmitBtn svg {
+  width: 15px;
+  height: 15px;
 }
 
 .composer-options {
@@ -416,24 +698,28 @@
   min-inline-size: 0;
 }
 
-/* History Quick Pills */
+/* Inline Recent Links Panel inside .composerInputCard */
+.composer-history {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  animation: composerFadeIn 140ms ease-out;
+}
+
 .composerHistoryState {
-  padding: 6px 2px 2px;
+  padding: 4px 2px 2px;
 }
 
 .composerHistoryBody {
   display: grid;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-  margin-top: 4px;
+  gap: 6px;
 }
 
 .composer-history-list {
   display: grid;
   gap: 5px;
   list-style: none;
-  max-height: 11.5rem;
+  max-height: 10rem;
   margin: 0;
   overflow: auto;
   padding: 0;
@@ -447,12 +733,12 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  min-height: 40px;
-  padding: 7px 10px;
+  min-height: 34px;
+  padding: 6px 9px;
   width: 100%;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line);
-  background: var(--page);
+  background: var(--surface);
   color: var(--ink);
   font-size: 12.5px;
   text-align: start;

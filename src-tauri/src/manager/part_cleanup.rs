@@ -116,6 +116,11 @@ fn redirected(metadata: &std::fs::Metadata) -> bool {
 }
 
 pub(crate) async fn clear_task_parts(task: &DownloadTask, store: &Store) -> Result<(), String> {
+    if task.source == telegram_import::MTPROTO_SOURCE && is_safe_path_component(&task.id) {
+        let inbox = store.data_dir().join("telegram-inbox");
+        let _ = file_integrity::remove_optional_file(&inbox.join(format!("{}.lumaget", task.id))).await;
+        let _ = file_integrity::remove_optional_file(&inbox.join(format!("{}.lumaget.state", task.id))).await;
+    }
     match fs::symlink_metadata(&task.destination).await {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("检查任务保存目录失败：{error}")),

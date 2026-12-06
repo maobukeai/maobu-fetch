@@ -2,6 +2,7 @@ import { useSettingsPageText } from "./settings-sub-text";
 import { useEffect, useState } from "react";
 import { Globe2, Pencil, Plus, Trash2 } from "lucide-react";
 import { call, message, type TaskDirPick } from "../bridge";
+import { CustomSelect } from "../components/CustomSelect";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { settingsText } from "../settings-text";
 import { MOBILE_COMPLETION_OPTIONS, type MobileCompletionAction } from "../completion-action";
@@ -94,9 +95,14 @@ export function DomainTemplates({ onNotify }: { onNotify: (message: string) => v
       <label className="field">{text("matchDomain")}<input autoCapitalize="none" spellCheck={false} placeholder={text("matchDomainExample")}
         value={draft.domain_pattern} onChange={e => patch("domain_pattern", e.target.value)} /></label>
       <div className="pair">
-        <label className="field">{text("connectionLabel")}<select value={draft.connections ?? ""} onChange={e => patch("connections", Number(e.target.value) || null)}>
-          <option value="">{text("useTaskSetting")}</option>{ALLOWED_CONNECTIONS.map(n => <option key={n} value={n}>{text("connectionCount", { count: n })}</option>)}
-        </select></label>
+        <label className="field">{text("connectionLabel")}<CustomSelect
+          value={draft.connections ?? ""}
+          onChange={next => patch("connections", Number(next) || null)}
+          options={[
+            { value: "", label: text("useTaskSetting") },
+            ...ALLOWED_CONNECTIONS.map(n => ({ value: n, label: text("connectionCount", { count: n }) })),
+          ]}
+        /></label>
         <label className="field">{text("speedLimit")}<input type="number" inputMode="numeric" min="0" value={draft.speed_limit === null ? "" : draft.speed_limit / 1024}
           placeholder={text("useTaskSetting")} onChange={e => patch("speed_limit", e.target.value ? Math.round(Number(e.target.value) * 1024) : null)} /></label>
       </div>
@@ -115,10 +121,15 @@ export function DomainTemplates({ onNotify }: { onNotify: (message: string) => v
         </div>
       </div>
       <label className="field">{text("templateCompletion")}
-        <select value={draft.mobile_completion_action ?? ""} onChange={e => patch("mobile_completion_action", e.target.value as MobileCompletionAction | "")}>
-          <option value="">{text("followGlobal")}</option>
-          {MOBILE_COMPLETION_OPTIONS.map(action => <option key={action.value} value={action.value}>{settingsText(COMPLETION_LABELS[action.value])}</option>)}
-        </select>
+        <CustomSelect
+          ariaLabel={text("templateCompletion")}
+          value={draft.mobile_completion_action ?? ""}
+          onChange={next => patch("mobile_completion_action", next as MobileCompletionAction | "")}
+          options={[
+            { value: "", label: text("followGlobal") },
+            ...MOBILE_COMPLETION_OPTIONS.map(action => ({ value: action.value, label: settingsText(COMPLETION_LABELS[action.value]) })),
+          ]}
+        />
         <small>{text("completionSingleFileHint")}</small>
       </label>
       <details className="settingsFold"><summary>{text("browserHeaders")}</summary>

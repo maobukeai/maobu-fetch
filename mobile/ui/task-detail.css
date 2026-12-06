@@ -1,7 +1,7 @@
-/* Scheme B · 居中弹窗 + 紧凑监控合一卡 + 2×2 规格网格 + 底栏图标快捷坞 */
+/* Scheme A · 精致融合仪表面板（单行文件名头 + 融合进度速率分片卡 + 均衡底栏） */
 @keyframes detailPaneFade {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0.45; }
+  to { opacity: 1; }
 }
 
 @keyframes detailFoldIn {
@@ -9,13 +9,111 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-.taskDetailSheet.sheetDialog {
-  max-height: min(88dvh, 720px);
+.veil:has(> .taskDetailSheet) {
+  align-items: flex-end;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.sheet.taskDetailSheet {
+  max-width: 420px;
+  height: min(370px, 76dvh);
+  max-height: min(370px, 76dvh);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme="dark"] .sheet.taskDetailSheet {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.52);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sheet.taskDetailSheet {
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.52);
+  }
+}
+
+.taskDetailSheet .sheetGrabber {
+  display: none;
+}
+
+.taskDetailSheet .sheetHead {
+  padding: 10px 10px 6px 14px;
+  border-bottom: 0;
+}
+
+.taskDetailSheet > .sheetSubheader {
+  padding: 0 12px 8px;
+  flex-shrink: 0;
+}
+
+.taskDetailSheet .mbSegBtn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.taskDetailSheet .mbSegBtn:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.taskDetailSheet .sheetClose {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  border-radius: 9px;
+  background: transparent;
+}
+
+.taskDetailSheet .sheetTitles {
+  min-width: 0;
+}
+
+.taskDetailSheet .sheetTitles h2 {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .taskDetailSheet .sheetBody {
+  flex: 1 1 auto;
+  align-content: start;
+  padding: 0 11px 8px;
   overflow-x: hidden;
-  gap: 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  gap: 6px;
+}
+
+.taskDetailSheet .sheetBody::-webkit-scrollbar {
+  display: none;
+}
+
+.taskDetailSheet:has(> .sheetFooter) .sheetBody {
+  padding-bottom: 8px;
+}
+
+.taskDetailSheet > .sheetFooter,
+:root[data-theme="dark"] .taskDetailSheet > .sheetFooter {
+  padding: 8px 11px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .taskDetailSheet > .sheetFooter {
+    background: var(--surface);
+  }
 }
 
 .taskDetailSheet .sheetBody,
@@ -28,55 +126,56 @@
 
 .taskDetailSheet .detailPane {
   display: grid;
-  gap: 10px;
-  animation: detailPaneFade 160ms ease-out;
+  gap: 6px;
+  animation: detailPaneFade 120ms ease-out;
 }
 
 /* Wait Reason Banner */
-.taskWaitBanner {
+.taskDetailSheet .taskWaitBanner {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
+  gap: 6px;
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 6px 9px;
+  border-radius: 9px;
   border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
   background: var(--blueSoft);
   color: var(--ink);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 11.5px;
+  line-height: 1.4;
   min-width: 0;
 }
 
-.taskWaitBanner svg {
-  width: 14px;
-  height: 14px;
+.taskDetailSheet .taskWaitBanner svg {
+  width: 13px;
+  height: 13px;
   color: var(--blue);
   flex-shrink: 0;
   margin-top: 2px;
 }
 
-.taskWaitBanner span {
+.taskDetailSheet .taskWaitBanner span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-/* Status Dashboard Card */
+/* Unified Status + Telemetry Dashboard Card */
 .taskDetailSheet .statusSummary {
   position: relative;
   background: var(--page);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 11px 12px;
+  border-radius: 11px;
+  padding: 10px 11px;
   display: grid;
-  gap: 9px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .taskDetailSheet .statusSummary .progress {
   position: static;
   display: block;
   width: 100%;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: var(--soft);
   overflow: hidden;
@@ -90,6 +189,10 @@
   transition: width 200ms ease;
 }
 
+.taskDetailSheet .statusSummary .progress.isDone i {
+  background: var(--ok);
+}
+
 .taskDetailSheet .statusSummary .progress.isPaused i {
   background: var(--warn);
 }
@@ -98,88 +201,121 @@
   background: var(--bad);
 }
 
+.detailHeroRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detailHeroLeft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.detailHeroSpeed {
+  font-size: 16.5px;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--blue);
+  white-space: nowrap;
+}
+
 .detailStatusPill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 1px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   background: var(--soft);
   color: var(--muted);
-  border: 1px solid var(--line);
+  border: 0;
+  white-space: nowrap;
 }
 
 .detailStatusPill.isActive {
   background: var(--blueSoft);
   color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 32%, transparent);
 }
 
 .detailStatusPill.isFailed {
   background: var(--badSoft);
   color: var(--bad);
-  border-color: color-mix(in srgb, var(--bad) 32%, transparent);
 }
 
 .detailPctText {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--blue);
-}
-
-.detailMetricsStrip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.detailMetricCell {
-  min-width: 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 7px 7px;
-  text-align: center;
-  display: grid;
-  gap: 2px;
-}
-
-.detailMetricCell small {
-  font-size: 10.5px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--ink);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.detailMetricCell strong {
+.detailPctText.isFailed {
+  color: var(--bad);
+}
+
+.detailPctText.isPaused {
+  color: var(--muted);
+}
+
+.detailStatRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  column-gap: 8px;
   font-size: 11.5px;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.detailStatSize {
   font-weight: 650;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Merged Speed + Segment Telemetry Card */
-.detailTelemetryCard {
-  background: var(--page);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  display: grid;
-  gap: 9px;
-  min-width: 0;
+.detailStatMeta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-.detailTelemetryCard .sparkPanel,
-.detailTelemetryCard .segBox {
+/* Embedded Speed + Segment Telemetry inside .statusSummary (beats style.css import order) */
+.taskDetailSheet .statusSummary .sparkPanel,
+.taskDetailSheet .statusSummary .segBox {
   border: 0;
   background: transparent;
   padding: 0;
   margin: 0;
   border-radius: 0;
+  gap: 5px;
+}
+
+.taskDetailSheet .statusSummary .sparkMeta,
+.taskDetailSheet .statusSummary .sparkMeta > span,
+.taskDetailSheet .statusSummary .sparkMeta > small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.taskDetailSheet .statusSummary .sparkChart {
+  height: 34px;
+}
+
+.taskDetailSheet .statusSummary .segStrip {
+  height: 6px;
+  gap: 3px;
 }
 
 .detailTelemetrySep {
@@ -187,53 +323,62 @@
   background: var(--line);
 }
 
-/* Info Tab: 2-Column KPI Strip + Cardized Facts & Unified Accordions */
-.detailKpiGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.detailKpiCard {
-  min-width: 0;
+/* Info Tab: Compact Facts, Tags & Unified Settings List */
+.taskDetailSheet .detailSettingsGroup {
   background: var(--page);
   border: 1px solid var(--line);
   border-radius: 11px;
-  padding: 9px 11px;
-  display: grid;
-  gap: 3px;
-}
-
-.detailKpiCard small {
-  font-size: 10.5px;
-  color: var(--muted);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.detailKpiCard strong {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.detailFactsCard,
-.taskDetailSheet .btFilesSection,
-.taskDetailSheet .detailPane > details,
-.taskDetailSheet .tagAssign {
-  background: var(--page);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
   min-width: 0;
 }
 
+.taskDetailSheet .detailSettingsGroup > details {
+  padding: 0 10px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.taskDetailSheet .detailSettingsGroup > details:last-child {
+  border-bottom: 0;
+}
+
+.taskDetailSheet .detailSettingsGroup > details[open] {
+  padding-bottom: 9px;
+  background: color-mix(in srgb, var(--surface) 45%, var(--page));
+}
+
+.taskDetailSheet .detailSettingsGroup > details > summary {
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.taskDetailSheet .detailSettingsGroup > details[open] > summary {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0;
+  margin-bottom: 7px;
+}
+
+.taskDetailSheet .detailFactsCard {
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 6px 10px;
+  min-width: 0;
+}
+
+.taskDetailSheet .btFilesSection,
 .taskDetailSheet .detailPane > details {
-  border-top: 1px solid var(--line);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 0 10px;
+  min-width: 0;
+}
+
+.taskDetailSheet .btFilesSection[open],
+.taskDetailSheet .detailPane > details[open] {
+  padding-bottom: 9px;
 }
 
 /* Unified Accordion Styling (all <details> inside TaskDetail) */
@@ -242,11 +387,11 @@
   list-style: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-height: 34px;
-  line-height: 1.35;
-  padding: 2px 24px 2px 0;
-  font-size: 13px;
+  line-height: 1.3;
+  padding: 0 20px 0 0;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink);
   cursor: pointer;
@@ -263,8 +408,8 @@
 }
 
 .taskDetailSheet details > summary svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   margin: 0;
   color: var(--muted);
   flex-shrink: 0;
@@ -278,12 +423,12 @@
 .taskDetailSheet details > summary::after {
   content: "";
   position: absolute;
-  right: 5px;
+  right: 4px;
   top: 50%;
-  width: 7px;
-  height: 7px;
-  border-right: 1.75px solid var(--muted);
-  border-bottom: 1.75px solid var(--muted);
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid var(--muted);
+  border-bottom: 1.6px solid var(--muted);
   transform: translateY(-60%) rotate(-45deg);
   transition: transform 170ms ease, border-color 170ms ease;
 }
@@ -296,8 +441,8 @@
 .taskDetailSheet .detailPane > details[open] > summary,
 .taskDetailSheet .btFilesSection[open] > summary {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 8px;
-  margin-bottom: 8px;
+  padding-bottom: 0;
+  margin-bottom: 7px;
 }
 
 .taskDetailSheet details[open] > :not(summary) {
@@ -305,46 +450,174 @@
 }
 
 .taskDetailSheet .segDetails {
-  border-top: 1px solid var(--line);
-  margin-top: 2px;
-  padding-top: 4px;
+  border-top: 0;
+  margin: 0;
+  padding: 0;
 }
 
-.taskDetailSheet .segDetails > summary {
-  min-height: 30px;
-  font-size: 12px;
+.taskDetailSheet .segDetails > summary.segCompactSummary {
+  min-height: 18px;
+  padding: 0 13px 0 0;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--muted);
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+
+.taskDetailSheet .segDetails > summary.segCompactSummary::after {
+  width: 5.5px;
+  height: 5.5px;
+  right: 2px;
+  border-right-width: 1.5px;
+  border-bottom-width: 1.5px;
+}
+
+.taskDetailSheet .segDetails > summary.segCompactSummary .segSummaryTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskDetailSheet .segDetails > summary.segCompactSummary .segSummaryMore {
+  flex-shrink: 0;
+  font-size: 10.5px;
+}
+
+.taskDetailSheet .segDetails[open] > .segList {
+  margin: 5px 0 3px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  max-height: 165px;
+  overflow-y: auto;
 }
 
 .taskDetailSheet .taskRefreshFields {
-  margin: 8px 0;
-  padding: 6px 10px;
+  margin: 6px 0;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface);
 }
 
+.taskDetailSheet .taskRefreshFields[open] {
+  padding-bottom: 8px;
+}
+
 .taskDetailSheet .taskRefreshFields > summary {
-  min-height: 38px;
-  font-size: 12.5px;
+  min-height: 32px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
 .taskDetailSheet .taskRefreshFields[open] > summary {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
-  margin-bottom: 8px;
+  padding-bottom: 0;
+  margin-bottom: 7px;
   color: var(--ink);
+}
+
+.taskDetailSheet .taskRefresh > .muted,
+.taskDetailSheet .taskNetworkSection > .mutedSmall {
+  font-size: 11px;
+  line-height: 1.4;
+  margin: 0 0 6px;
+}
+
+/* Uniform Compact Form Controls & Body Buttons inside TaskDetail (beats style.css cascade) */
+.taskDetailSheet .field {
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.taskDetailSheet .field small {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.taskDetailSheet .field input,
+.taskDetailSheet .field .mbSelectTrigger {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.taskDetailSheet .field .mbSelectChevron {
+  width: 13px;
+  height: 13px;
+}
+
+.taskDetailSheet details > .field,
+.taskDetailSheet details > .pair,
+.taskDetailSheet details > .tools,
+.taskDetailSheet details > .chipWrap {
+  margin: 6px 0;
+}
+
+.taskDetailSheet .pair {
+  gap: 7px;
+}
+
+.taskDetailSheet .chipWrap {
+  gap: 5px;
+}
+
+.taskDetailSheet .chipBtn {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+
+.taskDetailSheet .sheetBody .tools {
+  gap: 6px;
+}
+
+.taskDetailSheet .sheetBody .tools button {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 8px;
+  gap: 5px;
+}
+
+.taskDetailSheet .sheetBody .tools button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.taskDetailSheet .error,
+.taskDetailSheet .notice {
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border-radius: 8px;
 }
 
 /* Error Diagnosis Card */
 .taskDetailSheet .diagBox {
   display: grid;
-  gap: 9px;
-  padding: 11px 12px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--bad) 36%, var(--line));
-  border-left: 3px solid var(--bad);
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--bad) 34%, var(--line));
+  border-left: 2.5px solid var(--bad);
   background: color-mix(in srgb, var(--badSoft) 35%, var(--page));
   min-width: 0;
 }
@@ -352,9 +625,16 @@
 .taskDetailSheet .diagHead {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: var(--bad);
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.taskDetailSheet .diagHead svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .taskDetailSheet .diagHead strong {
@@ -363,14 +643,24 @@
 
 .taskDetailSheet .diagDesc {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--ink) 86%, var(--muted));
   overflow-wrap: anywhere;
 }
 
 .taskDetailSheet .diagActions {
-  margin: 0;
+  margin: 1px 0 0;
+  gap: 6px;
+}
+
+.taskDetailSheet .diagActions button {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 8px;
 }
 
 .taskDetailSheet .diagActions .diagPrimaryAction {
@@ -385,15 +675,17 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 6px;
-  margin: -2px 0;
-  font-size: 12px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 4px;
+  margin: 0;
+  font-size: 11px;
   color: var(--muted);
 }
 
 .diagRawChevron {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   transition: transform 170ms ease;
 }
 
@@ -403,19 +695,19 @@
 
 .rawErrWrap {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   animation: detailFoldIn 160ms ease-out;
 }
 
 .taskDetailSheet .rawErr {
   margin: 0;
-  padding: 9px 10px;
+  padding: 7px 8px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 11px;
+  line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -423,68 +715,156 @@
 /* TaskTagEditor Card */
 .taskDetailSheet .tagAssign {
   display: grid;
-  gap: 8px;
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  padding: 7px 10px 8px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  min-width: 0;
+}
+
+.taskDetailSheet .tagAssign .between {
+  min-height: 24px;
+  align-items: center;
+}
+
+.taskDetailSheet .tagAssignLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 5px;
+}
+
+.taskDetailSheet .tagAssignLabel svg {
+  width: 13px;
+  height: 13px;
+}
+
+.taskDetailSheet .tagAssign .textBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 3px;
+  border-radius: 6px;
+}
+
+.taskDetailSheet .tagAssign .textBtn svg {
+  width: 13px;
+  height: 13px;
 }
 
 .taskDetailSheet .tagAssign .chipWrap {
   min-width: 0;
+  gap: 5px;
 }
 
 .taskDetailSheet .tagAssign .chipBtn {
   min-width: 0;
   max-width: 100%;
+  min-height: 26px;
   height: auto;
-  padding: 5px 10px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.taskDetailSheet .tagAssign .chipBtn svg {
+  width: 12px;
+  height: 12px;
 }
 
 .taskDetailSheet .tagAssign .taskTagName {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: left;
-  line-height: 1.3;
+  line-height: 1.25;
 }
 
 .taskDetailSheet .tagAssignForm {
   display: grid;
-  gap: 9px;
-  padding: 9px 10px;
-  border-radius: 10px;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 9px;
   background: var(--surface);
   border: 1px solid var(--line);
   animation: detailFoldIn 160ms ease-out;
 }
 
+.taskDetailSheet .tagAssignForm .colorRow {
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.taskDetailSheet .tagAssignForm .colorSwatch {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+
 /* Facts Table */
-.detailFactsCard .facts {
+.taskDetailSheet .detailFactsCard .facts {
   margin: 0;
 }
 
-.detailFactsCard .facts > div:first-child {
+.taskDetailSheet .facts > div {
+  padding: 5px 0;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.taskDetailSheet .facts > div:first-child {
   padding-top: 2px;
 }
 
-.detailFactsCard .facts > div:last-child {
+.taskDetailSheet .facts > div:last-child {
   padding-bottom: 2px;
   border-bottom: 0;
 }
 
-.taskDetailSheet .facts div {
-  min-width: 0;
+.taskDetailSheet .facts dt {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .taskDetailSheet .facts dd {
   min-width: 0;
   max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.taskDetailSheet .factAction {
+  gap: 5px;
 }
 
 .taskDetailSheet .factAction > span {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: break-word;
+}
+
+.taskDetailSheet .miniBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 6px;
+  gap: 3px;
+}
+
+.taskDetailSheet .miniBtn svg {
+  width: 12px;
+  height: 12px;
 }
 
 .taskDetailSheet .hash {
@@ -494,15 +874,15 @@
 /* Completed Checksum Row */
 .taskDetailSheet .facts .checksumFactRow {
   display: grid;
-  gap: 6px;
-  padding: 9px 0;
+  gap: 5px;
+  padding: 6px 0;
 }
 
 .checksumFactLabel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
@@ -525,28 +905,29 @@
 
 .checksumFactBody {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   text-align: left;
   justify-content: stretch;
 }
 
-.checksumDigestBox {
+.taskDetailSheet .checksumDigestBox {
   display: block;
   width: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
   text-align: left;
+  font-size: 11px;
   font-weight: 400;
-  line-height: 1.45;
+  line-height: 1.35;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.checksumDigestBox:active {
+.taskDetailSheet .checksumDigestBox:active {
   background: var(--blueSoft);
   border-color: var(--blue);
 }
@@ -556,7 +937,7 @@
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .checksumFactActions .miniBtn.isCopied {
@@ -564,7 +945,7 @@
   color: var(--ok);
 }
 
-/* Pinned Scheme B Footer Action Bar (rendered in Sheet's dedicated .sheetFooter) */
+/* Pinned Balanced Footer Action Bar (rendered in Sheet's dedicated .sheetFooter) */
 .detailFooterWrap {
   display: grid;
   gap: 7px;
@@ -577,25 +958,30 @@
   margin: 0;
 }
 
-.detailFooterTools {
+.taskDetailSheet .detailFooterTools {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
   margin: 0;
 }
 
-.detailPrimaryActions {
+.taskDetailSheet .detailPrimaryActions {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 180px;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 
-.detailPrimaryActions button {
-  min-height: 38px;
+.taskDetailSheet .detailPrimaryActions > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  font-size: 13px;
+  border-radius: 10px;
   white-space: nowrap;
 }
 
@@ -607,12 +993,12 @@
 }
 
 .detailIconBtn {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
-  border-radius: 9px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -626,48 +1012,66 @@
   background: var(--badSoft);
 }
 
-.taskAuthContext {
+.taskDetailSheet .taskAuthContext {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
-  padding: 9px 10px;
+  gap: 7px;
+  padding: 7px 9px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--soft);
-  font-size: 13px;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
-.taskAuthContext > svg { color: var(--blue); }
-.taskAuthContext p { margin: 2px 0 0; color: var(--muted); overflow-wrap: break-word; }
+.taskDetailSheet .taskAuthContext > svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--blue);
+}
 
-.taskRefreshHeaderGrid,
-.taskNetworkGrid {
+.taskDetailSheet .taskAuthContext p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+
+.taskDetailSheet .taskRefreshHeaderGrid,
+.taskDetailSheet .taskNetworkGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 7px;
+  margin-bottom: 7px;
 }
 
-.taskRefreshHeaderGrid .field input,
-.taskNetworkGrid .field :is(input, select) {
-  min-height: 42px;
+.taskDetailSheet .taskRefreshHeaderGrid .field input,
+.taskDetailSheet .taskNetworkGrid .field :is(input, select, .mbSelectTrigger) {
+  min-height: 32px;
+  height: 32px;
 }
 
-.taskNetworkSection > form > .tools {
-  margin-bottom: 10px;
+.taskDetailSheet .taskNetworkSection > form > .tools {
+  margin-bottom: 6px;
 }
 
-.taskProxyAuth,
-.taskProxyClear {
+.taskDetailSheet .taskProxyAuth,
+.taskDetailSheet .taskProxyClear {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
-.taskProxyClear {
+.taskDetailSheet .taskProxyClear {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  min-height: 40px;
-  font-size: 13px;
+  min-height: 30px;
+  font-size: 11.5px;
+}
+
+.taskDetailSheet .taskProxyClear input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
 }
 
 @media (max-width: 340px) {
@@ -675,20 +1079,15 @@
     flex-direction: column;
     align-items: stretch;
   }
-  .detailMetricsStrip { gap: 4px; }
-  .detailMetricCell { padding: 5px 4px; }
-  .detailMetricCell strong { font-size: 11px; }
-  .detailKpiGrid,
-  .taskRefreshHeaderGrid,
-  .taskNetworkGrid { grid-template-columns: minmax(0, 1fr); }
+  .detailHeroSpeed { font-size: 16px; }
+  .taskDetailSheet .taskRefreshHeaderGrid,
+  .taskDetailSheet .taskNetworkGrid { grid-template-columns: minmax(0, 1fr); }
   .detailIconBtn { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
-  .detailPrimaryActions button { min-height: 34px; padding: 0 10px; }
-  .detailFactsCard,
-  .taskDetailSheet .btFilesSection,
-  .taskDetailSheet .detailPane > details,
+  .taskDetailSheet .detailPrimaryActions > button { min-height: 34px; height: 34px; padding: 0 10px; }
+  .taskDetailSheet .detailFactsCard,
   .taskDetailSheet .tagAssign,
   .taskDetailSheet .diagBox {
-    padding: 9px 10px;
+    padding: 7px 9px;
   }
 }
 
