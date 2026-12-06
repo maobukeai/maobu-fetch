@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>猫步下载器</title>
+  <style>
+    :root {
+      --win-bg: #fafafb;
+      --win-panel: #ffffff;
+      --win-sub: #f4f5f7;
+      --win-titlebar: #f3f4f6;
+      --win-border: #d8dde6;
+      --win-hairline: #e5e8ef;
+      --win-text: #111827;
+      --win-muted: #4b5563;
+      --win-subtle: #6b7280;
+      --win-input-bg: #ffffff;
+      --win-btn-bg: #ffffff;
+      --win-btn-hover: #f3f4f6;
+      --accent: #1d5bd6;
+      --accent-hover: #1749b0;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --danger-soft: rgba(220, 38, 38, 0.08);
+      --danger-border: rgba(220, 38, 38, 0.28);
+      --success: #15803d;
+      --success-soft: rgba(21, 128, 61, 0.1);
+      --warn-soft: rgba(180, 83, 9, 0.08);
+      --warn-border: rgba(180, 83, 9, 0.28);
+      --track: #e5e7eb;
+    }
+
+    body[data-theme="dark"] {
+      --win-bg: #18191d;
+      --win-panel: #1f2128;
+      --win-sub: #22252d;
+      --win-titlebar: #141519;
+      --win-border: #2e323d;
+      --win-hairline: #272a33;
+      --win-text: #f3f4f6;
+      --win-muted: #a1a8b5;
+      --win-subtle: #8892a4;
+      --win-input-bg: #15171c;
+      --win-btn-bg: #242730;
+      --win-btn-hover: #2d313d;
+      --accent: #5b9bff;
+      --accent-hover: #79afff;
+      --danger: #f87171;
+      --danger-hover: #ef4444;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --danger-border: rgba(248, 113, 113, 0.34);
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.14);
+      --warn-soft: rgba(251, 191, 36, 0.12);
+      --warn-border: rgba(251, 191, 36, 0.3);
+      --track: rgba(255, 255, 255, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 484px;
+      background: var(--win-bg);
+      color: var(--win-text);
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      overflow: hidden;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .win-shell {
+      width: 484px;
+      min-height: 332px;
+      background: var(--win-bg);
+      color: var(--win-text);
+      border: 1px solid var(--win-border);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .win-titlebar {
+      height: 32px;
+      background: var(--win-titlebar);
+      border-bottom: 1px solid var(--win-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-left: 11px;
+      flex-shrink: 0;
+    }
+    .win-title-drag {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--win-muted);
+      font-weight: 500;
+      cursor: default;
+    }
+    .win-caption-btns {
+      display: flex;
+      height: 100%;
+      flex-shrink: 0;
+    }
+    .win-cap-btn {
+      width: 38px;
+      height: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--win-muted);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .win-cap-btn:hover { background: var(--win-btn-hover); color: var(--win-text); }
+    .win-cap-btn.close:hover:not(:disabled) { background: #c42b1c; color: #ffffff; }
+    .win-cap-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    .win-a-body {
+      padding: 22px 24px 18px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .a-hero {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .a-hero-text { min-width: 0; flex: 1; }
+    .a-hero-text h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--win-text);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      letter-spacing: -0.01em;
+    }
+    .ver-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--win-sub);
+      border: 1px solid var(--win-hairline);
+      color: var(--win-muted);
+    }
+    .a-hero-text p {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--win-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .a-cta-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .btn-primary, .btn-secondary, .btn-danger {
+      height: 32px;
+      padding: 0 15px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid transparent;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-danger {
+      background: var(--danger);
+      color: #ffffff;
+      border: 1px solid transparent;
+    }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+    .btn-secondary {
+      background: var(--win-btn-bg);
+      color: var(--win-text);
+      border: 1px solid var(--win-border);
+      font-weight: 500;
+    }
+    .btn-secondary:hover:not(:disabled) { background: var(--win-btn-hover); }
+    .btn-primary:disabled, .btn-secondary:disabled, .btn-danger:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    .a-big-btn { width: 100%; height: 38px; font-size: 13.5px; }
+
+    .a-meta-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--win-subtle);
+    }
+    .a-path-preview {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      min-width: 0;
+    }
+    .a-toggle-link {
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 0;
+      font-family: inherit;
+      flex-shrink: 0;
+    }
+    .a-toggle-link:hover { text-decoration: underline; }
+
+    .a-custom-drawer {
+      background: var(--win-sub);
+      border: 1px solid var(--win-hairline);
+      border-radius: 7px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .path-row { display: flex; gap: 6px; align-items: center; }
+    .path-input {
+      flex: 1;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 5px;
+      border: 1px solid var(--win-border);
+      background: var(--win-input-bg);
+      color: var(--win-text);
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 11.5px;
+      outline: none;
+      min-width: 0;
+      user-select: text;
+    }
+    .path-input:focus { border-color: var(--accent); }
+
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--win-text);
+      cursor: pointer;
+    }
+    .check-row input[type="checkbox"] {
+      margin: 2px 0 0;
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .check-sub {
+      display: block;
+      font-size: 11px;
+      color: var(--win-subtle);
+      margin-top: 1px;
+    }
+
+    .warn-box {
+      border: 1px solid var(--warn-border);
+      background: var(--warn-soft);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+      color: var(--win-text);
+    }
+    .error-box {
+      border: 1px solid var(--danger-border);
+      background: var(--danger-soft);
+      border-radius: 7px;
+      padding: 11px 13px;
+      font-size: 12px;
+      color: var(--win-text);
+    }
+    .error-box strong { display: block; color: var(--danger); margin-bottom: 3px; }
+    .safe-note {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--success);
+      font-weight: 600;
+      margin-top: 6px;
+    }
+    .danger-note {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--danger);
+      font-weight: 600;
+      margin-top: 6px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--track);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.22s ease;
+    }
+    .progress-fill.danger { background: var(--danger); }
+
+    .log-box {
+      background: var(--win-input-bg);
+      border: 1px solid var(--win-hairline);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 11px;
+      color: var(--win-muted);
+      height: 82px;
+      overflow-y: auto;
+      line-height: 1.55;
+      user-select: text;
+    }
+
+    .done-banner {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 13px;
+      border-radius: 7px;
+      background: var(--success-soft);
+      border: 1px solid rgba(21, 128, 61, 0.22);
+    }
+    .done-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--success);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .done-banner strong { display: block; font-size: 13.5px; color: var(--win-text); }
+    .done-banner span {
+      display: block;
+      font-size: 11.5px;
+      color: var(--win-muted);
+      word-break: break-all;
+    }
+
+    .a-footer {
+      height: 50px;
+      padding: 0 20px;
+      background: var(--win-sub);
+      border-top: 1px solid var(--win-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .a-footer-left { font-size: 11px; color: var(--win-subtle); }
+    .a-footer-actions { display: flex; gap: 8px; }
+
+    @keyframes catArrowPulse {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(3px); }
+    }
+    .anim-cat .cat-arrow { animation: catArrowPulse 0.9s ease-in-out infinite; }
+    code {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body data-theme="light">
+  <div id="shell" class="win-shell"></div>
+
+  <script>
+    (function () {
+      const boot = window.__MAOBU_SETUP__ || {
+        mode: 'install',
+        version: '0.10.34',
+        instDir: 'C:\\Users\\User\\AppData\\Local\\Maobu Fetch',
+        autoStart: true,
+        desktopShortcut: true,
+        existingVersion: '',
+        darkMode: false
+      };
+
+      document.body.dataset.theme = boot.darkMode ? 'dark' : 'light';
+
+      const state = {
+        mode: boot.mode === 'uninstall' ? 'uninstall' : 'install',
+        version: boot.version || '0.10.34',
+        existingVersion: boot.existingVersion || '',
+        instDir: boot.instDir || '',
+        autoStart: boot.autoStart !== false,
+        desktopShortcut: boot.desktopShortcut !== false,
+        launchAfter: true,
+        deleteData: false,
+        customOpen: false,
+        showLogs: false,
+        step: 0, // 0首屏 1执行中 2完成 3错误
+        progress: 0,
+        logs: [],
+        errorMsg: '',
+        notifiedReady: false
+      };
+
+      function postHost(msg) {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage(msg);
+        }
+      }
+
+      function esc(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function catSvg(size, animated) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 1024 1024" class="${animated ? 'anim-cat' : ''}" aria-hidden="true" style="flex-shrink:0;display:block">
+          <defs>
+            <linearGradient id="cp_${size}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#FBFBFD"/>
+              <stop offset="100%" stop-color="#ECEEF2"/>
+            </linearGradient>
+          </defs>
+          <rect x="48" y="48" width="928" height="928" rx="220" fill="url(#cp_${size})"/>
+          <rect x="50" y="50" width="924" height="924" rx="218" fill="none" stroke="#D4D6DC" stroke-width="6"/>
+          <path d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z" fill="#1D1D1F"/>
+          <path class="cat-arrow" d="M512 384v220m-86-84 86 86 86-86" fill="none" stroke="#F5F5F7" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M398 692h228" fill="none" stroke="#0A84FF" stroke-width="60" stroke-linecap="round"/>
+          <circle cx="374" cy="426" r="24" fill="#F5F5F7"/>
+          <circle cx="650" cy="426" r="24" fill="#F5F5F7"/>
+        </svg>`;
+      }
+
+      function syncHeight() {
+        requestAnimationFrame(() => {
+          const shell = document.getElementById('shell');
+          if (!shell) return;
+          const h = Math.max(332, Math.ceil(shell.getBoundingClientRect().height));
+          if (!state.notifiedReady) {
+            state.notifiedReady = true;
+            postHost('ready|' + h);
+          } else {
+            postHost('resize|' + h);
+          }
+        });
+      }
+
+      function render() {
+        const isInstall = state.mode === 'install';
+        const busy = state.step === 1;
+        const title = isInstall ? '猫步下载器 安装程序' : '卸载 猫步下载器';
+        let body = '';
+        let footer = '';
+
+        if (state.step === 0 && isInstall) {
+          const ctaText = state.existingVersion
+            ? `一键覆盖升级至 v${state.version}`
+            : '一键安装到当前用户';
+          const subtitle = state.existingVersion
+            ? `检测到已安装 v${state.existingVersion} · 覆盖升级将完整保留本地任务与配置`
+            : '本地优先 · 多线程 HTTP / BT / 浏览器接管 · 需 28.4 MB';
+          body = `
+            <div class="a-hero">
+              ${catSvg(52, false)}
+              <div class="a-hero-text">
+                <h3>猫步下载器 <span class="ver-tag">v${esc(state.version)}</span></h3>
+                <p title="${esc(subtitle)}">${esc(subtitle)}</p>
+              </div>
+            </div>
+            <div class="a-cta-block">
+              <button class="btn-primary a-big-btn" id="btnStart" type="button">${esc(ctaText)}</button>
+              <div class="a-meta-strip">
+                <span class="a-path-preview" title="${esc(state.instDir)}">安装位置：${esc(state.instDir)}</span>
+                <button class="a-toggle-link" id="btnToggleCustom" type="button">${state.customOpen ? '收起自定义 ▲' : '自定义安装选项 ▼'}</button>
+              </div>
+              ${state.customOpen ? `
+                <div class="a-custom-drawer">
+                  <div class="path-row">
+                    <input class="path-input" id="inputDir" value="${esc(state.instDir)}" />
+                    <button class="btn-secondary btn-sm" id="btnBrowse" type="button">更改目录</button>
+                  </div>
+                  <label class="check-row">
+                    <input type="checkbox" id="cbAutoStart" ${state.autoStart ? 'checked' : ''} />
+                    <span>开机自动启动猫步下载器<span class="check-sub">可随时在「设置 → 通用」中关闭</span></span>
+                  </label>
+                  <label class="check-row">
+                    <input type="checkbox" id="cbDesktop" ${state.desktopShortcut ? 'checked' : ''} />
+                    <span>创建桌面快捷方式</span>
+                  </label>
+                </div>` : ''}
+            </div>`;
+          footer = `
+            <span class="a-footer-left">安装即表示同意 MIT 开源许可协议 · 无捆绑软件</span>
+            <div class="a-footer-actions">
+              <button class="btn-secondary btn-sm" id="btnCancel" type="button">取消</button>
+            </div>`;
+        } else if (state.step === 0 && !isInstall) {
+          body = `
+            <div class="a-hero">
+              ${catSvg(48, false)}
+              <div class="a-hero-text">
+                <h3>确定要卸载猫步下载器吗？</h3>
+                <p title="${esc(state.instDir)}">将从 ${esc(state.instDir)} 移除程序本体与快捷方式</p>
+              </div>
+            </div>
+            <div class="warn-box">
+              <label class="check-row">
+                <input type="checkbox" id="cbDeleteData" ${state.deleteData ? 'checked' : ''} />
+                <span>
+                  <strong>同时删除本地任务记录、浏览器配对与设置</strong>
+                  <span class="check-sub">不勾选则保留 <code>lumaget.db</code>，下次重装后任务与偏好自动恢复</span>
+                </span>
+              </label>
+              <div class="${state.deleteData ? 'danger-note' : 'safe-note'}">
+                ${state.deleteData
+                  ? '⚠ 将清除本地任务库与配置（不会删除你已下载到磁盘的文件）'
+                  : '✓ 默认安全模式：保留配置与历史，且绝不删除已下载的文件'}
+              </div>
+            </div>`;
+          footer = `
+            <span class="a-footer-left">v${esc(state.version)} · 卸载过程约 2 秒</span>
+            <div class="a-footer-actions">
+              <button class="btn-secondary" id="btnCancel" type="button">保留软件</button>
+              <button class="btn-danger" id="btnStart" type="button">卸载</button>
+            </div>`;
+        } else if (state.step === 1) {
+          const curMsg = state.logs[state.logs.length - 1] || (isInstall ? '正在准备安装环境...' : '正在准备卸载...');
+          body = `
+            <div class="a-hero">
+              ${catSvg(44, true)}
+              <div class="a-hero-text">
+                <h3>${isInstall ? '正在安装猫步下载器...' : '正在卸载猫步下载器...'}</h3>
+                <p title="${esc(curMsg)}">${esc(curMsg)}</p>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--win-muted)">
+                <span>${isInstall ? '写入程序与快捷方式' : '清理程序文件与注册表'}</span>
+                <strong style="font-variant-numeric:tabular-nums">${state.progress}%</strong>
+              </div>
+              <div class="progress-track"><div class="progress-fill ${isInstall ? '' : 'danger'}" style="width:${state.progress}%"></div></div>
+              <div style="display:flex;justify-content:flex-end">
+                <button class="a-toggle-link" id="btnToggleLogs" type="button">${state.showLogs ? '隐藏详细日志 ▲' : '查看详细日志 ▼'}</button>
+              </div>
+              ${state.showLogs ? `<div class="log-box" id="logBox">${state.logs.map(esc).join('<br>')}</div>` : ''}
+            </div>`;
+          footer = `
+            <span class="a-footer-left">请勿强行中断，即将完成</span>
+            <div class="a-footer-actions">
+              <button class="btn-secondary" disabled type="button">取消</button>
+            </div>`;
+        } else if (state.step === 2) {
+          body = `
+            <div class="done-banner">
+              <span class="done-icon">&#10003;</span>
+              <div>
+                <strong>${isInstall ? `猫步下载器 v${esc(state.version)} 安装完成` : '已成功卸载猫步下载器'}</strong>
+                <span>${isInstall
+                  ? '已安装至 ' + esc(state.instDir)
+                  : (state.deleteData
+                    ? '程序本体及本地配置已清理；已下载文件保持完整。'
+                    : '程序本体已移除；本地配置与任务记录已为你保留。')}</span>
+              </div>
+            </div>
+            ${isInstall ? `
+              <div style="display:flex;flex-direction:column;gap:8px;padding:2px">
+                <label class="check-row">
+                  <input type="checkbox" id="cbLaunch" ${state.launchAfter ? 'checked' : ''} />
+                  <span>立即启动猫步下载器</span>
+                </label>
+                <div style="font-size:12px;color:var(--win-muted);padding-left:22px">
+                  ${state.desktopShortcut ? '✓ 已创建桌面与开始菜单快捷方式' : '✓ 已创建开始菜单快捷方式'}
+                </div>
+              </div>` : `<p style="margin:0;font-size:12px;color:var(--win-muted)">如未来再次安装猫步下载器，可随时从 GitHub Releases 获取最新版本。</p>`}`;
+          footer = `
+            <span class="a-footer-left">${isInstall ? '安装就绪' : '清理完成'}</span>
+            <div class="a-footer-actions">
+              <button class="btn-primary" id="btnFinish" type="button">${isInstall ? (state.launchAfter ? '完成并启动' : '完成') : '关闭'}</button>
+            </div>`;
+        } else {
+          body = `
+            <div class="error-box">
+              <strong>${isInstall ? '安装未能完成' : '卸载未能完成'}</strong>
+              <div>${esc(state.errorMsg || '请关闭正在运行的猫步下载器后重试。')}</div>
+            </div>`;
+          footer = `
+            <span class="a-footer-left">如需排查，可先结束后台进程</span>
+            <div class="a-footer-actions">
+              <button class="btn-secondary" id="btnRetry" type="button">返回重试</button>
+              <button class="btn-primary" id="btnCancel" type="button">关闭</button>
+            </div>`;
+        }
+
+        const shell = document.getElementById('shell');
+        shell.innerHTML = `
+          <div class="win-titlebar">
+            <div class="win-title-drag" id="titleDrag">
+              ${catSvg(16, false)}
+              <span>${esc(title)}</span>
+            </div>
+            <div class="win-caption-btns">
+              <button class="win-cap-btn" id="btnMin" type="button" title="最小化">&#8211;</button>
+              <button class="win-cap-btn close" id="btnClose" type="button" title="关闭" ${busy ? 'disabled' : ''}>&#10005;</button>
+            </div>
+          </div>
+          <div class="win-a-body">${body}</div>
+          <div class="a-footer">${footer}</div>`;
+
+        bindEvents();
+        const logBox = document.getElementById('logBox');
+        if (logBox) logBox.scrollTop = logBox.scrollHeight;
+        syncHeight();
+      }
+
+      function bindEvents() {
+        const drag = document.getElementById('titleDrag');
+        if (drag) {
+          drag.addEventListener('mousedown', (e) => {
+            if (e.button === 0) postHost('drag');
+          });
+        }
+        const btnMin = document.getElementById('btnMin');
+        if (btnMin) btnMin.addEventListener('click', () => postHost('minimize'));
+        const btnClose = document.getElementById('btnClose');
+        if (btnClose) btnClose.addEventListener('click', () => postHost('close'));
+        const btnCancel = document.getElementById('btnCancel');
+        if (btnCancel) btnCancel.addEventListener('click', () => postHost('close'));
+
+        const btnToggleCustom = document.getElementById('btnToggleCustom');
+        if (btnToggleCustom) {
+          btnToggleCustom.addEventListener('click', () => {
+            state.customOpen = !state.customOpen;
+            render();
+          });
+        }
+        const inputDir = document.getElementById('inputDir');
+        if (inputDir) {
+          inputDir.addEventListener('input', () => {
+            state.instDir = inputDir.value;
+            const prev = document.querySelector('.a-path-preview');
+            if (prev) {
+              prev.textContent = '安装位置：' + state.instDir;
+              prev.title = state.instDir;
+            }
+          });
+        }
+        const btnBrowse = document.getElementById('btnBrowse');
+        if (btnBrowse) btnBrowse.addEventListener('click', () => postHost('browse'));
+
+        const cbAutoStart = document.getElementById('cbAutoStart');
+        if (cbAutoStart) cbAutoStart.addEventListener('change', () => { state.autoStart = cbAutoStart.checked; });
+        const cbDesktop = document.getElementById('cbDesktop');
+        if (cbDesktop) cbDesktop.addEventListener('change', () => { state.desktopShortcut = cbDesktop.checked; });
+        const cbDeleteData = document.getElementById('cbDeleteData');
+        if (cbDeleteData) {
+          cbDeleteData.addEventListener('change', () => {
+            state.deleteData = cbDeleteData.checked;
+            render();
+          });
+        }
+        const cbLaunch = document.getElementById('cbLaunch');
+        if (cbLaunch) {
+          cbLaunch.addEventListener('change', () => {
+            state.launchAfter = cbLaunch.checked;
+            render();
+          });
+        }
+
+        const btnStart = document.getElementById('btnStart');
+        if (btnStart) {
+          btnStart.addEventListener('click', () => {
+            state.step = 1;
+            state.progress = 6;
+            state.logs = [state.mode === 'install' ? '正在启动安装程序...' : '正在启动卸载程序...'];
+            state.errorMsg = '';
+            render();
+            if (state.mode === 'install') {
+              const dir = (state.instDir || '').trim();
+              postHost(`start_install|${state.autoStart ? 1 : 0}|${state.desktopShortcut ? 1 : 0}|${dir}`);
+            } else {
+              postHost(`start_uninstall|${state.deleteData ? 1 : 0}`);
+            }
+          });
+        }
+
+        const btnToggleLogs = document.getElementById('btnToggleLogs');
+        if (btnToggleLogs) {
+          btnToggleLogs.addEventListener('click', () => {
+            state.showLogs = !state.showLogs;
+            render();
+          });
+        }
+
+        const btnFinish = document.getElementById('btnFinish');
+        if (btnFinish) {
+          btnFinish.addEventListener('click', () => {
+            if (state.mode === 'install' && state.launchAfter) {
+              postHost('launch|' + state.instDir);
+            } else {
+              postHost('close');
+            }
+          });
+        }
+
+        const btnRetry = document.getElementById('btnRetry');
+        if (btnRetry) {
+          btnRetry.addEventListener('click', () => {
+            state.step = 0;
+            state.errorMsg = '';
+            render();
+          });
+        }
+      }
+
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.addEventListener('message', (ev) => {
+          const raw = String(ev.data || '');
+          const idx1 = raw.indexOf('|');
+          const cmd = idx1 >= 0 ? raw.slice(0, idx1) : raw;
+          const rest = idx1 >= 0 ? raw.slice(idx1 + 1) : '';
+          if (cmd === 'dir') {
+            if (rest) {
+              state.instDir = rest;
+              render();
+            }
+          } else if (cmd === 'progress') {
+            const idx2 = rest.indexOf('|');
+            const pct = Math.max(state.progress, Math.min(100, parseInt(idx2 >= 0 ? rest.slice(0, idx2) : rest, 10) || state.progress));
+            const msg = idx2 >= 0 ? rest.slice(idx2 + 1) : '';
+            state.progress = pct;
+            if (msg && state.logs[state.logs.length - 1] !== msg) {
+              state.logs.push(msg);
+            }
+            render();
+          } else if (cmd === 'done') {
+            const idx2 = rest.indexOf('|');
+            const payload = idx2 >= 0 ? rest.slice(idx2 + 1) : '';
+            state.progress = 100;
+            if (state.mode === 'install' && payload) {
+              state.instDir = payload;
+            }
+            state.step = 2;
+            render();
+          } else if (cmd === 'error') {
+            state.errorMsg = rest || '操作未成功完成';
+            state.step = 3;
+            render();
+          }
+        });
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>

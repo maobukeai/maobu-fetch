@@ -77,6 +77,26 @@ Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 Var AppStartMenuFolder
+Var UiWorkerMode
+Var UiProgressFile
+Var UiExistingVersion
+Var UiArgVal
+
+!define /ifndef SETUPUIEXE "..\..\maobu-setup-ui.exe"
+!if /FileExists "${SETUPUIEXE}"
+  ReserveFile "${SETUPUIEXE}"
+!endif
+
+!macro ReportUiProgress PCT MSG
+  ${If} $UiProgressFile != ""
+    FileOpen $R9 "$UiProgressFile" a
+    ${IfNot} ${Errors}
+      FileSeek $R9 0 END
+      FileWriteUTF16LE $R9 "${PCT}|${MSG}$\r$\n"
+      FileClose $R9
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -680,6 +700,9 @@ Function .onInit
   StrCpy $AutoStartState 1
   StrCpy $CreateDesktopShortcutState 1
   StrCpy $ExpressCustomOpen 0
+  StrCpy $UiWorkerMode 0
+  StrCpy $UiProgressFile ""
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -693,6 +716,26 @@ Function .onInit
   ${GetOptions} $CMDLINE "/UPDATE" $UpdateMode
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/UIWORKER" $UiArgVal
+  ${IfNot} ${Errors}
+    StrCpy $UiWorkerMode 1
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/PROGRESS=" $UiProgressFile
+  ${If} ${Errors}
+    StrCpy $UiProgressFile ""
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/AUTOSTART=" $UiArgVal
+  ${IfNot} ${Errors}
+    StrCpy $AutoStartState $UiArgVal
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/DESKTOP=" $UiArgVal
+  ${IfNot} ${Errors}
+    StrCpy $CreateDesktopShortcutState $UiArgVal
   ${EndIf}
 
   !if "${DISPLAYLANGUAGESELECTOR}" == "true"
@@ -722,9 +765,35 @@ Function .onInit
     Call RestorePreviousInstallLocation
   ${EndIf}
 
-
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_INIT
+  !endif
+
+  ; 非静默/非自动更新交互模式下，优先启动 1:1 Win11 现代方案 A 安装界面（无 WebView2 时退出码 42 自动回退纯 NSIS）
+  !if /FileExists "${SETUPUIEXE}"
+    ${If} $UiWorkerMode = 0
+    ${AndIf} $PassiveMode = 0
+    ${AndIf} $UpdateMode = 0
+    ${AndIfNot} ${Silent}
+      StrCpy $4 ""
+      ${If} ${RunningX64}
+        ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+      ${Else}
+        ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+      ${EndIf}
+      ${If} $4 == ""
+        ReadRegStr $4 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+      ${EndIf}
+      ${If} $4 != ""
+        ReadRegStr $UiExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
+        InitPluginsDir
+        File "/oname=$PLUGINSDIR\maobu-setup-ui.exe" "${SETUPUIEXE}"
+        ExecWait '"$PLUGINSDIR\maobu-setup-ui.exe" --mode install --version "${VERSION}" --instdir "$INSTDIR" --autostart "$AutoStartState" --desktop "$CreateDesktopShortcutState" --worker "$EXEPATH" --existing-version "$UiExistingVersion"' $R8
+        ${If} $R8 <> 42
+          Quit
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
   !endif
 FunctionEnd
 
@@ -842,6 +911,7 @@ SectionEnd
 
 Section Install
   SetOutPath $INSTDIR
+  !insertmacro ReportUiProgress 15 "检测并关闭正在运行的 Maobu Fetch 进程..."
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
@@ -849,8 +919,12 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  !insertmacro ReportUiProgress 38 "释放主程序 Maobu Fetch.exe 与现代卸载界面组件..."
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
+  !if /FileExists "${SETUPUIEXE}"
+    File "/oname=maobu-setup-ui.exe" "${SETUPUIEXE}"
+  !endif
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -865,6 +939,7 @@ Section Install
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
 
+  !insertmacro ReportUiProgress 65 "注册文件关联与 maobu:// 协议..."
   ; Create file associations
   {{#each file_associations as |association| ~}}
     {{#each association.ext as |ext| ~}}
@@ -923,6 +998,7 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
 
+  !insertmacro ReportUiProgress 82 "创建快捷方式与写入系统安装信息..."
   ; Create start menu shortcut
   Call CreateOrUpdateStartMenuShortcut
 
@@ -930,12 +1006,19 @@ Section Install
   ${If} $CreateDesktopShortcutState <> 0
   ${OrIf} $PassiveMode = 1
   ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
+    ${If} $UiWorkerMode = 0
+    ${OrIf} $CreateDesktopShortcutState <> 0
+      Call CreateOrUpdateDesktopShortcut
+    ${EndIf}
   ${EndIf}
 
+  !insertmacro ReportUiProgress 94 "写入开机自启配置并完成收尾..."
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
+
+  !insertmacro ReportUiProgress 100 "安装完成，已就绪。"
+  !insertmacro ReportUiProgress "DONE" "0"
 
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
@@ -965,6 +1048,9 @@ Function un.onInit
 
   !insertmacro MUI_UNGETLANGUAGE
 
+  StrCpy $UiWorkerMode 0
+  StrCpy $UiProgressFile ""
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -974,9 +1060,54 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
   ${EndIf}
+
+  ${GetOptions} $CMDLINE "/UIWORKER" $UiArgVal
+  ${IfNot} ${Errors}
+    StrCpy $UiWorkerMode 1
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/PROGRESS=" $UiProgressFile
+  ${If} ${Errors}
+    StrCpy $UiProgressFile ""
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/DELETEDATA=" $UiArgVal
+  ${IfNot} ${Errors}
+    StrCpy $DeleteAppDataCheckboxState $UiArgVal
+  ${EndIf}
+
+  ; 非静默/非自动更新交互模式下，优先启动 1:1 Win11 现代方案 A 卸载界面
+  ${If} $UiWorkerMode = 0
+  ${AndIf} $PassiveMode = 0
+  ${AndIf} $UpdateMode = 0
+  ${AndIfNot} ${Silent}
+  ${AndIf} ${FileExists} "$INSTDIR\maobu-setup-ui.exe"
+    StrCpy $4 ""
+    ${If} ${RunningX64}
+      ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+    ${Else}
+      ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+    ${EndIf}
+    ${If} $4 == ""
+      ReadRegStr $4 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
+    ${EndIf}
+    ${If} $4 != ""
+      InitPluginsDir
+      CopyFiles /SILENT "$INSTDIR\maobu-setup-ui.exe" "$PLUGINSDIR\maobu-setup-ui.exe"
+      StrCpy $R7 "$INSTDIR\uninstall.exe"
+      ${IfNot} ${FileExists} "$R7"
+        StrCpy $R7 "$EXEPATH"
+      ${EndIf}
+      ExecWait '"$PLUGINSDIR\maobu-setup-ui.exe" --mode uninstall --version "${VERSION}" --instdir "$INSTDIR" --worker "$R7"' $R8
+      ${If} $R8 <> 42
+        Quit
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Section Uninstall
+  !insertmacro ReportUiProgress 15 "检测并关闭正在运行的 Maobu Fetch 进程..."
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
@@ -984,9 +1115,11 @@ Section Uninstall
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  !insertmacro ReportUiProgress 40 "移除主程序与内置界面组件..."
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\maobu-setup-ui.exe"
 
   ; Delete resources
   {{#each resources}}
@@ -1022,6 +1155,7 @@ Section Uninstall
   {{/each}}
   RMDir "$INSTDIR"
 
+  !insertmacro ReportUiProgress 68 "清理快捷方式、开机自启与注册表项..."
   ; Remove shortcuts if not updating
   ${If} $UpdateMode <> 1
     !insertmacro DeleteAppUserModelId
@@ -1068,6 +1202,7 @@ Section Uninstall
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
+  !insertmacro ReportUiProgress 88 "执行本地数据保留/清理策略..."
   ; Delete app data if the checkbox is selected
   ; and if not updating
   ${If} $DeleteAppDataCheckboxState = 1
@@ -1089,6 +1224,9 @@ Section Uninstall
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
+
+  !insertmacro ReportUiProgress 100 "卸载完成。"
+  !insertmacro ReportUiProgress "DONE" "0"
 
   ; Auto close if passive mode or updating
   ${If} $PassiveMode = 1

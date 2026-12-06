@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "maobu-fetch"
-version = "0.10.33"
+version = "0.10.34"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

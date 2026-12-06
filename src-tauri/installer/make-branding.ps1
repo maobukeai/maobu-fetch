@@ -73,4 +73,47 @@ $sg.Dispose()
 Save-Bmp24 $sBmp (Join-Path $dir "installer-sidebar.bmp")
 $sBmp.Dispose()
 
-Write-Host "branding BMPs generated"
+# ---- WiX MSI banner 493x58：纯白顶栏 + 右侧猫步品牌标识 + 底部细分割线 ----
+$wbBmp = New-Object System.Drawing.Bitmap(493, 58)
+$wbg = [System.Drawing.Graphics]::FromImage($wbBmp)
+$wbg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$wbg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$wbg.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+$wbg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+$wbg.Clear($headerBg)
+$icon3 = [System.Drawing.Image]::FromFile($iconPath)
+$wbg.DrawImage($icon3, (493 - 14 - 34), 12, 34, 34)
+$icon3.Dispose()
+$wbg.DrawString("猫步下载器", $fontH, $brushMain, (493 - 14 - 34 - 8), 15, $fmtRight)
+$wbg.DrawString("Maobu Fetch", $fontHSub, $brushSub, (493 - 14 - 34 - 8), 32, $fmtRight)
+$wbg.DrawLine($penBorder, 0, 57, 493, 57)
+$wbg.Dispose()
+Save-Bmp24 $wbBmp (Join-Path $dir "wix-banner.bmp")
+$wbBmp.Dispose()
+
+# ---- WiX MSI dialog 493x312：左 164px 猫步侧栏 + 右纯白内容区（彻底替换默认暗红光盘图） ----
+$wdBmp = New-Object System.Drawing.Bitmap(493, 312)
+$wdg = [System.Drawing.Graphics]::FromImage($wdBmp)
+$wdg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$wdg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$wdg.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+$wdg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+$wdg.Clear($headerBg)
+$brushSide = New-Object System.Drawing.SolidBrush($sideBg)
+$wdg.FillRectangle($brushSide, 0, 0, 164, 312)
+$wdg.FillRectangle($brushAccent, 0, 0, 164, 3)
+$wdg.DrawLine($penBorder, 164, 0, 164, 312)
+$icon4 = [System.Drawing.Image]::FromFile($iconPath)
+$wdg.DrawImage($icon4, ((164 - 76) / 2), 64, 76, 76)
+$icon4.Dispose()
+$wdg.DrawString("猫步下载器", $fontTitle, $brushMain, 82, 156, $fmtCenter)
+$wdg.DrawString("Maobu Fetch", $fontSub, $brushSub, 82, 184, $fmtCenter)
+$wdg.DrawLine($penBorder, 32, 220, 132, 220)
+$wdg.DrawString("本地优先 · 断点续传", $fontFeat, $brushSub, 82, 236, $fmtCenter)
+$wdg.DrawString("浏览器接管 · BT / 媒体", $fontFeat, $brushSub, 82, 256, $fmtCenter)
+$wdg.DrawString("开源免费 · 零捆绑", $fontFeat, $brushSub, 82, 276, $fmtCenter)
+$wdg.Dispose()
+Save-Bmp24 $wdBmp (Join-Path $dir "wix-dialog.bmp")
+$wdBmp.Dispose()
+
+Write-Host "branding BMPs generated (NSIS + WiX MSI)"
