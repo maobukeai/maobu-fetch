@@ -11,19 +11,19 @@ use std::sync::{Arc, Mutex};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
-    ICoreWebView2Environment,
+    ICoreWebView2Controller2, ICoreWebView2Environment, COREWEBVIEW2_COLOR,
 };
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     WebMessageReceivedEventHandler,
 };
-use windows::core::{w, BOOL, PCWSTR, PWSTR};
+use windows::core::{w, Interface, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, UpdateWindow, HBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
@@ -34,10 +34,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SendMessageW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCAPTION,
-    IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SW_MINIMIZE, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_NCLBUTTONDOWN, WM_SIZE,
-    WNDCLASSEXW, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW,
+    CS_VREDRAW, HTCAPTION, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SW_MINIMIZE, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_NCLBUTTONDOWN, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 
 use worker::{
@@ -544,6 +544,25 @@ fn init_webview(
         }));
         let _ = webview.add_WebMessageReceived(&handler, &mut token);
 
+        if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+            let bg = if cfg.dark_mode {
+                COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 0x18,
+                    G: 0x19,
+                    B: 0x1D,
+                }
+            } else {
+                COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 0xFA,
+                    G: 0xFA,
+                    B: 0xFB,
+                }
+            };
+            let _ = ctrl2.SetDefaultBackgroundColor(bg);
+        }
+
         sync_webview_bounds(hwnd, &controller);
         let _ = controller.SetIsVisible(true);
 
@@ -553,11 +572,6 @@ fn init_webview(
             PCWSTR(bootstrap_wide.as_ptr()),
             None,
         );
-
-        let html_wide = to_wide(UI_HTML);
-        webview
-            .NavigateToString(PCWSTR(html_wide.as_ptr()))
-            .map_err(|_| FALLBACK_EXIT_CODE)?;
     }
 
     Ok((controller, webview))
@@ -581,17 +595,29 @@ fn main() {
                 webview: None,
                 js_queue: Arc::clone(&queue),
                 busy: false,
-                shown: false,
+                shown: true,
             });
         });
 
         let (controller, webview) = init_webview(hwnd, &cfg, &user_data_dir)?;
+        let wv_nav = webview.clone();
         STATE.with(|cell| {
             if let Some(st) = cell.borrow_mut().as_mut() {
                 st.controller = Some(controller);
                 st.webview = Some(webview);
             }
         });
+
+        // 立即以匹配主题底色前置显示窗口，避免隐藏态下 Chromium 暂停 rAF 导致窗口永不显示
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = UpdateWindow(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            let html_wide = to_wide(UI_HTML);
+            wv_nav
+                .NavigateToString(PCWSTR(html_wide.as_ptr()))
+                .map_err(|_| FALLBACK_EXIT_CODE)?;
+        }
 
         let mut msg = MSG::default();
         unsafe {

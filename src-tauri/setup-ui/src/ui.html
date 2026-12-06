@@ -482,7 +482,7 @@
       }
 
       function syncHeight() {
-        requestAnimationFrame(() => {
+        const measureAndSend = () => {
           const shell = document.getElementById('shell');
           if (!shell) return;
           const h = Math.max(332, Math.ceil(shell.getBoundingClientRect().height));
@@ -492,7 +492,9 @@
           } else {
             postHost('resize|' + h);
           }
-        });
+        };
+        measureAndSend();
+        requestAnimationFrame(measureAndSend);
       }
 
       function render() {
