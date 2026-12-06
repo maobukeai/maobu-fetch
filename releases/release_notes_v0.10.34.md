@@ -22,7 +22,7 @@
 
 | 产物名称 | 文件大小 | SHA-256 校验和 |
 | :--- | ---: | :--- |
-| `Maobu.Fetch_0.10.34_x64-setup.exe` | 6.17 MB (6,464,628 B) | `84918393a268ea5f27e2b34e951d0f0a69b9abf5e73d49cf5039c22298cde81e` |
+| `Maobu.Fetch_0.10.34_x64-setup.exe` | 6.17 MB (6,470,564 B) | `df3ce03de5077d51032f1fb9794f8c1fd6eee7053e9b5fef49c1412833753635` |
 | `Maobu.Fetch_0.10.34_x64.msi` | 8.48 MB (8,888,320 B) | `f1e9604795258316ee52594806118a0ca924abbc8ef1e9650c6f499a4a9bb78f` |
 | `maobu-fetch-v0.10.34-portable.exe` | 16.13 MB (16,908,800 B) | `a341a74e48763313312ca1c12be4b8c5e04fddb9017f65c72766c66b0d580fb6` |
 | `maobu-fetch-extension-v0.10.34.zip` | 139.35 KB (142,699 B) | `d01fcdcfea3b3bfb4eca5902fb64569f6ca66fd6df63e95b0be5e9fc7e93d308` |
