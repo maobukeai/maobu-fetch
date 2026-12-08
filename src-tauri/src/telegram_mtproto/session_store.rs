@@ -126,6 +126,40 @@ impl EncryptedSession {
         let guard = self.data.lock().ok()?;
         guard.peer_infos.values().find(|info| matches!(info, PeerInfo::Channel { id, .. } if *id == bare_id)).cloned()
     }
+
+    /// Imports verified DC auth keys (e.g. from local Telegram Desktop `tdata`) into
+    /// the OS-encrypted session snapshot without writing plaintext keys to disk.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn import_dc_keys(
+        &self,
+        home_dc: i32,
+        dc_keys: &[(i32, [u8; 256])],
+    ) -> Result<(), String> {
+        if !(1..=5).contains(&home_dc) {
+            return Err("Telegram 主数据中心编号无效".into());
+        }
+        if !dc_keys.iter().any(|(dc, key)| *dc == home_dc && key.iter().any(|&b| b != 0)) {
+            return Err("未找到有效的主数据中心授权密钥".into());
+        }
+        {
+            let mut guard = self
+                .data
+                .lock()
+                .map_err(|_| "Telegram 会话锁异常".to_owned())?;
+            let mut fresh = SessionData::default();
+            fresh.home_dc = home_dc;
+            for (dc_id, key) in dc_keys {
+                if !key.iter().any(|&b| b != 0) {
+                    continue;
+                }
+                if let Some(opt) = fresh.dc_options.get_mut(dc_id) {
+                    opt.auth_key = Some(*key);
+                }
+            }
+            *guard = fresh;
+        }
+        self.save()
+    }
 }
 
 impl Session for EncryptedSession {
@@ -263,11 +297,42 @@ pub(crate) fn save_api_config(data_dir: &Path, cfg: &MtprotoApiConfig) -> Result
 }
 
 pub(crate) fn load_api_config(data_dir: &Path) -> Result<Option<MtprotoApiConfig>, String> {
+    Ok(load_api_config_with_source(data_dir)?.map(|(cfg, _)| cfg))
+}
+
+/// Resolves MTProto API credentials in priority order:
+/// 1) User-saved encrypted `config.enc` (`"user"`)
+/// 2) Runtime env `MAOBU_TG_API_ID` + `MAOBU_TG_API_HASH` (`"builtin"`)
+/// 3) Optional build-time env `MAOBU_TG_API_ID` + `MAOBU_TG_API_HASH` (`"builtin"`)
+pub(crate) fn load_api_config_with_source(
+    data_dir: &Path,
+) -> Result<Option<(MtprotoApiConfig, &'static str)>, String> {
     let path = mtproto_dir(data_dir)?.join(CONFIG_FILE);
-    if !path.is_file() {
-        return Ok(None);
+    if path.is_file() {
+        let cfg = read_encrypted_json::<MtprotoApiConfig>(&path)?;
+        return Ok(Some((cfg, "user")));
     }
-    read_encrypted_json::<MtprotoApiConfig>(&path).map(Some)
+    if let (Ok(raw_id), Ok(raw_hash)) = (
+        std::env::var("MAOBU_TG_API_ID"),
+        std::env::var("MAOBU_TG_API_HASH"),
+    ) {
+        if let Ok(id) = raw_id.trim().parse::<i32>() {
+            if let Ok(cfg) = validate_api_config(id, &raw_hash) {
+                return Ok(Some((cfg, "builtin")));
+            }
+        }
+    }
+    if let (Some(raw_id), Some(raw_hash)) = (
+        option_env!("MAOBU_TG_API_ID"),
+        option_env!("MAOBU_TG_API_HASH"),
+    ) {
+        if let Ok(id) = raw_id.trim().parse::<i32>() {
+            if let Ok(cfg) = validate_api_config(id, raw_hash) {
+                return Ok(Some((cfg, "builtin")));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn has_saved_session(data_dir: &Path) -> bool {

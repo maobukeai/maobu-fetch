@@ -181,9 +181,9 @@ async fn copy_body(
             }
             Ok(None) => break,
             Err(_) if session.adaptive.should_yield(permit) => return Err(ADAPTIVE_YIELD.into()),
-            Err(_) if idle_seconds >= 6 => {
+            Err(_) if idle_seconds >= 15 => {
                 return Err(format!(
-                    "分片 #{} 连续 6 秒未收到数据，自动断点续连",
+                    "分片 #{} 连续 15 秒未收到数据，自动断点续连",
                     runtime.index + 1
                 ))
             }

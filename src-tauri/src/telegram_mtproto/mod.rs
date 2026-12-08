@@ -6,9 +6,13 @@
 //! - Public/private channel/group/album message inspection with mandatory `noforwards` check
 //! - Multi-DC parallel 512 KB chunk downloading with crash-safe resume & speed limiting
 pub(crate) mod auth;
+pub(crate) mod batch;
 pub(crate) mod download;
 pub(crate) mod inspect;
+pub(crate) mod pool;
 pub(crate) mod session_store;
+#[cfg(not(target_os = "android"))]
+pub(crate) mod tdata;
 #[cfg(test)]
 mod tests;
 
@@ -132,7 +136,9 @@ async fn ensure_connected(
 
 pub(crate) async fn status(manager: &SharedManager) -> Result<MtprotoStatus, String> {
     let data_dir = manager.store.data_dir().to_path_buf();
-    let configured = session_store::load_api_config(&data_dir)?.is_some();
+    let resolved_cfg = session_store::load_api_config_with_source(&data_dir)?;
+    let config_source = resolved_cfg.as_ref().map_or("none", |(_, src)| *src);
+    let configured = resolved_cfg.is_some();
     let mut guard = SERVICE.lock().await;
     let needs_password = guard.pending.password_token.is_some();
     let password_hint = guard
@@ -144,6 +150,7 @@ pub(crate) async fn status(manager: &SharedManager) -> Result<MtprotoStatus, Str
     if !configured {
         return Ok(MtprotoStatus {
             configured: false,
+            config_source,
             authorized: false,
             user_display: None,
             needs_password: false,
@@ -153,6 +160,7 @@ pub(crate) async fn status(manager: &SharedManager) -> Result<MtprotoStatus, Str
     if !session_store::has_saved_session(&data_dir) && guard.conn.is_none() {
         return Ok(MtprotoStatus {
             configured: true,
+            config_source,
             authorized: false,
             user_display: None,
             needs_password,
@@ -164,6 +172,7 @@ pub(crate) async fn status(manager: &SharedManager) -> Result<MtprotoStatus, Str
     if !session.has_auth_key() {
         return Ok(MtprotoStatus {
             configured: true,
+            config_source,
             authorized: false,
             user_display: None,
             needs_password,
@@ -187,6 +196,7 @@ pub(crate) async fn status(manager: &SharedManager) -> Result<MtprotoStatus, Str
     };
     Ok(MtprotoStatus {
         configured: true,
+        config_source,
         authorized,
         user_display,
         needs_password,
@@ -267,6 +277,57 @@ pub(crate) async fn submit_password(
     .map_err(|_| "Telegram 两步验证超时，请重试".to_owned())?
 }
 
+#[cfg(not(target_os = "android"))]
+pub(crate) fn detect_tdata() -> tdata::TdataDetection {
+    tdata::detect_default_tdata()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) async fn import_tdata(
+    manager: &SharedManager,
+    custom_dir: Option<&str>,
+    passcode: &str,
+) -> Result<MtprotoStatus, String> {
+    let data_dir = manager.store.data_dir().to_path_buf();
+    let cfg = session_store::load_api_config(&data_dir)?.ok_or_else(|| {
+        "请先填写 Telegram API ID 与 API Hash（可在 my.telegram.org 免费申请），再导入本机 Telegram Desktop 会话".to_owned()
+    })?;
+    let imported = tdata::read_tdata_session(custom_dir, passcode)?;
+
+    // Reset any prior live connection before installing imported DC auth keys.
+    {
+        let mut guard = SERVICE.lock().await;
+        if let Some(old) = guard.conn.take() {
+            old.client.disconnect();
+            old.runner.abort();
+        }
+        guard.pending = PendingAuth::default();
+        guard.reviews.clear();
+        guard.review_order.clear();
+    }
+
+    let session = EncryptedSession::load_or_create(&data_dir)?;
+    session.import_dc_keys(imported.home_dc, &imported.dc_keys)?;
+
+    // Verify the imported session actually connects and is authorized; roll back cleanly if not.
+    let settings = manager.settings().await;
+    let verified = {
+        let mut guard = SERVICE.lock().await;
+        let (client, _, _) = ensure_connected(&mut guard, &data_dir, &settings).await?;
+        drop(guard);
+        let _ = cfg;
+        tokio::time::timeout(std::time::Duration::from_secs(12), client.is_authorized())
+            .await
+            .map_err(|_| "导入后连接 Telegram 服务器超时，请检查网络或代理设置".to_owned())?
+            .map_err(redact_invocation_error)?
+    };
+    if !verified {
+        let _ = logout(manager, false).await;
+        return Err("导入的 Telegram Desktop 会话已失效或被注销，请先确认 Telegram Desktop 处于已登录状态".into());
+    }
+    status(manager).await
+}
+
 pub(crate) async fn logout(manager: &SharedManager, clear_config: bool) -> Result<(), String> {
     let data_dir = manager.store.data_dir().to_path_buf();
     let mut guard = SERVICE.lock().await;
@@ -320,6 +381,7 @@ pub(crate) async fn inspect_url(
             filename: item.filename.clone(),
             mime: item.mime.clone(),
             bytes: item.bytes,
+            date: item.date.clone(),
         })
         .collect();
     let key = Uuid::new_v4().to_string();
@@ -342,6 +404,122 @@ pub(crate) async fn inspect_url(
     })
 }
 
+pub(crate) async fn list_dialogs(
+    manager: &SharedManager,
+) -> Result<Vec<batch::MtprotoDialogView>, String> {
+    let data_dir = manager.store.data_dir().to_path_buf();
+    let settings = manager.settings().await;
+    let client = {
+        let mut guard = SERVICE.lock().await;
+        let (c, _, _) = ensure_connected(&mut guard, &data_dir, &settings).await?;
+        c
+    };
+    let authorized = tokio::time::timeout(std::time::Duration::from_secs(10), client.is_authorized())
+        .await
+        .map_err(|_| "连接 Telegram 服务器超时，请检查网络或代理".to_owned())?
+        .map_err(redact_invocation_error)?;
+    if !authorized {
+        return Err("请先登录 Telegram MTProto 账号后再读取群组列表".into());
+    }
+    tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        batch::list_dialogs(&client),
+    )
+    .await
+    .map_err(|_| "读取 Telegram 群组/频道列表超时，请检查网络或代理".to_owned())?
+}
+
+pub(crate) async fn scan_chat(
+    manager: &SharedManager,
+    req: batch::MtprotoChatScanRequest,
+) -> Result<batch::MtprotoChatScanResult, String> {
+    let data_dir = manager.store.data_dir().to_path_buf();
+    let settings = manager.settings().await;
+    let (client, session, append_base) = {
+        let mut guard = SERVICE.lock().await;
+        let (c, s, _) = ensure_connected(&mut guard, &data_dir, &settings).await?;
+        let base = req
+            .append_key
+            .as_deref()
+            .and_then(|k| guard.reviews.get(k).map(|v| (k.to_owned(), v.len())));
+        (c, s, base)
+    };
+    let authorized = tokio::time::timeout(std::time::Duration::from_secs(10), client.is_authorized())
+        .await
+        .map_err(|_| "连接 Telegram 服务器超时，请检查网络或代理".to_owned())?
+        .map_err(redact_invocation_error)?;
+    if !authorized {
+        return Err("请先登录 Telegram MTProto 账号后再批量扫描群组或频道".into());
+    }
+    if let Some((_, existing_len)) = &append_base {
+        if *existing_len >= batch::MAX_BATCH_CACHE_ITEMS {
+            return Err(format!(
+                "单次群组扫描最多暂存 {} 个附件，请先下载已选文件或缩小日期范围",
+                batch::MAX_BATCH_CACHE_ITEMS
+            ));
+        }
+    }
+    let starting_id = append_base.as_ref().map_or(0, |(_, len)| *len);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        batch::scan_chat_history(&client, &session, &req, starting_id),
+    )
+    .await
+    .map_err(|_| "扫描 Telegram 群组历史超时，请缩小日期范围或稍后重试".to_owned())??;
+
+    let views: Vec<MtprotoAttachmentView> = result
+        .items
+        .iter()
+        .map(|item| MtprotoAttachmentView {
+            id: item.id,
+            message_id: item.message_id,
+            kind: item.kind,
+            filename: item.filename.clone(),
+            mime: item.mime.clone(),
+            bytes: item.bytes,
+            date: item.date.clone(),
+        })
+        .collect();
+
+    let key = {
+        let mut guard = SERVICE.lock().await;
+        if let Some((existing_key, _)) = append_base {
+            if let Some(pool) = guard.reviews.get_mut(&existing_key) {
+                let remaining_cap = batch::MAX_BATCH_CACHE_ITEMS.saturating_sub(pool.len());
+                pool.extend(result.items.into_iter().take(remaining_cap));
+                existing_key
+            } else {
+                let new_key = Uuid::new_v4().to_string();
+                guard.review_order.push(new_key.clone());
+                guard.reviews.insert(new_key.clone(), result.items);
+                new_key
+            }
+        } else {
+            let new_key = Uuid::new_v4().to_string();
+            while guard.review_order.len() >= MAX_REVIEWS {
+                if let Some(oldest) = guard.review_order.first().cloned() {
+                    guard.review_order.remove(0);
+                    guard.reviews.remove(&oldest);
+                }
+            }
+            guard.review_order.push(new_key.clone());
+            guard.reviews.insert(new_key.clone(), result.items);
+            new_key
+        }
+    };
+
+    Ok(batch::MtprotoChatScanResult {
+        key,
+        target: result.canonical_target,
+        title: result.title,
+        attachments: views,
+        next_before_id: result.next_before_id,
+        scanned_messages: result.scanned_messages,
+        skipped_protected: result.skipped_protected,
+        has_more: result.has_more,
+    })
+}
+
 pub(crate) async fn download_selected(
     manager: &SharedManager,
     key: &str,
@@ -358,9 +536,10 @@ pub(crate) async fn download_selected(
     }
     let data_dir = manager.store.data_dir().to_path_buf();
     let settings = manager.settings().await;
-    let (client, selected_items) = {
+    let proxy_url = mtproto_socks_proxy(&settings);
+    let (client, session, api_id, selected_items) = {
         let mut guard = SERVICE.lock().await;
-        let (c, _, _) = ensure_connected(&mut guard, &data_dir, &settings).await?;
+        let (c, s, cfg) = ensure_connected(&mut guard, &data_dir, &settings).await?;
         let pool = guard
             .reviews
             .get(key)
@@ -373,13 +552,16 @@ pub(crate) async fn download_selected(
                 .ok_or_else(|| "所选 Telegram 附件编号无效，请重新解析".to_owned())?;
             chosen.push(item.clone());
         }
-        (c, chosen)
+        (c, s, cfg.api_id, chosen)
     };
     let mut created = Vec::with_capacity(selected_items.len());
     for item in selected_items {
         let task = download::start_download_task(
             Arc::clone(manager),
             client.clone(),
+            Arc::clone(&session),
+            api_id,
+            proxy_url.clone(),
             item,
             custom_filename.clone(),
             connections,

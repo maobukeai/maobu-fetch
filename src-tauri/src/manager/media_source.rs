@@ -58,6 +58,16 @@ enum Site {
     Bilibili,
     YouTube,
     TikTok,
+    Twitter,
+}
+
+/// Returns true if `url` already points at a known direct media CDN host
+/// (e.g. `video.twimg.com`, `pbs.twimg.com`, `douyinvod.com`, `bilivideo.com`).
+pub(super) fn is_direct_media_cdn(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().and_then(cdn_site))
+        .is_some()
 }
 
 /// Original source URLs always win. Only a known media CDN can restore a specific
@@ -117,6 +127,11 @@ fn cdn_site(host: &str) -> Option<Site> {
         .any(|suffix| domain(host, suffix))
     {
         Some(Site::TikTok)
+    } else if ["video.twimg.com", "pbs.twimg.com"]
+        .iter()
+        .any(|suffix| domain(host, suffix))
+    {
+        Some(Site::Twitter)
     } else {
         None
     }
@@ -188,6 +203,24 @@ fn specific_page(input: &str, site: Site) -> bool {
         Site::YouTube if host == "youtu.be" => matches!(path.as_slice(), [id] if youtube_id(id)),
         Site::TikTok if ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].contains(&host) => {
             matches!(path.as_slice(), [user,"video"|"photo",id] if user.starts_with('@') && user.len()>1 && digits(id,10))
+        }
+        Site::Twitter
+            if [
+                "x.com",
+                "www.x.com",
+                "mobile.x.com",
+                "m.x.com",
+                "twitter.com",
+                "www.twitter.com",
+                "mobile.twitter.com",
+                "m.twitter.com",
+            ]
+            .contains(&host) =>
+        {
+            matches!(path.as_slice(), [_, "status" | "statuses", id] if digits(id, 1))
+                || matches!(path.as_slice(), [_, "status" | "statuses", id, "video" | "photo", n] if digits(id, 1) && digits(n, 1))
+                || matches!(path.as_slice(), ["i", "web", "status" | "statuses", id] if digits(id, 1))
+                || matches!(path.as_slice(), ["i", "web", "status" | "statuses", id, "video" | "photo", n] if digits(id, 1) && digits(n, 1))
         }
         _ => false,
     }

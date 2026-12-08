@@ -301,6 +301,37 @@ pub(crate) fn authorized_message_url(input: &str) -> Option<String> {
     Some(scan::original_link(&link))
 }
 
+/// Accepts either an exact authorized message URL OR a canonical channel/group home URL
+/// (`https://t.me/<username>`, `https://t.me/s/<username>`, `https://t.me/c/<channel_id>`)
+/// so Telegram Web K can open channels whose anonymous web preview (`t.me/s/`) is disabled.
+pub(crate) fn authorized_web_url(input: &str) -> Option<String> {
+    if let Some(msg) = authorized_message_url(input) {
+        return Some(msg);
+    }
+    if input.len() > 2048 {
+        return None;
+    }
+    let link = normalize_official_url(input)?;
+    let parts: Vec<&str> = link
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    match parts.as_slice() {
+        [user] | ["s", user] if username(user) => Some(format!("https://t.me/{user}")),
+        ["c", ch]
+            if ch
+                .parse::<i64>()
+                .ok()
+                .is_some_and(|v| v > 0) =>
+        {
+            Some(format!("https://t.me/c/{ch}"))
+        }
+        _ => None,
+    }
+}
+
 /// `client` must have automatic redirects disabled and no stored cookies or authorization.
 pub(crate) async fn inspect(client: &Client, input: &str) -> Result<Option<Value>, String> {
     if input.len() > 8192 {

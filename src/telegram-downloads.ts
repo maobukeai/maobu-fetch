@@ -55,6 +55,19 @@ function isTelegramUsername(value: string): boolean {
   return USERNAME_RE.test(value) && !RESERVED_RE.test(value);
 }
 
+function privateChatScopeUrl(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || !TELEGRAM_HOSTS.has(url.hostname) || url.username || url.password || url.port) {
+      return;
+    }
+    const parts = url.pathname.slice(1).replace(/\/$/, "").split("/");
+    if (parts.length === 2 && parts[0] === "c" && isChannelId(parts[1])) {
+      return `https://t.me/c/${parts[1]}`;
+    }
+  } catch { /* ignore */ }
+}
+
 /** Normalizes Telegram links (http->https, www, tg://, trailing punctuation, /s/topic, ?single). */
 export function normalizeTelegramUrl(raw: string): string {
   const cleaned = raw.trim().replace(TRAILING_PUNCTUATION, "");
@@ -157,6 +170,8 @@ export function telegramInput(lines: readonly string[]): TelegramInput | undefin
   if (links.length === 1) {
     const link = links[0];
     if (link?.kind === "authorized") return { kind: "authorized", url: link.url };
+    const privateChat = privateChatScopeUrl(normalized[0]);
+    if (privateChat) return { kind: "authorized", url: privateChat };
     const scope = telegramScopeUrl(normalized[0]);
     if (scope) return { kind: "history", url: scope };
   }

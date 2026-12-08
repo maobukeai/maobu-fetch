@@ -318,6 +318,15 @@ async fn dispatch_inner(command: &str, mut p: Value) -> Result<Value, String> {
         "tg_mtproto_inspect" => {
             serde_json::to_value(crate::telegram_mtproto::inspect_url(m, required(&p, "url")?).await?).map_err(|_| "序列化消息附件失败".into())
         }
+        "tg_mtproto_dialogs" => {
+            serde_json::to_value(crate::telegram_mtproto::list_dialogs(m).await?).map_err(|_| "序列化群组列表失败".into())
+        }
+        "tg_mtproto_scan_chat" => {
+            let req: crate::telegram_mtproto::batch::MtprotoChatScanRequest =
+                serde_json::from_value(p.clone()).map_err(|_| "群组扫描参数无效".to_owned())?;
+            serde_json::to_value(crate::telegram_mtproto::scan_chat(m, req).await?)
+                .map_err(|_| "序列化群组扫描结果失败".into())
+        }
         "tg_mtproto_download" => {
             let key = required(&p, "key")?;
             let ids: Vec<usize> = p["ids"]

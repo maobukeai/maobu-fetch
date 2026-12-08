@@ -129,15 +129,38 @@ export const api = {
   telegramWebStatus: (sessionId: string) => call<TelegramWebCaptureStatus>("telegram_web_status", { sessionId }),
   telegramWebAccept: (sessionId: string) => call<DownloadTask>("telegram_web_accept", { sessionId }),
   telegramWebClose: (sessionId: string) => call<void>("telegram_web_close", { sessionId }),
-  tgMtprotoStatus: () => call<{ configured: boolean; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_status"),
-  tgMtprotoConfigure: (apiId: number, apiHash: string) => call<{ configured: boolean; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_configure", { apiId, apiHash }),
+  telegramWebSetAutoSave: (sessionId: string, enabled: boolean) => call<boolean>("telegram_web_set_auto_save", { sessionId, enabled }),
+  tgMtprotoStatus: () => call<{ configured: boolean; config_source?: "user" | "builtin" | "none"; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_status"),
+  tgMtprotoConfigure: (apiId: number, apiHash: string) => call<{ configured: boolean; config_source?: "user" | "builtin" | "none"; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_configure", { apiId, apiHash }),
   tgMtprotoQrStart: () => call<{ state: string; qr_url?: string; expires?: number; user_display?: string; password_hint?: string }>("tg_mtproto_qr_start"),
   tgMtprotoQrPoll: () => call<{ state: string; qr_url?: string; expires?: number; user_display?: string; password_hint?: string }>("tg_mtproto_qr_poll"),
   tgMtprotoSendCode: (phone: string) => call<void>("tg_mtproto_send_code", { phone }),
   tgMtprotoSignIn: (code: string) => call<{ state: string; user_display?: string; password_hint?: string }>("tg_mtproto_sign_in", { code }),
   tgMtprotoPassword: (password: string) => call<{ state: string; user_display?: string }>("tg_mtproto_password", { password }),
+  tgMtprotoDetectTdata: () => call<{ found: boolean; default_path?: string }>("tg_mtproto_detect_tdata"),
+  tgMtprotoImportTdata: (dir?: string, passcode?: string) => call<{ configured: boolean; config_source?: "user" | "builtin" | "none"; authorized: boolean; user_display?: string; needs_password: boolean; password_hint?: string }>("tg_mtproto_import_tdata", { dir, passcode }),
   tgMtprotoLogout: (clearConfig = false) => call<void>("tg_mtproto_logout", { clearConfig }),
-  tgMtprotoInspect: (url: string) => call<{ key: string; url: string; title: string; attachments: Array<{ id: number; message_id: number; kind: string; filename: string; mime: string; bytes: number }> }>("tg_mtproto_inspect", { url }),
+  tgMtprotoInspect: (url: string) => call<{ key: string; url: string; title: string; attachments: Array<{ id: number; message_id: number; kind: string; filename: string; mime: string; bytes: number; date?: string }> }>("tg_mtproto_inspect", { url }),
+  tgMtprotoDialogs: () => call<Array<{ peer_id: number; peer_kind: string; title: string; username?: string; target: string; protected: boolean }>>("tg_mtproto_dialogs"),
+  tgMtprotoScanChat: (request: {
+    target: string;
+    limit?: number;
+    before_id?: number;
+    date_from?: string;
+    date_to?: string;
+    utc_offset_minutes?: number;
+    media_filter?: string;
+    append_key?: string;
+  }) => call<{
+    key: string;
+    target: string;
+    title: string;
+    attachments: Array<{ id: number; message_id: number; kind: string; filename: string; mime: string; bytes: number; date?: string }>;
+    next_before_id?: number;
+    scanned_messages: number;
+    skipped_protected: number;
+    has_more: boolean;
+  }>("tg_mtproto_scan_chat", { request }),
   tgMtprotoDownload: (key: string, ids: number[], options?: { filename?: string; connections?: number; perTaskSpeedLimit?: number }) =>
     call<DownloadTask[]>("tg_mtproto_download", { key, ids, filename: options?.filename, connections: options?.connections, perTaskSpeedLimit: options?.perTaskSpeedLimit }),
   subscribeTelegramWeb: (handler: (value: TelegramWebCaptureStatus) => void) =>

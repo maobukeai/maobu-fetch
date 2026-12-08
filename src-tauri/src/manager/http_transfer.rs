@@ -1,8 +1,10 @@
 use super::http_response::ResponsePlan;
 use futures_util::StreamExt;
-use std::{future::Future, path::Path};
+use std::{future::Future, path::Path, time::Duration};
 use tokio::{fs::OpenOptions, io::{AsyncWriteExt, BufWriter}};
 use tokio_util::sync::CancellationToken;
+
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) trait StreamObserver: Send {
     fn before_write(&mut self, bytes: u64) -> impl Future<Output = Result<(), String>> + Send;
@@ -26,7 +28,9 @@ pub(super) async fn receive_response<O: StreamObserver>(
             let chunk = tokio::select! {
                 biased;
                 _ = token.cancelled() => return Err("任务已暂停".to_string()),
-                next = stream.next() => next,
+                next = tokio::time::timeout(STREAM_IDLE_TIMEOUT, stream.next()) => {
+                    next.map_err(|_| "下载流连续 30 秒未收到数据，已保留分片供续传".to_string())?
+                }
             };
             let Some(chunk) = chunk else { break; };
             let chunk = chunk.map_err(super::friendly_body_error)?;

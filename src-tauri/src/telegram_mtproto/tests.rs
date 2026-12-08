@@ -1,4 +1,5 @@
 use super::{
+    batch::{parse_chat_target, parse_date_bounds, parse_media_filter, ChatTarget, MediaFilterKind},
     download::{effective_workers, plan_chunks, remaining_chunks, ResumeState, CHUNK_SIZE},
     inspect::{check_peer_noforwards, check_raw_message_noforwards, parse_target_link, TargetLink, PROTECTED_ERROR},
     mtproto_socks_proxy,
@@ -45,6 +46,76 @@ fn parses_public_private_topic_and_tg_scheme_links() {
     );
     assert!(parse_target_link("https://t.me/TelegramTips").is_err());
     assert!(parse_target_link("https://example.com/a/1").is_err());
+}
+
+#[test]
+fn parses_chat_targets_and_rejects_invites_for_batch_scan() {
+    assert_eq!(
+        parse_chat_target("@TelegramTips").unwrap(),
+        (
+            ChatTarget::Public {
+                username: "TelegramTips".into()
+            },
+            "https://t.me/TelegramTips".into()
+        )
+    );
+    assert_eq!(
+        parse_chat_target("https://t.me/s/tdlibchat/28688").unwrap(),
+        (
+            ChatTarget::Public {
+                username: "tdlibchat".into()
+            },
+            "https://t.me/tdlibchat".into()
+        )
+    );
+    assert_eq!(
+        parse_chat_target("https://t.me/c/123456789").unwrap(),
+        (
+            ChatTarget::PrivateChannel {
+                channel_id: 123456789
+            },
+            "https://t.me/c/123456789".into()
+        )
+    );
+    assert_eq!(
+        parse_chat_target("https://t.me/c/123456789/7/42").unwrap(),
+        (
+            ChatTarget::PrivateChannel {
+                channel_id: 123456789
+            },
+            "https://t.me/c/123456789".into()
+        )
+    );
+    assert_eq!(
+        parse_chat_target("tg://chat/987654").unwrap(),
+        (
+            ChatTarget::BasicChat { chat_id: 987654 },
+            "tg://chat/987654".into()
+        )
+    );
+    assert!(parse_chat_target("https://t.me/+secretInvite").is_err());
+    assert!(parse_chat_target("https://t.me/joinchat/abcdef").is_err());
+    assert!(parse_chat_target("https://example.com/chat").is_err());
+}
+
+#[test]
+fn validates_batch_date_bounds_and_media_filters() {
+    // 2026-06-01 00:00:00 UTC+8 == 2026-05-31 16:00:00 UTC
+    let (min_ts, max_ts) = parse_date_bounds(Some("2026-06-01"), Some("2026-06-01"), 480).unwrap();
+    assert_eq!(min_ts, Some(1780243200));
+    assert_eq!(max_ts, Some(1780243200 + 86399));
+    assert!(parse_date_bounds(Some("2026-06-05"), Some("2026-06-01"), 0).is_err());
+    assert!(parse_date_bounds(Some("2026-99-01"), None, 0).is_err());
+    assert!(parse_date_bounds(None, None, 9999).is_err());
+
+    assert_eq!(parse_media_filter(None).unwrap(), MediaFilterKind::All);
+    assert_eq!(parse_media_filter(Some("video")).unwrap(), MediaFilterKind::Video);
+    assert_eq!(parse_media_filter(Some("image")).unwrap(), MediaFilterKind::Image);
+    assert_eq!(parse_media_filter(Some("audio")).unwrap(), MediaFilterKind::Audio);
+    assert_eq!(parse_media_filter(Some("document")).unwrap(), MediaFilterKind::Document);
+    assert!(parse_media_filter(Some("exe")).is_err());
+    assert!(MediaFilterKind::Video.matches("video"));
+    assert!(!MediaFilterKind::Video.matches("image"));
 }
 
 #[test]
@@ -254,6 +325,136 @@ fn socks5_proxy_normalization_only_accepts_socks_and_preserves_auth() {
     );
     s.proxy_url = "http://127.0.0.1:7890".into();
     assert_eq!(mtproto_socks_proxy(&s), None);
+}
+
+#[test]
+fn multi_tcp_pool_lanes_and_adaptive_flood_gate_behave_deterministically() {
+    use super::pool::{lane_count_for_workers, AdaptiveFloodGate, FLOOD_RECOVERY_CHUNKS, MAX_MEDIA_LANES};
+
+    assert_eq!(lane_count_for_workers(0), 1);
+    assert_eq!(lane_count_for_workers(1), 1);
+    assert_eq!(lane_count_for_workers(2), 2);
+    assert_eq!(lane_count_for_workers(4), 4);
+    assert_eq!(lane_count_for_workers(8), MAX_MEDIA_LANES);
+
+    let gate = AdaptiveFloodGate::new(8);
+    assert_eq!(gate.allowed_workers(), 8);
+    gate.record_flood_wait(2);
+    assert_eq!(gate.allowed_workers(), 4);
+    gate.record_flood_wait(2);
+    assert_eq!(gate.allowed_workers(), 2);
+    gate.record_flood_wait(2);
+    assert_eq!(gate.allowed_workers(), 1);
+    gate.record_flood_wait(2);
+    assert_eq!(gate.allowed_workers(), 1);
+
+    for _ in 0..FLOOD_RECOVERY_CHUNKS {
+        gate.record_clean_chunk();
+    }
+    assert_eq!(gate.allowed_workers(), 2);
+    for _ in 0..(FLOOD_RECOVERY_CHUNKS * 10) {
+        gate.record_clean_chunk();
+    }
+    assert_eq!(gate.allowed_workers(), 8);
+}
+
+#[test]
+fn tdata_prefix_crypto_and_session_import_round_trip() {
+    use super::tdata::{
+        aes_256_ige_decrypt, create_local_key, file_key_prefix, read_tdata_session,
+        test_helpers::{aes_256_ige_encrypt, build_tdf, encrypt_local, qt_write_bytes},
+        verify_tdf_file,
+    };
+
+    // Official Telegram Desktop MD5("data") nibble-swapped prefix invariant:
+    assert_eq!(file_key_prefix("data"), "D877F783D5D3EF8C");
+
+    // AES-256-IGE round-trip across multiple 16-byte blocks:
+    let aes_key = [0x42u8; 32];
+    let aes_iv = [0x19u8; 32];
+    let plain = b"0123456789abcdefFEDCBA9876543210hello_maobu_ige!";
+    let cipher = aes_256_ige_encrypt(plain, &aes_key, &aes_iv);
+    assert_ne!(cipher.as_slice(), plain.as_slice());
+    let decrypted = aes_256_ige_decrypt(&cipher, &aes_key, &aes_iv).unwrap();
+    assert_eq!(decrypted.as_slice(), plain.as_slice());
+
+    // Build a complete synthetic tdata directory protected with a local passcode:
+    let dir = tempdir().unwrap();
+    let salt = [0x7Au8; 32];
+    let local_key = [0x33u8; 256];
+    let auth_key_dc5 = [0xABu8; 256];
+    let auth_key_dc2 = [0xCDu8; 256];
+    let passcode = "maobu-local-pass";
+
+    let passcode_key = create_local_key(passcode.as_bytes(), &salt);
+    let key_encrypted = encrypt_local(&local_key, &passcode_key);
+    let mut info_plain = Vec::new();
+    info_plain.extend_from_slice(&1i32.to_be_bytes());
+    info_plain.extend_from_slice(&0i32.to_be_bytes());
+    let info_encrypted = encrypt_local(&info_plain, &local_key);
+
+    let mut key_datas_payload = Vec::new();
+    qt_write_bytes(&mut key_datas_payload, &salt);
+    qt_write_bytes(&mut key_datas_payload, &key_encrypted);
+    qt_write_bytes(&mut key_datas_payload, &info_encrypted);
+    let key_datas_tdf = build_tdf(&key_datas_payload);
+    assert!(verify_tdf_file(&key_datas_tdf).is_ok());
+    std::fs::write(dir.path().join("key_datas"), &key_datas_tdf).unwrap();
+
+    // Tampered TDF checksum must fail verification:
+    let mut tampered = key_datas_tdf.clone();
+    tampered[10] ^= 0xFF;
+    assert!(verify_tdf_file(&tampered).is_err());
+
+    // Build modern 64-bit dbiMtpAuthorization (block_id = 75) for D877F783D5D3EF8Cs:
+    let mut mtp_serialized = Vec::new();
+    mtp_serialized.extend_from_slice(&(-1i32).to_be_bytes());
+    mtp_serialized.extend_from_slice(&(-1i32).to_be_bytes());
+    mtp_serialized.extend_from_slice(&9876543210u64.to_be_bytes());
+    mtp_serialized.extend_from_slice(&5i32.to_be_bytes()); // main_dc = 5
+    mtp_serialized.extend_from_slice(&2i32.to_be_bytes()); // keys_count = 2
+    mtp_serialized.extend_from_slice(&5i32.to_be_bytes());
+    mtp_serialized.extend_from_slice(&auth_key_dc5);
+    mtp_serialized.extend_from_slice(&2i32.to_be_bytes());
+    mtp_serialized.extend_from_slice(&auth_key_dc2);
+
+    let mut account_plain = Vec::new();
+    account_plain.extend_from_slice(&75u32.to_be_bytes());
+    qt_write_bytes(&mut account_plain, &mtp_serialized);
+    let account_encrypted = encrypt_local(&account_plain, &local_key);
+    let mut account_payload = Vec::new();
+    qt_write_bytes(&mut account_payload, &account_encrypted);
+    std::fs::write(
+        dir.path().join("D877F783D5D3EF8Cs"),
+        build_tdf(&account_payload),
+    )
+    .unwrap();
+
+    // Wrong / empty passcode must fail cleanly:
+    assert!(read_tdata_session(dir.path().to_str(), "").is_err());
+    assert!(read_tdata_session(dir.path().to_str(), "wrong").is_err());
+
+    // Correct passcode yields exact home_dc and both DC keys:
+    let imported = read_tdata_session(dir.path().to_str(), passcode).unwrap();
+    assert_eq!(imported.home_dc, 5);
+    assert_eq!(imported.dc_keys.len(), 2);
+    assert_eq!(imported.dc_keys[0], (5, auth_key_dc5));
+    assert_eq!(imported.dc_keys[1], (2, auth_key_dc2));
+
+    // Importing into EncryptedSession persists encrypted snapshot and exposes has_auth_key:
+    let app_data = tempdir().unwrap();
+    let session = EncryptedSession::load_or_create(app_data.path()).unwrap();
+    assert!(!session.has_auth_key());
+    session
+        .import_dc_keys(imported.home_dc, &imported.dc_keys)
+        .unwrap();
+    assert!(session.has_auth_key());
+    let reloaded = EncryptedSession::load_or_create(app_data.path()).unwrap();
+    assert!(reloaded.has_auth_key());
+    assert_eq!(
+        grammers_session::Session::home_dc_id(&*reloaded).unwrap(),
+        5
+    );
 }
 
 fn dummy_client() -> grammers_client::Client {

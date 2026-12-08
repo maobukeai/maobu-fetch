@@ -53,6 +53,7 @@ pub(super) async fn build(
     .data_directory(profile)
     .disable_drag_drop_handler()
     .devtools(false)
+    .initialization_script(super::batch::BATCH_OVERLAY_JS)
     .on_navigation(urls::navigation)
     .on_new_window(|_, _| NewWindowResponse::Deny)
     .on_download(move |view, event| on_download(view.app_handle(), &event_id, event))
@@ -70,6 +71,25 @@ pub(super) async fn build(
     window.show().map_err(|_| START_FAILED)?;
     window.set_focus().map_err(|_| START_FAILED)?;
     Ok(())
+}
+
+pub(super) fn notify_batch_step(
+    app: &AppHandle,
+    id: &str,
+    phase: &str,
+    filename: Option<&str>,
+) {
+    let Some(win) = app.get_webview_window(&label(id)) else {
+        return;
+    };
+    let payload = serde_json::json!({
+        "phase": phase,
+        "filename": filename,
+    });
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('maobu-tg-batch-step',{{detail:{payload}}}));"
+    );
+    let _ = win.eval(&script);
 }
 
 async fn isolate_webview(window: &WebviewWindow) -> Result<(), String> {

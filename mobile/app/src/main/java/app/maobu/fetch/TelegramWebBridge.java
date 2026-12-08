@@ -45,7 +45,7 @@ final class TelegramWebBridge {
         URI uri = parseUri(normalized);
         if (uri == null || uri.getRawPath() == null) return null;
         String path = uri.getRawPath();
-        if (path.startsWith("/s/") && TelegramPosts.isMessage(normalized)) {
+        if (path.startsWith("/s/")) {
             path = path.substring(2);
         }
         String query = uri.getRawQuery();
@@ -123,14 +123,17 @@ final class TelegramWebBridge {
                 + "  }"
                 + "  return btoa(parts.join(''));"
                 + "}"
-                + "function allowedUrl(u){"
-                + "  if(!u||typeof u!=='string')return false;"
-                + "  if(u.indexOf('blob:https://web.telegram.org/')===0)return true;"
-                + "  if(u.indexOf('https://web.telegram.org/k/d/')===0)return true;"
-                + "  if(u.indexOf('https://web.telegram.org/k/stream/')===0)return true;"
-                + "  if(u.indexOf('https://web.telegram.org/a/progressive/')===0||u.indexOf('https://web.telegram.org/a/download/')===0)return true;"
-                + "  if(u.indexOf('/k/d/')===0||u.indexOf('/k/stream/')===0||u.indexOf('k/d/')===0||u.indexOf('/a/progressive/')===0||u.indexOf('/a/download/')===0)return true;"
-                + "  return false;"
+                + "function resolveAllowed(u){"
+                + "  if(!u||typeof u!=='string')return '';"
+                + "  var abs=u;"
+                + "  if(u.indexOf('blob:')!==0){"
+                + "    try{abs=new URL(u,location.href).href;}catch(e){return '';}"
+                + "  }"
+                + "  if(abs.indexOf('blob:https://web.telegram.org/')===0)return abs;"
+                + "  if(abs.indexOf('https://web.telegram.org/k/d/')===0)return abs;"
+                + "  if(abs.indexOf('https://web.telegram.org/k/stream/')===0)return abs;"
+                + "  if(abs.indexOf('https://web.telegram.org/a/progressive/')===0||abs.indexOf('https://web.telegram.org/a/download/')===0)return abs;"
+                + "  return '';"
                 + "}"
                 + "function parseName(cd,fallback){"
                 + "  if(cd){"
@@ -142,8 +145,8 @@ final class TelegramWebBridge {
                 + "  return fallback||'telegram-attachment';"
                 + "}"
                 + "window.__maobuCaptureDownload=function(url,suggested){"
-                + "  if(!window.MaobuTgWeb||!allowedUrl(url))return false;"
-                + "  var abs=url.indexOf('http')===0||url.indexOf('blob:')===0?url:new URL(url,location.href).href;"
+                + "  var abs=resolveAllowed(url);"
+                + "  if(!window.MaobuTgWeb||!abs)return false;"
                 + "  var id='tg_'+(++seq)+'_'+Date.now();"
                 + "  fetch(abs,{credentials:'include'}).then(function(res){"
                 + "    if(!res.ok)throw new Error('HTTP '+res.status);"
@@ -194,11 +197,53 @@ final class TelegramWebBridge {
                 + "HTMLAnchorElement.prototype.click=function(){"
                 + "  try{"
                 + "    var href=this.getAttribute('href')||this.href||'';"
-                + "    if((this.hasAttribute('download')||allowedUrl(href))&&allowedUrl(href)){"
-                + "      if(window.__maobuCaptureDownload(href,this.getAttribute('download')||''))return;"
+                + "    var resolved=resolveAllowed(href);"
+                + "    if(resolved&&(this.hasAttribute('download')||resolved.indexOf('/k/d/')>0||resolved.indexOf('/a/download/')>0)){"
+                + "      if(window.__maobuCaptureDownload(resolved,this.getAttribute('download')||''))return;"
                 + "    }"
                 + "  }catch(e){}"
                 + "  return origClick.apply(this,arguments);"
+                + "};"
+                + "document.addEventListener('click',function(ev){"
+                + "  try{"
+                + "    var a=ev.target&&ev.target.closest?ev.target.closest('a'):null;"
+                + "    if(!a)return;"
+                + "    var href=a.getAttribute('href')||a.href||'';"
+                + "    var resolved=resolveAllowed(href);"
+                + "    if(resolved&&(a.hasAttribute('download')||resolved.indexOf('/k/d/')>0||resolved.indexOf('/a/download/')>0)){"
+                + "      if(window.__maobuCaptureDownload(resolved,a.getAttribute('download')||'')){"
+                + "        ev.preventDefault();ev.stopImmediatePropagation();"
+                + "      }"
+                + "    }"
+                + "  }catch(e){}"
+                + "},true);"
+                + "var iframeSrcDesc=Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype,'src');"
+                + "if(iframeSrcDesc&&iframeSrcDesc.set){"
+                + "  Object.defineProperty(HTMLIFrameElement.prototype,'src',{"
+                + "    configurable:true,"
+                + "    get:iframeSrcDesc.get,"
+                + "    set:function(v){"
+                + "      try{"
+                + "        var resolved=resolveAllowed(String(v||''));"
+                + "        if(resolved&&(resolved.indexOf('/k/d/')>0||resolved.indexOf('/a/download/')>0)){"
+                + "          if(window.__maobuCaptureDownload(resolved,''))return;"
+                + "        }"
+                + "      }catch(e){}"
+                + "      return iframeSrcDesc.set.call(this,v);"
+                + "    }"
+                + "  });"
+                + "}"
+                + "var origSetAttr=Element.prototype.setAttribute;"
+                + "Element.prototype.setAttribute=function(name,val){"
+                + "  try{"
+                + "    if(this.tagName==='IFRAME'&&String(name).toLowerCase()==='src'){"
+                + "      var resolved=resolveAllowed(String(val||''));"
+                + "      if(resolved&&(resolved.indexOf('/k/d/')>0||resolved.indexOf('/a/download/')>0)){"
+                + "        if(window.__maobuCaptureDownload(resolved,''))return;"
+                + "      }"
+                + "    }"
+                + "  }catch(e){}"
+                + "  return origSetAttr.apply(this,arguments);"
                 + "};"
                 + "})();";
     }
@@ -247,6 +292,7 @@ final class TelegramWebBridge {
 
         @JavascriptInterface
         public boolean begin(String suppliedToken, String transferId, String filename, long expectedSize) {
+            android.util.Log.i("MaobuTgWeb", "begin transferId=" + (transferId != null) + " expected=" + expectedSize);
             if (!token.equals(suppliedToken) || closed || transferId == null || transferId.isEmpty()) return false;
             synchronized (lock) {
                 if (activeId != null) return false;
@@ -399,6 +445,7 @@ final class TelegramWebBridge {
 
         @JavascriptInterface
         public void fail(String suppliedToken, String transferId, String reason) {
+            android.util.Log.w("MaobuTgWeb", "fail reason=" + (reason == null ? "" : reason.replaceAll("[\\r\\n]", " ")));
             if (!token.equals(suppliedToken) || closed) return;
             submit(() -> {
                 boolean cancelled;

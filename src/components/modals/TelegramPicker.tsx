@@ -29,6 +29,7 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
   const [savedCount, setSavedCount] = useState(0);
   const [saveError, setSaveError] = useState<string>();
   const [lastAuthUrl, setLastAuthUrl] = useState<string>();
+  const [autoSave, setAutoSave] = useState(true);
 
   useEffect(() => {
     setKindFilter("all");
@@ -38,8 +39,10 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
     if (!capture) {
       setSavedCount(0);
       setSaveError(undefined);
+    } else if (capture.phase === "saved") {
+      setSavedCount(count => count + 1);
     }
-  }, [capture?.session_id]);
+  }, [capture?.session_id, capture?.phase, capture?.filename]);
 
   function openAuthorized(url: string) {
     setLastAuthUrl(url);
@@ -52,7 +55,6 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
     setSaveError(undefined);
     try {
       await api.telegramWebAccept(capture.session_id);
-      setSavedCount(count => count + 1);
     } catch (reason) {
       setSaveError(String(reason).replace(/^Error:\s*/, ""));
     } finally {
@@ -70,8 +72,8 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
           : capture.phase === "saving"
             ? `正在保存「${capture.filename || "附件"}」到下载目录…`
             : capture.phase === "saved"
-              ? `已保存「${capture.filename || "附件"}」到下载列表${savedCount > 1 ? `（本次共 ${savedCount} 个）` : ""}，可在窗口继续点击下一个附件下载。`
-              : "请在 Telegram 官方窗口登录，打开目标消息并点击下载按钮。"
+              ? `已保存「${capture.filename || "附件"}」到下载列表${savedCount > 1 ? `（本次共 ${savedCount} 个）` : ""}，可在窗口右上角「猫步批量 → 扫描本页媒体」自动排队导入。`
+              : "请在 Telegram 官方窗口登录进入频道；点右上角「扫描本页媒体」可批量勾选自动排队下载，也可直接点消息下载按钮。"
     );
     return <section className="telegram-picker media-result-card" aria-label="Telegram 授权下载">
       <div className="telegram-capture-status">
@@ -79,6 +81,19 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
         {saveError && <small className="telegram-inline-error" role="alert">{saveError}</small>}
       </div>
       <div className="telegram-toolbar">
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={autoSave}
+            disabled={busy}
+            onChange={e => {
+              const next = e.target.checked;
+              setAutoSave(next);
+              void api.telegramWebSetAutoSave(capture.session_id, next).catch(() => {});
+            }}
+          />
+          <span>批量自动保存</span>
+        </label>
         {capture.phase === "ready" && (
           <button type="button" className="input-button compact" disabled={busy || savingContinue} onClick={() => void saveAndContinue()}>
             <Check size={12} />{savingContinue ? "保存中…" : "保存并继续"}
@@ -126,6 +141,14 @@ export function TelegramPicker({ input, state, busy, open, authorize, capture, d
           <button type="button" className="input-button compact" disabled={busy} onClick={() => state.applyDatePreset(7)}>近 7 天</button>
           <button type="button" className="input-button compact" disabled={busy} onClick={() => state.applyDatePreset(30)}>近 30 天</button>
         </div>
+        <button
+          type="button"
+          className="input-button compact"
+          disabled={busy}
+          onClick={() => openAuthorized(input.url.replace(/^https:\/\/t\.me\/s\//i, "https://t.me/"))}
+        >
+          网页授权下载
+        </button>
         <button type="button" className="input-button compact" disabled={busy} onClick={() => open(input.url)}>
           <ExternalLink size={12} />打开 Telegram
         </button>

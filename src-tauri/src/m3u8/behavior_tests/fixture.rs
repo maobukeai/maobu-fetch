@@ -20,6 +20,7 @@ pub struct Reply {
     pub body: Vec<u8>,
     pub headers: Vec<(String, String)>,
     pub include_length: bool,
+    pub declared_length: Option<usize>,
     pub header_delay: Duration,
     pub body_delay: Duration,
 }
@@ -30,6 +31,7 @@ impl Reply {
             body: body.as_ref().to_vec(),
             headers: vec![],
             include_length: true,
+            declared_length: None,
             header_delay: Duration::ZERO,
             body_delay: Duration::ZERO,
         }
@@ -92,7 +94,8 @@ impl Fixture {
                     let mut header =
                         format!("HTTP/1.1 {} Test\r\nConnection: close\r\n", reply.status);
                     if reply.include_length {
-                        header.push_str(&format!("Content-Length: {}\r\n", reply.body.len()));
+                        let content_len = reply.declared_length.unwrap_or(reply.body.len());
+                        header.push_str(&format!("Content-Length: {}\r\n", content_len));
                     }
                     for (key, value) in reply.headers {
                         header.push_str(&format!("{key}: {value}\r\n"));

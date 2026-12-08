@@ -193,3 +193,44 @@ async fn merge_rechecks_hash_and_refuses_same_length_corruption() {
     assert!(!path.exists());
     assert_eq!(read_output(&part).await, b"DAMAGED");
 }
+
+#[tokio::test]
+async fn truncated_segment_body_retries_automatically_and_completes() {
+    use std::sync::atomic::AtomicUsize;
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let fixture = Fixture::start(move |request| {
+        if request.path == "/list.m3u8" {
+            return Reply::ok(vod(&["seg0", "seg1"]));
+        }
+        if request.path == "/seg1" {
+            let n = counter.fetch_add(1, Ordering::Relaxed);
+            if n == 0 {
+                // 模拟海外 CDN / 代理中途断流：声明 10 字节但仅发送 4 字节后关闭连接
+                let mut reply = Reply::ok(b"PART");
+                reply.declared_length = Some(10);
+                return reply;
+            }
+            if n == 1 {
+                // 模拟无 Content-Length 的空响应（触发“M3U8 校验失败：响应长度不完整或为空”）
+                let mut reply = Reply::ok(b"");
+                reply.include_length = false;
+                return reply;
+            }
+            return Reply::etag(b"0123456789", "\"seg1\"");
+        }
+        Reply::etag(b"HEAD", "\"seg0\"")
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = output(&dir);
+    let mut opts = options(&fixture.url, CancellationToken::new());
+    opts.http.retries = 3;
+    download(&opts, &path)
+        .await
+        .unwrap();
+    assert_eq!(read_output(&path).await, b"HEAD0123456789");
+    assert_eq!(fixture.count("GET", "/seg1"), 3);
+}

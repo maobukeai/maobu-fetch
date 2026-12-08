@@ -37,8 +37,8 @@ impl DownloadManager {
         message_url: &str,
         size: u64,
     ) -> Result<DownloadTask, String> {
-        let url = crate::media_platforms::telegram::authorized_message_url(message_url)
-            .ok_or("请重新打开原 Telegram 消息")?;
+        let url = crate::media_platforms::telegram::authorized_web_url(message_url)
+            .ok_or("请重新打开原 Telegram 消息或频道")?;
         self.import_received_telegram_file(staged_name, filename, url, size)
             .await
     }

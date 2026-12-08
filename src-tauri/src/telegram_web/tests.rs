@@ -36,6 +36,20 @@ fn accepts_the_exact_sample_or_private_message_and_drops_unrelated_parameters() 
     ] {
         assert!(message_link(invalid).is_err(), "{invalid}");
     }
+    assert_eq!(
+        target_link("https://t.me/dazhuzaiTRJ").unwrap().as_str(),
+        "https://t.me/dazhuzaiTRJ"
+    );
+    assert_eq!(
+        target_link("https://t.me/s/dazhuzaiTRJ").unwrap().as_str(),
+        "https://t.me/dazhuzaiTRJ"
+    );
+    assert_eq!(
+        target_link("https://t.me/c/123456").unwrap().as_str(),
+        "https://t.me/c/123456"
+    );
+    assert!(target_link("https://t.me/+secret-invite").is_err());
+    assert!(target_link("https://t.me/login").is_err());
 }
 
 #[test]

@@ -6,6 +6,7 @@ use tauri::{webview::DownloadEvent, AppHandle, Emitter, Manager};
 use url::Url;
 use uuid::Uuid;
 
+mod batch;
 mod urls;
 mod window;
 
@@ -40,12 +41,14 @@ enum Phase {
 
 struct Session {
     app: AppHandle,
+    manager: SharedManager,
     status: CaptureStatus,
     message_url: Url,
     inbox: PathBuf,
     stage: PathBuf,
     request: Option<Url>,
     recoverable: bool,
+    auto_save: bool,
 }
 
 impl Session {
@@ -64,8 +67,22 @@ fn notify(app: &AppHandle, status: CaptureStatus) {
     let _ = app.emit_to("main", EVENT, &status);
 }
 
+#[allow(dead_code)]
 fn message_link(raw: &str) -> Result<Url, String> {
     let clean = crate::media_platforms::telegram::authorized_message_url(raw).ok_or(INVALID)?;
+    let mut clean = Url::parse(&clean).map_err(|_| INVALID)?;
+    clean.set_host(Some("t.me")).map_err(|_| INVALID)?;
+    if let Some(message) = clean.path().strip_prefix("/s") {
+        if message.starts_with('/') {
+            let message = message.to_owned();
+            clean.set_path(&message);
+        }
+    }
+    Ok(clean)
+}
+
+fn target_link(raw: &str) -> Result<Url, String> {
+    let clean = crate::media_platforms::telegram::authorized_web_url(raw).ok_or(INVALID)?;
     let mut clean = Url::parse(&clean).map_err(|_| INVALID)?;
     clean.set_host(Some("t.me")).map_err(|_| INVALID)?;
     if let Some(message) = clean.path().strip_prefix("/s") {
@@ -82,7 +99,7 @@ pub(crate) async fn open(
     manager: &SharedManager,
     input: &str,
 ) -> Result<String, String> {
-    let message = message_link(input)?;
+    let message = target_link(input)?;
     let link = urls::web_link(&message)?;
     let inbox = manager.telegram_inbox().await?;
     let profile = window::profile_directory(app).await?;
@@ -101,6 +118,7 @@ pub(crate) async fn open(
         }
         *active = Some(Session {
             app: app.clone(),
+            manager: manager.clone(),
             status: CaptureStatus {
                 session_id: id.clone(),
                 phase: Phase::Waiting,
@@ -113,6 +131,7 @@ pub(crate) async fn open(
             inbox,
             request: None,
             recoverable: false,
+            auto_save: true,
         });
     }
     if let Some(previous) = stale {
@@ -176,6 +195,8 @@ fn handle_event(app: &AppHandle, id: &str, event: DownloadEvent<'_>) -> bool {
     };
     let mut watch_stage: Option<PathBuf> = None;
     let mut cleanup_stage: Option<PathBuf> = None;
+    let mut auto_accept: Option<(AppHandle, SharedManager, String)> = None;
+    let mut batch_notify: Option<(&'static str, Option<String>)> = None;
     let (accepted, updated) = match event {
         DownloadEvent::Requested { url, destination } => {
             if !urls::download(&url) {
@@ -204,11 +225,12 @@ fn handle_event(app: &AppHandle, id: &str, event: DownloadEvent<'_>) -> bool {
                     .map(crate::manager::safe_name)
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| "telegram-attachment".into());
-                session.status.filename = Some(filename);
+                session.status.filename = Some(filename.clone());
                 session.status.size = None;
                 session.request = Some(url);
                 *destination = session.stage.clone();
                 watch_stage = Some(session.stage.clone());
+                batch_notify = Some(("downloading", Some(filename)));
                 (true, Some(session.update(Phase::Downloading, None)))
             } else {
                 (false, None)
@@ -224,9 +246,17 @@ fn handle_event(app: &AppHandle, id: &str, event: DownloadEvent<'_>) -> bool {
                 .and_then(|path| window::completed_size(&session.stage, path));
             session.status.size = size;
             if size.is_some() {
+                if session.auto_save {
+                    auto_accept = Some((
+                        session.app.clone(),
+                        session.manager.clone(),
+                        id.to_owned(),
+                    ));
+                }
                 (true, Some(session.update(Phase::Ready, None)))
             } else {
                 cleanup_stage = Some(session.stage.clone());
+                batch_notify = Some(("failed", session.status.filename.clone()));
                 let status = session.update(
                     Phase::Failed,
                     Some("Telegram 网页下载未完成，可直接在授权窗口重新点击下载"),
@@ -243,8 +273,16 @@ fn handle_event(app: &AppHandle, id: &str, event: DownloadEvent<'_>) -> bool {
     if let Some(stage) = watch_stage {
         spawn_progress_watcher(app.clone(), id.to_owned(), stage);
     }
+    if let Some((phase, fname)) = batch_notify {
+        window::notify_batch_step(app, id, phase, fname.as_deref());
+    }
     if let Some(status) = updated {
         notify(app, status);
+    }
+    if let Some((_app_handle, manager, session_id)) = auto_accept {
+        tauri::async_runtime::spawn(async move {
+            let _ = accept(&manager, &session_id).await;
+        });
     }
     accepted
 }
@@ -335,7 +373,23 @@ pub(crate) async fn accept(manager: &SharedManager, id: &str) -> Result<Download
     if let Some(status) = next {
         notify(&app_handle, status);
     }
+    window::notify_batch_step(
+        &app_handle,
+        id,
+        if result.is_ok() { "saved" } else { "failed" },
+        Some(&filename),
+    );
     result
+}
+
+pub(crate) fn set_auto_save(id: &str, enabled: bool) -> Result<bool, String> {
+    let mut active = SESSION.lock().map_err(|_| UNAVAILABLE)?;
+    let session = active
+        .as_mut()
+        .filter(|session| session.status.session_id == id)
+        .ok_or(UNAVAILABLE)?;
+    session.auto_save = enabled;
+    Ok(session.auto_save)
 }
 
 pub(crate) fn close(app: &AppHandle, id: &str) -> Result<(), String> {

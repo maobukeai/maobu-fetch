@@ -233,7 +233,7 @@ pub(super) async fn list(client: &Client, input: &Value) -> Result<Value, String
             match get_html(client, &page, HTML_LIMIT).await {
                 Ok(html) => html,
                 Err(reason) if reason == ACCESS => return Err(
-                    "Telegram 网页未开放这个群组或频道的历史消息。请在 Telegram 官方客户端查看。"
+                    "Telegram 未开放这个群组或频道的匿名公开历史消息。请点击「网页授权下载」或展开「MTProto 原生多连接直连」登录后扫描。"
                         .into(),
                 ),
                 Err(reason) => {
@@ -247,7 +247,7 @@ pub(super) async fn list(client: &Client, input: &Value) -> Result<Value, String
         if matches.is_empty() {
             if found.is_empty() && !html.contains("tgme_channel_history") {
                 return Err(
-                    "Telegram 网页未开放这个群组或频道的历史消息。请在 Telegram 官方客户端查看。"
+                    "Telegram 未开放这个群组或频道的匿名公开历史消息。请点击「网页授权下载」或展开「MTProto 原生多连接直连」登录后扫描。"
                         .into(),
                 );
             }

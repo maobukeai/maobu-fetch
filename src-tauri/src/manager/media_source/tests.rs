@@ -94,8 +94,50 @@ fn known_cdn_can_restore_a_specific_page_from_the_matching_platform() {
             "https://v.tiktokv.com/file",
             "https://www.tiktok.com/@sample/video/7408129200156101907",
         ),
+        (
+            "https://video.twimg.com/ext_tw_video/1900123456789012345/pu/vid/avc1/1280x720/clip.mp4?tag=12",
+            "https://x.com/sample_user/status/1900123456789012345",
+        ),
+        (
+            "https://pbs.twimg.com/tweet_video/GsampleClip.mp4",
+            "https://twitter.com/i/status/1900123456789012345",
+        ),
     ] {
         assert_eq!(probe_source(cdn, None, &headers(page)), page);
+    }
+}
+
+#[test]
+fn twitter_cdn_detection_and_page_validation_reject_spoofed_or_non_status_urls() {
+    assert!(is_direct_media_cdn(
+        "https://video.twimg.com/ext_tw_video/1900123456789012345/pu/vid/1280x720/clip.mp4"
+    ));
+    assert!(is_direct_media_cdn(
+        "https://pbs.twimg.com/media/Gsample.jpg"
+    ));
+    assert!(!is_direct_media_cdn(
+        "https://x.com/sample_user/status/1900123456789012345"
+    ));
+    assert!(!is_direct_media_cdn(
+        "https://video.twimg.com.evil.example/clip.mp4"
+    ));
+    assert!(!is_direct_media_cdn(
+        "https://evil.example/video.twimg.com/clip.mp4"
+    ));
+
+    let cdn = "https://video.twimg.com/ext_tw_video/1900123456789012345/pu/vid/clip.mp4";
+    for invalid_page in [
+        "https://x.com/",
+        "https://x.com/home",
+        "https://x.com/sample_user/likes",
+        "https://x.com/sample_user/status/not-a-number",
+        "http://x.com/sample_user/status/1900123456789012345",
+        "https://x.com.evil.example/sample_user/status/1900123456789012345",
+        "https://user@x.com/sample_user/status/1900123456789012345",
+        "https://www.youtube.com/watch?v=YE7VzlLtp-4",
+    ] {
+        assert_eq!(probe_source(cdn, Some(invalid_page), &HashMap::new()), cdn);
+        assert_eq!(probe_source(cdn, None, &headers(invalid_page)), cdn);
     }
 }
 

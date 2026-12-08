@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { ArrowDownToLine, Copy, KeyRound, LogOut, QrCode, ShieldCheck, Zap } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Copy, KeyRound, QrCode, ShieldCheck, Zap } from "lucide-react";
+import { encodeQrMatrix, qrToSvgPath } from "../../src/components/modals/lan-drop-qr";
 import { call } from "./bridge";
-import { bytes } from "./model";
+import { TelegramMtprotoBatchSection } from "./TelegramMtprotoBatchSection";
 
 interface MtprotoStatus {
   configured: boolean;
+  config_source?: "user" | "builtin" | "none";
   authorized: boolean;
   user_display?: string;
   needs_password: boolean;
@@ -17,22 +19,6 @@ interface QrState {
   expires?: number;
   user_display?: string;
   password_hint?: string;
-}
-
-interface MtprotoAttachment {
-  id: number;
-  message_id: number;
-  kind: "video" | "image" | "audio" | "document";
-  filename: string;
-  mime: string;
-  bytes: number;
-}
-
-interface MtprotoInspect {
-  key: string;
-  url: string;
-  title: string;
-  attachments: MtprotoAttachment[];
 }
 
 export function TelegramMtprotoPanel({
@@ -62,10 +48,49 @@ export function TelegramMtprotoPanel({
   const [password, setPassword] = useState("");
   const [passwordHint, setPasswordHint] = useState("");
   const [needsPassword, setNeedsPassword] = useState(false);
-  const [connections, setConnections] = useState(4);
-  const [inspected, setInspected] = useState<MtprotoInspect | null>(null);
-  const [selected, setSelected] = useState<number[]>([]);
   const [info, setInfo] = useState("");
+
+  const qrSvg = useMemo(() => {
+    if (!qrUrl) return null;
+    try {
+      return qrToSvgPath(encodeQrMatrix(qrUrl), 4);
+    } catch {
+      return null;
+    }
+  }, [qrUrl]);
+
+  useEffect(() => {
+    if (!open || !qrUrl || status?.authorized || needsPassword) return;
+    let alive = true;
+    let polling = false;
+    const timer = window.setInterval(() => {
+      if (!alive || polling) return;
+      polling = true;
+      void call<QrState>("tg_mtproto_qr_poll")
+        .then(async res => {
+          if (!alive) return;
+          if (res.state === "authorized") {
+            setQrUrl("");
+            setNeedsPassword(false);
+            await refreshStatus();
+            setInfo("MTProto 授权登录成功，已启用独立多 TCP 连接池加速");
+          } else if (res.state === "password_required") {
+            setQrUrl("");
+            setNeedsPassword(true);
+            setPasswordHint(res.password_hint || "");
+            setInfo("账号已开启两步验证，请输入云密码");
+          } else if (res.qr_url && res.qr_url !== qrUrl) {
+            setQrUrl(res.qr_url);
+          }
+        })
+        .catch(() => {})
+        .finally(() => { polling = false; });
+    }, 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, qrUrl, status?.authorized, needsPassword]);
 
   useEffect(() => {
     let alive = true;
@@ -165,39 +190,12 @@ export function TelegramMtprotoPanel({
 
   async function doLogout(clearConfig = false) {
     await call("tg_mtproto_logout", { clear_config: clearConfig });
-    setInspected(null);
-    setSelected([]);
     setQrUrl("");
     setCodeSent(false);
     setNeedsPassword(false);
     setPassword("");
     await refreshStatus();
     setInfo(clearConfig ? "已清除 API 配置与本地会话" : "已退出并清除本地加密会话");
-  }
-
-  async function inspectNow() {
-    const res = await call<MtprotoInspect>("tg_mtproto_inspect", { url: targetUrl });
-    setInspected(res);
-    setSelected(res.attachments.map(a => a.id));
-    setInfo("");
-  }
-
-  async function startDownload() {
-    if (!inspected || !selected.length) return;
-    const extra = downloadOptions ? downloadOptions() : {};
-    const payload: Record<string, unknown> = {
-      key: inspected.key,
-      ids: selected,
-      connections,
-    };
-    if (typeof extra.filename === "string" && extra.filename.trim()) {
-      payload.filename = extra.filename.trim();
-    }
-    if (typeof extra.per_task_speed_limit === "number" && extra.per_task_speed_limit > 0) {
-      payload.per_task_speed_limit = extra.per_task_speed_limit;
-    }
-    const tasks = await call<unknown[]>("tg_mtproto_download", payload);
-    added(Array.isArray(tasks) ? tasks.length : selected.length);
   }
 
   const authorized = !!status?.authorized;
@@ -233,7 +231,7 @@ export function TelegramMtprotoPanel({
           ) : !status.configured ? (
             <>
               <small style={{ opacity: 0.78, lineHeight: 1.45 }}>
-                纯 Rust 原生 MTProto（多 DC 并发 512KB 分块、断点续传、支持 2GB+ 大文件与私有群）。密钥经系统 Keystore 加密，绝不明文保存。请先在 my.telegram.org 申请个人 API ID 与 API Hash：
+                纯 Rust 原生 MTProto（独立多 TCP 连接池并发 512KB 分块、过期引用自动续期、断点续传、支持 2GB+ 大文件与私有群）。密钥经系统 Keystore 加密，绝不明文保存。请先在 my.telegram.org 申请个人 API ID 与 API Hash：
               </small>
               <input
                 type="number"
@@ -296,11 +294,13 @@ export function TelegramMtprotoPanel({
                     </button>
                     <button type="button" className={"miniBtn" + (loginMode === "qr" ? " primary" : "")} disabled={busy} onClick={() => setLoginMode("qr")}>
                       <QrCode size={12} aria-hidden="true" />
-                      登录令牌
+                      扫码 / 授权链接
                     </button>
-                    <button type="button" className="miniBtn" disabled={busy} onClick={() => void work(() => doLogout(true))}>
-                      重设 API 配置
-                    </button>
+                    {status.config_source !== "builtin" && (
+                      <button type="button" className="miniBtn" disabled={busy} onClick={() => void work(() => doLogout(true))}>
+                        重设 API 配置
+                      </button>
+                    )}
                   </div>
 
                   {loginMode === "phone" ? (
@@ -335,24 +335,44 @@ export function TelegramMtprotoPanel({
                     <>
                       <button type="button" className="primary full" disabled={busy} onClick={() => void work(startOrPollQr)}>
                         <QrCode size={14} aria-hidden="true" />
-                        {qrUrl ? "检查授权登录状态" : "生成 tg://login 授权链接"}
+                        {qrUrl ? "刷新二维码 / 检查状态" : "生成离线登录二维码"}
                       </button>
                       {qrUrl && (
-                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                          <code style={{ flex: 1, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {qrUrl}
-                          </code>
-                          <button
-                            type="button"
-                            className="miniBtn"
-                            onClick={() => void call("copy_text", { label: "Telegram Login", text: qrUrl })
-                              .then(() => setInfo("已复制 tg://login 登录链接"))
-                              .catch(() => setInfo("复制失败，请长按上方链接手动复制"))}
-                          >
-                            <Copy size={12} aria-hidden="true" />
-                            复制
-                          </button>
-                        </div>
+                        <>
+                          {qrSvg && (
+                            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: 10, borderRadius: 10, background: "rgba(255,255,255,0.04)", border: "1px solid var(--border)" }}>
+                              <svg
+                                width={156}
+                                height={156}
+                                viewBox={`0 0 ${qrSvg.viewBox} ${qrSvg.viewBox}`}
+                                role="img"
+                                aria-label="Telegram 登录二维码"
+                                style={{ borderRadius: 6 }}
+                              >
+                                <rect width={qrSvg.viewBox} height={qrSvg.viewBox} fill="#ffffff" />
+                                <path d={qrSvg.path} fill="#000000" />
+                              </svg>
+                              <small style={{ opacity: 0.78, textAlign: "center" }}>
+                                用另一台已登录 Telegram 的设备扫码，或复制下方链接确认（每 2.5 秒自动检测）
+                              </small>
+                            </div>
+                          )}
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <code style={{ flex: 1, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {qrUrl}
+                            </code>
+                            <button
+                              type="button"
+                              className="miniBtn"
+                              onClick={() => void call("copy_text", { label: "Telegram Login", text: qrUrl })
+                                .then(() => setInfo("已复制 tg://login 登录链接"))
+                                .catch(() => setInfo("复制失败，请长按上方链接手动复制"))}
+                            >
+                              <Copy size={12} aria-hidden="true" />
+                              复制
+                            </button>
+                          </div>
+                        </>
                       )}
                     </>
                   )}
@@ -360,67 +380,15 @@ export function TelegramMtprotoPanel({
               )}
             </>
           ) : (
-            <>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                <button type="button" className="primary" style={{ flex: 1 }} disabled={busy || !targetUrl} onClick={() => void work(inspectNow)}>
-                  <Zap size={14} aria-hidden="true" />
-                  MTProto 极速解析消息
-                </button>
-                <button type="button" className="miniBtn" disabled={busy} onClick={() => void work(() => doLogout(false))}>
-                  <LogOut size={12} aria-hidden="true" />
-                  注销
-                </button>
-              </div>
-
-              {inspected && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <strong style={{ fontSize: 12 }}>{inspected.title}</strong>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-                    <span>并发连接数：</span>
-                    {[1, 2, 4, 8].map(n => (
-                      <button
-                        key={n}
-                        type="button"
-                        className={"miniBtn" + (connections === n ? " primary" : "")}
-                        disabled={busy}
-                        onClick={() => setConnections(n)}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                  {inspected.attachments.map(att => {
-                    const checked = selected.includes(att.id);
-                    return (
-                      <label key={att.id} className={"tgAttachmentRow" + (checked ? " isSelected" : "")}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={busy}
-                          onChange={e => setSelected(e.target.checked ? [...selected, att.id] : selected.filter(x => x !== att.id))}
-                        />
-                        <span className="tgAttachmentMeta">
-                          <span className="tgAttachmentName">{att.filename}</span>
-                          <small className="tgAttachmentSub">
-                            <span className={`fileKindBadge kind-${att.kind}`}>{att.kind}</span>
-                            {att.bytes > 0 ? <span className="num">{bytes(att.bytes)}</span> : null}
-                          </small>
-                        </span>
-                      </label>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    className="primary full"
-                    disabled={busy || !selected.length}
-                    onClick={() => void work(startDownload)}
-                  >
-                    <ArrowDownToLine size={14} aria-hidden="true" />
-                    MTProto 多连接下载（{selected.length}）
-                  </button>
-                </div>
-              )}
-            </>
+            <TelegramMtprotoBatchSection
+              targetUrl={targetUrl}
+              busy={busy}
+              work={work}
+              added={added}
+              downloadOptions={downloadOptions}
+              onLogout={() => doLogout(false)}
+              onInfo={setInfo}
+            />
           )}
         </div>
       )}

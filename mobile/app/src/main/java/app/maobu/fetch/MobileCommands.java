@@ -57,7 +57,7 @@ final class MobileCommands {
             case "tg_mtproto_qr_start": case "tg_mtproto_qr_poll":
             case "tg_mtproto_send_code": case "tg_mtproto_sign_in":
             case "tg_mtproto_password": case "tg_mtproto_logout":
-            case "tg_mtproto_inspect":
+            case "tg_mtproto_inspect": case "tg_mtproto_dialogs": case "tg_mtproto_scan_chat":
                 activity.io.execute(() -> execute(id, name, args)); return;
             case "tg_mtproto_download":
                 activity.runOnUiThread(activity::startTransfer);
@@ -299,7 +299,7 @@ final class MobileCommands {
                 case "tg_mtproto_qr_start": case "tg_mtproto_qr_poll":
                 case "tg_mtproto_send_code": case "tg_mtproto_sign_in":
                 case "tg_mtproto_password": case "tg_mtproto_logout":
-                case "tg_mtproto_inspect": case "tg_mtproto_download":
+                case "tg_mtproto_inspect": case "tg_mtproto_dialogs": case "tg_mtproto_scan_chat": case "tg_mtproto_download":
                     result = NativeEngine.run(name, args); break;
                 default: throw new Exception("无法识别此操作");
             }

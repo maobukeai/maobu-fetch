@@ -722,6 +722,25 @@ async fn tg_mtproto_password(
 }
 
 #[tauri::command]
+async fn tg_mtproto_detect_tdata() -> Result<telegram_mtproto::tdata::TdataDetection, String> {
+    Ok(telegram_mtproto::detect_tdata())
+}
+
+#[tauri::command]
+async fn tg_mtproto_import_tdata(
+    dir: Option<String>,
+    passcode: Option<String>,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::auth::MtprotoStatus, String> {
+    telegram_mtproto::import_tdata(
+        manager.inner(),
+        dir.as_deref(),
+        passcode.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn tg_mtproto_logout(
     clear_config: Option<bool>,
     manager: State<'_, SharedManager>,
@@ -735,6 +754,21 @@ async fn tg_mtproto_inspect(
     manager: State<'_, SharedManager>,
 ) -> Result<telegram_mtproto::inspect::MtprotoInspectResult, String> {
     telegram_mtproto::inspect_url(manager.inner(), &url).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_dialogs(
+    manager: State<'_, SharedManager>,
+) -> Result<Vec<telegram_mtproto::batch::MtprotoDialogView>, String> {
+    telegram_mtproto::list_dialogs(manager.inner()).await
+}
+
+#[tauri::command]
+async fn tg_mtproto_scan_chat(
+    request: telegram_mtproto::batch::MtprotoChatScanRequest,
+    manager: State<'_, SharedManager>,
+) -> Result<telegram_mtproto::batch::MtprotoChatScanResult, String> {
+    telegram_mtproto::scan_chat(manager.inner(), request).await
 }
 
 #[tauri::command]
@@ -782,6 +816,11 @@ async fn telegram_web_accept(
 #[tauri::command]
 fn telegram_web_close(session_id: String, app: tauri::AppHandle) -> Result<(), String> {
     telegram_web::close(&app, &session_id)
+}
+
+#[tauri::command]
+fn telegram_web_set_auto_save(session_id: String, enabled: bool) -> Result<bool, String> {
+    telegram_web::set_auto_save(&session_id, enabled)
 }
 
 #[tauri::command]
@@ -4695,6 +4734,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             telegram_web_status,
             telegram_web_accept,
             telegram_web_close,
+            telegram_web_set_auto_save,
             tg_mtproto_status,
             tg_mtproto_configure,
             tg_mtproto_qr_start,
@@ -4702,8 +4742,12 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             tg_mtproto_send_code,
             tg_mtproto_sign_in,
             tg_mtproto_password,
+            tg_mtproto_detect_tdata,
+            tg_mtproto_import_tdata,
             tg_mtproto_logout,
             tg_mtproto_inspect,
+            tg_mtproto_dialogs,
+            tg_mtproto_scan_chat,
             tg_mtproto_download,
             lan_drop_interfaces,
             lan_drop_start,

@@ -54,6 +54,11 @@ equal(
   "private topic message"
 );
 equal(
+  telegramInput(["https://t.me/c/123456"]),
+  { kind: "authorized", url: "https://t.me/c/123456" },
+  "private group root scope"
+);
+equal(
   telegramInput(["tg://privatepost?channel=123456&post=99"]),
   { kind: "authorized", url: "https://t.me/c/123456/99" },
   "tg privatepost authorized"

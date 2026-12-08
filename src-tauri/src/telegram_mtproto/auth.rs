@@ -14,6 +14,7 @@ use std::path::Path;
 #[derive(Clone, Serialize)]
 pub(crate) struct MtprotoStatus {
     pub configured: bool,
+    pub config_source: &'static str,
     pub authorized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_display: Option<String>,

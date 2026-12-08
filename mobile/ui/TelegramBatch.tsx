@@ -64,8 +64,9 @@ function publicScope(value: string): string | undefined {
 }
 
 function isAuthorizedOnly(value: string): boolean {
-  const message = telegramMessageLink(normalizeTelegramUrl(value));
-  return message?.kind === "authorized";
+  const normalized = normalizeTelegramUrl(value);
+  const message = telegramMessageLink(normalized);
+  return message?.kind === "authorized" || /^https:\/\/t\.me\/c\/\d+(?:\/|$)/i.test(normalized);
 }
 
 function toggle<T>(selected: T[], id: T, checked: boolean) {
@@ -129,6 +130,7 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
   const [selected, setSelected] = useState<number[]>([]);
   const [submitted, setSubmitted] = useState<number[]>([]);
   const [notice, setNotice] = useState<Notice>();
+  const [webHint, setWebHint] = useState("");
   const [pendingMessage, setPendingMessage] = useState(resumeMessage || "");
   const [imported, setImported] = useState(0);
 
@@ -329,6 +331,26 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
       {returnFromTelegram}
       {range ? (
         <>
+          <div className="tgCard" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <button type="button" className="primary full tgPrimaryBtn" disabled={busy} onClick={() => void work(async () => {
+              setWebHint("");
+              const target = (scope || normalizedUrls[0] || "").replace(/^https:\/\/t\.me\/s\//i, "https://t.me/");
+              const res = await call<{ saved?: number }>("telegram_web_open", { url: target });
+              if (res?.saved && res.saved > 0) added(made + res.saved);
+              else setWebHint("未收到网页窗口的下载触发。请再次打开「网页授权下载」，登录后点右上角「批量选择」勾选视频并保持窗口打开等待下载完成。");
+            })}>
+              <Globe size={15} aria-hidden="true" />
+              网页授权下载（免 API · 支持批量选集）
+            </button>
+            {webHint && <p className="notice" role="status" style={{ margin: 0 }}>{webHint}</p>}
+          </div>
+          <TelegramMtprotoPanel
+            targetUrl={scope || normalizedUrls[0] || ""}
+            busy={busy}
+            work={work}
+            added={added}
+            downloadOptions={() => options() as Record<string, unknown>}
+          />
           <div className="tgCard tgDateCard">
             <div className="pair">
               <label className="field">{tr("telegram.dateFrom")}
@@ -359,9 +381,9 @@ export function TelegramBatch({ urls, busy, work, options, added, resumeMessage 
                 );
               })}
             </div>
-            <button type="button" className="primary full tgPrimaryBtn" disabled={busy || !from || !to || from > to} onClick={() => void work(() => readDates())}>
+            <button type="button" className="tgSecondaryActionBtn" disabled={busy || !from || !to || from > to} onClick={() => void work(() => readDates())}>
               <Search size={15} aria-hidden="true" />
-              {tr(busy ? "telegram.readingHistory" : "telegram.searchPublic")}
+              {tr(busy ? "telegram.readingHistory" : "telegram.searchPublic")}（仅限开放匿名预览的频道）
             </button>
           </div>
 

@@ -34,10 +34,7 @@ impl RetryState {
             0
         };
         let downloaded = handle.current_downloaded();
-        if downloaded.saturating_sub(self.checkpoint_bytes) >= STALL_RECOVERY_BYTES {
-            self.checkpoint_at = Instant::now();
-            self.checkpoint_bytes = downloaded;
-        }
+        self.record_progress(downloaded);
         let remaining = handle
             .current_end()
             .saturating_sub(cursor)
@@ -110,5 +107,37 @@ pub(super) async fn wait(session: &Session, duration: Duration) -> Result<(), St
     tokio::select! {
         _ = session.worker_cancel.cancelled() => Err("任务已暂停".into()),
         _ = tokio::time::sleep(duration) => Ok(()),
+    }
+}
+
+impl RetryState {
+    fn record_progress(&mut self, downloaded: u64) {
+        if downloaded.saturating_sub(self.checkpoint_bytes) >= STALL_RECOVERY_BYTES {
+            self.checkpoint_at = Instant::now();
+            self.checkpoint_bytes = downloaded;
+            // 有实质进展时重置连续重试计数，避免海外 CDN/代理偶发断开累计耗尽重试次数导致整任务重来。
+            self.attempts = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substantial_forward_progress_resets_consecutive_retry_attempts() {
+        let mut state = RetryState::new(0);
+        state.attempts = 2;
+
+        // 微小增量不足阈值时保留当前连续失败计数
+        state.record_progress(STALL_RECOVERY_BYTES - 1);
+        assert_eq!(state.attempts, 2);
+        assert_eq!(state.checkpoint_bytes, 0);
+
+        // 达到实质进展阈值后重置 attempts，防止活跃长下载因偶发代理断流累计耗尽重试次数
+        state.record_progress(STALL_RECOVERY_BYTES);
+        assert_eq!(state.attempts, 0);
+        assert_eq!(state.checkpoint_bytes, STALL_RECOVERY_BYTES);
     }
 }

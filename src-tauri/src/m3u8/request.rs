@@ -287,7 +287,8 @@ impl HlsClient {
                 Ok(value) => return Ok(value),
                 Err(error)
                     if self.cancel.is_cancelled()
-                        || error.starts_with("M3U8 校验失败")
+                        || (error.starts_with("M3U8 校验失败")
+                            && !error.starts_with("M3U8 校验失败：响应长度不完整或为空"))
                         || error.starts_with("REMOTE_CHANGED:")
                         || attempt >= self.retries =>
                 {
@@ -295,10 +296,11 @@ impl HlsClient {
                 }
                 Err(_) => {
                     attempt += 1;
+                    let delay_ms = (250u64 << (attempt.saturating_sub(1).min(4))).min(4000);
                     tokio::select! {
                         biased;
                         _ = self.cancel.cancelled() => return Err(PAUSED.into()),
-                        _ = tokio::time::sleep(Duration::from_millis(250 * u64::from(attempt.min(8)))) => {}
+                        _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
                     }
                 }
             }

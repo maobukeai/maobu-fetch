@@ -1,12 +1,18 @@
 //! Multi-DC parallel 512 KB chunk downloader (inspired by `tdl-next` & `iyear/tdl`).
 //!
 //! Features:
+//! - Dedicated Multi-TCP media sender pool (up to 4 independent TCP lanes for 1–8 chunk workers).
 //! - Aligned 512 KB (`upload::GetFile`) parallel worker pool per file (1–8 workers).
 //! - Automatic DC authorization export/import (`AUTH_KEY_UNREGISTERED`) & `FILE_MIGRATE_X`.
-//! - Strict `FLOOD_WAIT_X` backoff honoring server-specified wait seconds.
+//! - Automatic single-flight `FILE_REFERENCE_EXPIRED` refresh with `noforwards` re-verification.
+//! - Globally coordinated adaptive `FLOOD_WAIT_X` backoff and gradual concurrency recovery.
 //! - Crash-safe chunk bitmap persistence (`.lumaget` + `.lumaget.state`) for exact resume.
 //! - Real-time task progress, global + per-task speed limits, pause/cancel, and atomic publish.
-use super::inspect::ResolvedItem;
+use super::{
+    inspect::{self, ResolvedItem},
+    pool::{AdaptiveFloodGate, MediaSenderPool},
+    session_store::EncryptedSession,
+};
 use crate::manager::SharedManager;
 use crate::models::DownloadTask;
 use grammers_client::Client;
@@ -18,7 +24,7 @@ use std::{
     io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicI32, AtomicU64, Ordering},
+        atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -26,7 +32,7 @@ use std::{
 use tokio::{
     fs::{self, OpenOptions},
     io::{AsyncSeekExt, AsyncWriteExt},
-    sync::Mutex,
+    sync::{Mutex, RwLock},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -83,6 +89,9 @@ pub(crate) fn effective_workers(requested: usize, chunk_count: usize) -> usize {
 pub(crate) async fn start_download_task(
     manager: SharedManager,
     client: Client,
+    session: Arc<EncryptedSession>,
+    api_id: i32,
+    proxy_url: Option<String>,
     item: ResolvedItem,
     custom_filename: Option<String>,
     connections: Option<usize>,
@@ -111,6 +120,9 @@ pub(crate) async fn start_download_task(
         let result = run_parallel_download(
             Arc::clone(&mgr_bg),
             client,
+            session,
+            api_id,
+            proxy_url,
             task_id.clone(),
             item,
             stage_path.clone(),
@@ -141,9 +153,62 @@ enum DownloadAbort {
     Failed(String),
 }
 
+struct SharedLocation {
+    current: RwLock<(u64, tl::enums::InputFileLocation)>,
+    refresh_lock: Mutex<()>,
+    refreshes: AtomicUsize,
+}
+
+impl SharedLocation {
+    fn new(loc: tl::enums::InputFileLocation) -> Self {
+        Self {
+            current: RwLock::new((0, loc)),
+            refresh_lock: Mutex::new(()),
+            refreshes: AtomicUsize::new(0),
+        }
+    }
+
+    async fn snapshot(&self) -> (u64, tl::enums::InputFileLocation) {
+        self.current.read().await.clone()
+    }
+
+    async fn refresh_if_stale(
+        &self,
+        seen_gen: u64,
+        control_client: &Client,
+        session: &EncryptedSession,
+        item: &ResolvedItem,
+        active_dc: &AtomicI32,
+    ) -> Result<(), String> {
+        let _guard = self.refresh_lock.lock().await;
+        {
+            let cur = self.current.read().await;
+            if cur.0 > seen_gen {
+                return Ok(());
+            }
+        }
+        if self.refreshes.load(Ordering::Relaxed) >= 4 {
+            return Err("Telegram 文件引用多次过期，请重新解析消息后继续下载".into());
+        }
+        let (fresh_loc, fresh_dc) = inspect::refresh_item_location(control_client, session, item).await?;
+        if let Some(dc) = fresh_dc {
+            active_dc.store(dc, Ordering::Relaxed);
+        }
+        let mut w = self.current.write().await;
+        w.0 = w.0.saturating_add(1);
+        w.1 = fresh_loc;
+        self.refreshes.fetch_add(1, Ordering::Relaxed);
+        tracing::info!(message_id = item.message_id, "refreshed expired telegram file_reference");
+        Ok(())
+    }
+}
+
 async fn run_parallel_download(
     manager: SharedManager,
-    client: Client,
+    control_client: Client,
+    session: Arc<EncryptedSession>,
+    api_id: i32,
+    proxy_url: Option<String>,
     task_id: String,
     item: ResolvedItem,
     stage_path: PathBuf,
@@ -170,14 +235,20 @@ async fn run_parallel_download(
     let state_path = stage_path.with_extension("lumaget.state");
     let total_bytes = item.bytes;
     let active_dc = Arc::new(AtomicI32::new(item.dc_id.unwrap_or(2)));
+    let shared_loc = Arc::new(SharedLocation::new(item.location.clone()));
+    let flood_gate = Arc::new(AdaptiveFloodGate::new(workers));
+    let item_arc = Arc::new(item);
 
     // Unknown-size fallback: sequential streaming fetch until short chunk.
     if total_bytes == 0 {
         return stream_unknown_size(
             &manager,
-            &client,
+            &control_client,
+            &session,
+            &item_arc,
             &task_id,
-            &item.location,
+            &shared_loc,
+            &flood_gate,
             active_dc,
             &stage_path,
             &cancel,
@@ -198,6 +269,7 @@ async fn run_parallel_download(
     };
     let plan = plan_chunks(total_bytes, CHUNK_SIZE);
     let pending = remaining_chunks(&plan, &resume);
+    let pending_count = Arc::new(AtomicUsize::new(pending.len()));
 
     let file = OpenOptions::new()
         .create(true)
@@ -212,6 +284,21 @@ async fn run_parallel_download(
             .await
             .map_err(|_| DownloadAbort::Failed("无法预分配下载文件空间，请检查剩余存储空间".into()))?;
     }
+
+    // Spawn dedicated Multi-TCP media lanes sharing the same encrypted session.
+    let mut media_pool = MediaSenderPool::new(
+        control_client.clone(),
+        Arc::clone(&session),
+        api_id,
+        proxy_url,
+        workers,
+    );
+    tracing::info!(
+        task_id = %task_id,
+        workers,
+        tcp_lanes = media_pool.lane_count(),
+        "starting telegram mtproto multi-tcp download"
+    );
 
     let initial_done: u64 = plan
         .iter()
@@ -233,6 +320,7 @@ async fn run_parallel_download(
     let prog_cancel = cancel.clone();
     let active_workers = Arc::new(AtomicU64::new(workers as u64));
     let prog_workers = Arc::clone(&active_workers);
+    let prog_gate = Arc::clone(&flood_gate);
     let reporter = tokio::spawn(async move {
         let mut last_bytes = prog_done.load(Ordering::Relaxed);
         let mut last_at = Instant::now();
@@ -250,6 +338,9 @@ async fn run_parallel_download(
                     } else {
                         None
                     };
+                    let live = prog_workers
+                        .load(Ordering::Relaxed)
+                        .min(prog_gate.allowed_workers() as u64) as u8;
                     prog_mgr
                         .update_mtproto_progress(
                             &prog_id,
@@ -257,7 +348,7 @@ async fn run_parallel_download(
                             total_bytes,
                             speed,
                             eta,
-                            prog_workers.load(Ordering::Relaxed) as u8,
+                            live,
                         )
                         .await;
                 }
@@ -266,10 +357,15 @@ async fn run_parallel_download(
     });
 
     let mut handles = Vec::with_capacity(workers);
-    for _ in 0..workers {
+    for worker_idx in 0..workers {
         let q = Arc::clone(&queue);
-        let c = client.clone();
-        let loc = item.location.clone();
+        let remain = Arc::clone(&pending_count);
+        let media_client = media_pool.client_for_worker(worker_idx);
+        let ctrl_client = control_client.clone();
+        let sess = Arc::clone(&session);
+        let itm = Arc::clone(&item_arc);
+        let loc = Arc::clone(&shared_loc);
+        let gate = Arc::clone(&flood_gate);
         let dc = Arc::clone(&active_dc);
         let f = Arc::clone(&file);
         let done = Arc::clone(&downloaded);
@@ -288,10 +384,17 @@ async fn run_parallel_download(
                 if tok.is_cancelled() || err_slot.lock().await.is_some() {
                     break;
                 }
+                if !gate
+                    .wait_turn(worker_idx, &tok, || remain.load(Ordering::Relaxed) > 0)
+                    .await
+                {
+                    break;
+                }
                 let next_chunk = { q.lock().await.pop_front() };
                 let Some(spec) = next_chunk else {
                     break;
                 };
+                remain.fetch_sub(1, Ordering::Relaxed);
                 // 循环拉取直到精确收满 spec.expected_len，防止 Telegram 返回短片造成零字节空洞或超长片越界覆盖
                 let expected = spec.expected_len as usize;
                 let mut collected = Vec::with_capacity(expected);
@@ -300,8 +403,12 @@ async fn run_parallel_download(
                     let cur_offset = spec.offset + collected.len() as u64;
                     let remaining = expected - collected.len();
                     match fetch_chunk_with_retry(
-                        &c,
+                        &media_client,
+                        &ctrl_client,
+                        &sess,
+                        &itm,
                         &loc,
+                        &gate,
                         cur_offset,
                         remaining as i32,
                         &dc,
@@ -356,6 +463,7 @@ async fn run_parallel_download(
                                 break;
                             }
                         }
+                        gate.record_clean_chunk();
                         done.fetch_add(collected.len() as u64, Ordering::Relaxed);
                         {
                             let mut rs = res_state.lock().await;
@@ -380,6 +488,7 @@ async fn run_parallel_download(
         let _ = h.await;
     }
     reporter.abort();
+    media_pool.shutdown();
 
     // Persist latest chunk bitmap before inspecting outcome.
     {
@@ -413,9 +522,12 @@ async fn run_parallel_download(
 
 async fn stream_unknown_size(
     manager: &SharedManager,
-    client: &Client,
+    control_client: &Client,
+    session: &EncryptedSession,
+    item: &ResolvedItem,
     task_id: &str,
-    location: &tl::enums::InputFileLocation,
+    shared_loc: &SharedLocation,
+    flood_gate: &AdaptiveFloodGate,
     active_dc: Arc<AtomicI32>,
     stage_path: &Path,
     cancel: &CancellationToken,
@@ -435,8 +547,12 @@ async fn stream_unknown_size(
             return Err(DownloadAbort::Paused);
         }
         let bytes = fetch_chunk_with_retry(
-            client,
-            location,
+            control_client,
+            control_client,
+            session,
+            item,
+            shared_loc,
+            flood_gate,
             offset,
             CHUNK_SIZE as i32,
             &active_dc,
@@ -474,9 +590,14 @@ async fn stream_unknown_size(
     Ok(offset)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn fetch_chunk_with_retry(
-    client: &Client,
-    location: &tl::enums::InputFileLocation,
+    media_client: &Client,
+    control_client: &Client,
+    session: &EncryptedSession,
+    item: &ResolvedItem,
+    shared_loc: &SharedLocation,
+    flood_gate: &AdaptiveFloodGate,
     offset: u64,
     limit: i32,
     active_dc: &AtomicI32,
@@ -484,22 +605,23 @@ async fn fetch_chunk_with_retry(
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, DownloadAbort> {
     let aligned_limit = ((limit.max(4096) + 4095) / 4096 * 4096).min(CHUNK_SIZE as i32);
-    let request = tl::functions::upload::GetFile {
-        precise: true,
-        cdn_supported: false,
-        location: location.clone(),
-        offset: offset as i64,
-        limit: aligned_limit,
-    };
 
     for attempt in 0..8u32 {
         if cancel.is_cancelled() {
             return Err(DownloadAbort::Paused);
         }
+        let (seen_gen, loc) = shared_loc.snapshot().await;
+        let request = tl::functions::upload::GetFile {
+            precise: true,
+            cdn_supported: false,
+            location: loc,
+            offset: offset as i64,
+            limit: aligned_limit,
+        };
         let dc = active_dc.load(Ordering::Relaxed);
         let outcome = tokio::select! {
             _ = cancel.cancelled() => return Err(DownloadAbort::Paused),
-            res = client.invoke_in_dc(dc, &request) => res,
+            res = media_client.invoke_in_dc(dc, &request) => res,
         };
         match outcome {
             Ok(tl::enums::upload::File::File(f)) => return Ok(f.bytes),
@@ -507,7 +629,7 @@ async fn fetch_chunk_with_retry(
                 return Err(DownloadAbort::Failed("Telegram 返回了不支持的 CDN 重定向".into()));
             }
             Err(InvocationError::Rpc(err)) if err.name == "AUTH_KEY_UNREGISTERED" => {
-                copy_auth_to_dc(client, dc, auth_copied)
+                copy_auth_to_dc(control_client, dc, auth_copied)
                     .await
                     .map_err(DownloadAbort::Failed)?;
             }
@@ -520,16 +642,22 @@ async fn fetch_chunk_with_retry(
             }
             Err(InvocationError::Rpc(err)) if err.name == "FLOOD_WAIT" => {
                 let secs = err.value.unwrap_or(5).clamp(1, 120) as u64;
-                tracing::warn!(wait_secs = secs, "telegram mtproto FLOOD_WAIT backoff");
+                flood_gate.record_flood_wait(secs);
+                tracing::warn!(
+                    wait_secs = secs,
+                    allowed_workers = flood_gate.allowed_workers(),
+                    "telegram mtproto FLOOD_WAIT adaptive backoff"
+                );
                 tokio::select! {
                     _ = cancel.cancelled() => return Err(DownloadAbort::Paused),
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
                 }
             }
             Err(InvocationError::Rpc(err)) if err.name == "FILE_REFERENCE_EXPIRED" => {
-                return Err(DownloadAbort::Failed(
-                    "Telegram 文件引用已过期，请重新解析该消息链接".into(),
-                ));
+                shared_loc
+                    .refresh_if_stale(seen_gen, control_client, session, item, active_dc)
+                    .await
+                    .map_err(DownloadAbort::Failed)?;
             }
             Err(err) => {
                 if attempt >= 5 {

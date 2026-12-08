@@ -72,34 +72,70 @@ final class TelegramWebAuthorizer {
         root.setBackgroundColor(bgColor);
 
         LinearLayout header = new LinearLayout(activity);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(pad, pad, pad, pad);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(pad, Math.round(6 * dp), pad, Math.round(6 * dp));
         header.setBackgroundColor(bgColor);
 
-        LinearLayout titleBox = new LinearLayout(activity);
-        titleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout topRow = new LinearLayout(activity);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView title = new TextView(activity);
-        title.setText("Telegram 官方网页授权下载");
-        title.setTextSize(15);
+        title.setText("Telegram 授权下载");
+        title.setTextSize(14);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setTextColor(titleColor);
-        TextView status = new TextView(activity);
-        status.setText("登录 Telegram 网页版后点击附件下载，将自动流式导入猫步");
-        status.setTextSize(12);
-        status.setTextColor(subColor);
-        titleBox.addView(title);
-        titleBox.addView(status);
-        header.addView(titleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        int btnPadH = Math.round(10 * dp);
+        int btnPadV = Math.round(4 * dp);
+        int btnMinH = Math.round(34 * dp);
+        Button batchBtn = new Button(activity);
+        batchBtn.setText("批量选择");
+        batchBtn.setTextSize(12);
+        batchBtn.setMinWidth(0);
+        batchBtn.setMinimumWidth(0);
+        batchBtn.setMinHeight(btnMinH);
+        batchBtn.setMinimumHeight(btnMinH);
+        batchBtn.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
+        topRow.addView(batchBtn);
 
         Button cancelTransfer = new Button(activity);
-        cancelTransfer.setText("取消接收");
+        cancelTransfer.setText("取消");
+        cancelTransfer.setTextSize(12);
+        cancelTransfer.setMinWidth(0);
+        cancelTransfer.setMinimumWidth(0);
+        cancelTransfer.setMinHeight(btnMinH);
+        cancelTransfer.setMinimumHeight(btnMinH);
+        cancelTransfer.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         cancelTransfer.setVisibility(View.GONE);
-        header.addView(cancelTransfer);
+        topRow.addView(cancelTransfer);
 
         Button closeBtn = new Button(activity);
         closeBtn.setText("完成");
+        closeBtn.setTextSize(12);
+        closeBtn.setMinWidth(0);
+        closeBtn.setMinimumWidth(0);
+        closeBtn.setMinHeight(btnMinH);
+        closeBtn.setMinimumHeight(btnMinH);
+        closeBtn.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
-        header.addView(closeBtn);
+        topRow.addView(closeBtn);
+
+        TextView status = new TextView(activity);
+        status.setText("登录成功后点「批量选择」或直接点消息里的下载，猫步会自动接管导入");
+        status.setTextSize(12);
+        status.setMaxLines(2);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setTextColor(subColor);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = Math.round(3 * dp);
+
+        header.addView(topRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        header.addView(status, statusLp);
 
         WebView web = new WebView(activity);
         boolean isolatedProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
@@ -124,6 +160,10 @@ final class TelegramWebAuthorizer {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, false);
 
+        TelegramWebBatch.Controller batch = new TelegramWebBatch.Controller(
+                activity, web, status, cancelTransfer, batchBtn);
+        batchBtn.setOnClickListener(v -> batch.openPicker());
+
         TelegramWebBridge.TransferSink sink = new TelegramWebBridge.TransferSink(
                 activity, token, rawTarget, new TelegramWebBridge.Listener() {
                     @Override public void onProgress(String filename, long written, long expected) {
@@ -134,7 +174,9 @@ final class TelegramWebAuthorizer {
                                             filename, humanBytes(written), humanBytes(expected),
                                             Math.min(100.0, written * 100.0 / expected))
                                     : String.format(Locale.ROOT, "%s · 已接收 %s", filename, humanBytes(written));
-                            status.setText(progress);
+                            if (!batch.onProgress(filename, progress)) {
+                                status.setText(progress);
+                            }
                         });
                     }
 
@@ -142,23 +184,31 @@ final class TelegramWebAuthorizer {
                         int total = savedCount.incrementAndGet();
                         lastSaved.set(filename);
                         activity.runOnUiThread(() -> {
-                            cancelTransfer.setVisibility(View.GONE);
-                            status.setText("已导入下载列表：" + filename + "（" + humanBytes(size) + "），共 " + total + " 个");
+                            if (!batch.onSaved(filename)) {
+                                cancelTransfer.setVisibility(View.GONE);
+                                status.setText("已导入下载列表：" + filename + "（" + humanBytes(size) + "），共 " + total + " 个");
+                            }
                         });
                     }
 
                     @Override public void onError(String message) {
                         activity.runOnUiThread(() -> {
-                            cancelTransfer.setVisibility(View.GONE);
-                            status.setText(message);
+                            if (!batch.onError(message)) {
+                                cancelTransfer.setVisibility(View.GONE);
+                                status.setText(message);
+                            }
                         });
                     }
                 });
 
         cancelTransfer.setOnClickListener(v -> {
             sink.cancelActive();
-            cancelTransfer.setVisibility(View.GONE);
-            status.setText("已取消当前接收，可在网页中重新点击附件下载");
+            if (batch.isRunning()) {
+                batch.stopQueue("已停止批量下载队列");
+            } else {
+                cancelTransfer.setVisibility(View.GONE);
+                status.setText("已取消当前接收，可在网页中重新点击附件下载");
+            }
         });
 
         web.addJavascriptInterface(sink, "MaobuTgWeb");
@@ -177,10 +227,12 @@ final class TelegramWebAuthorizer {
             @Override public void onPageFinished(WebView view, String url) {
                 if (TelegramWebBridge.isAllowedNavigation(url)) {
                     view.evaluateJavascript(TelegramWebBridge.hookScript(token), null);
+                    view.evaluateJavascript(TelegramWebBatch.batchScript(), null);
                 }
             }
         });
         web.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            android.util.Log.i("MaobuTgWeb", "DownloadListener fired allowed=" + TelegramWebBridge.isAllowedDownloadUrl(url) + " len=" + contentLength);
             if (!TelegramWebBridge.isAllowedDownloadUrl(url)) {
                 activity.runOnUiThread(() -> status.setText("已拦截非 Telegram 官方下载源"));
                 return;
@@ -195,6 +247,7 @@ final class TelegramWebAuthorizer {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         dialog.setOnDismissListener(d -> {
+            batch.dispose();
             if (activity instanceof MainActivity) {
                 ((MainActivity) activity).untrackDialog(dialog);
             }

@@ -2397,47 +2397,56 @@ impl DownloadManager {
                     task.final_url.as_deref(),
                     &task.headers,
                 ).to_owned();
+                let already_direct_cdn = media_source::is_direct_media_cdn(&task.url);
+                let can_reprobe_page = !already_direct_cdn || probe_task.url != task.url;
                 let play_url = if let Some(u) = media_sel.url.as_deref().filter(|s| !s.is_empty()) {
                     Some(u.to_string())
-                } else if let Ok(probe_res) = crate::media::probe_for_task(
-                    &self.app,
-                    &settings,
-                    &probe_task,
-                    &token,
-                    self.as_ref(),
-                )
-                .await
-                {
-                    self.observe_live_runtime(&task.id,probe_res.is_live).await;
-                    if let Some(media)=task.media.as_mut() {media.is_live=probe_res.is_live;}
-                    if automatic_name
-                        && !probe_res.title.trim().is_empty()
-                        && task.downloaded_bytes == 0
-                        && task.segments.is_empty()
+                } else if can_reprobe_page {
+                    if let Ok(probe_res) = crate::media::probe_for_task(
+                        &self.app,
+                        &settings,
+                        &probe_task,
+                        &token,
+                        self.as_ref(),
+                    )
+                    .await
                     {
-                        let raw_title = probe_res.title.clone();
-                        let cleaned = crate::manager::naming_template::sanitize_filename(
-                            &regex::Regex::new(r"#[^\s#.]+")
-                                .map(|re| re.replace_all(&raw_title, "").to_string())
-                                .unwrap_or_else(|_| raw_title.clone()),
-                        );
-                        if !cleaned.trim().is_empty() {
-                            task.file_name = format!("{}.mp4", cleaned.trim());
-                            task.category = category(&task.file_name);
+                        self.observe_live_runtime(&task.id,probe_res.is_live).await;
+                        if let Some(media)=task.media.as_mut() {media.is_live=probe_res.is_live;}
+                        if automatic_name
+                            && !probe_res.title.trim().is_empty()
+                            && task.downloaded_bytes == 0
+                            && task.segments.is_empty()
+                        {
+                            let raw_title = probe_res.title.clone();
+                            let cleaned = crate::manager::naming_template::sanitize_filename(
+                                &regex::Regex::new(r"#[^\s#.]+")
+                                    .map(|re| re.replace_all(&raw_title, "").to_string())
+                                    .unwrap_or_else(|_| raw_title.clone()),
+                            );
+                            if !cleaned.trim().is_empty() {
+                                task.file_name = format!("{}.mp4", cleaned.trim());
+                                task.category = category(&task.file_name);
+                            }
                         }
-                    }
-                    if let Some(fmt_id) = &media_sel.format_id {
-                        probe_res
-                            .formats
-                            .iter()
-                            .find(|f| &f.id == fmt_id)
-                            .and_then(|f| f.url.clone())
+                        if let Some(fmt_id) = &media_sel.format_id {
+                            probe_res
+                                .formats
+                                .iter()
+                                .find(|f| &f.id == fmt_id)
+                                .and_then(|f| f.url.clone())
+                        } else {
+                            probe_res.formats.first().and_then(|f| f.url.clone())
+                        }
                     } else {
-                        probe_res.formats.first().and_then(|f| f.url.clone())
+                        None
                     }
                 } else {
                     None
                 };
+                // 重试时若 selection.url 已被清空、且 task.url 本身已是解析好的直连 CDN 地址（如 video.twimg.com），
+                // 则保留直连路径原地续传已有分片，防止退回 yt-dlp 从 0% 反复重下。
+                let play_url = play_url.or_else(|| already_direct_cdn.then(|| task.url.clone()));
 
                 if let Some(purl) = play_url {
                     let public_headers = media_source::verified_public_headers(media_sel.extractor.as_deref(), &purl)?;
@@ -2536,7 +2545,11 @@ impl DownloadManager {
                             is_resolved_direct_media = true;
                         }
                     }
-                    if !is_resolved_direct_media && (is_douyin_cdn || public_headers.is_some()) {
+                    if !is_resolved_direct_media
+                        && (is_douyin_cdn
+                            || public_headers.is_some()
+                            || media_source::is_direct_media_cdn(&purl))
+                    {
                         task.headers = request_headers::retarget(&task.headers, &task.url, &purl);
                         task.url = purl;
                         is_resolved_direct_media = true;
@@ -2751,7 +2764,12 @@ impl DownloadManager {
         let supports_range = probe_is_partial
             && matches!(parse_content_range(&probe), Some((0, 0, length)) if length > 0);
 
-        task.final_url = Some(probe_url.clone());
+        let preserve_media_page_source = task.media.is_some()
+            && media_source::probe_source(&task.url, task.final_url.as_deref(), &task.headers)
+                != task.url;
+        if !preserve_media_page_source {
+            task.final_url = Some(probe_url.clone());
+        }
         task.response_status = Some(probe_status.as_u16());
         task.content_type =
             header_string(&probe, CONTENT_TYPE).map(|value| truncate_text(value, 256));
