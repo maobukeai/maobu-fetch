@@ -14,7 +14,7 @@ final class FxEmbedLinks {
         URI uri=cdn(raw,"video.twimg.com");
         if(uri==null) return null;
         Matcher m=VIDEO.matcher(uri.getRawPath());
-        if(m.matches()) return m.group(1).equals(item.opt("id")) ? uri : null;
+        if(m.matches()) return m.group(1).equals(item.optString("id","")) ? uri : null;
         if(!uri.getRawPath().startsWith("/tweet_video/")) return null;
         URI primary=cdn(item.optString("url",""),"video.twimg.com");
         return primary!=null && uri.getRawPath().equals(primary.getRawPath()) ? uri : null;

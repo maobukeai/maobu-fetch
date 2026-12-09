@@ -121,15 +121,35 @@ fn validate_range(
     total: u64,
     index: u8,
 ) -> Result<(), String> {
+    let status = response.status();
+    if matches!(
+        status.as_u16(),
+        408 | 429 | 500 | 502 | 503 | 504 | 520..=524
+    ) {
+        // 瞬时限流或代理/CDN 5xx 响应未向分片写入任何字节；严禁打上 INVALID_RANGE_PREFIX
+        // 导致 quarantine 销毁已下载的有效分片并打断其余健康分片，交由当前分片退避重试。
+        return Err(format!(
+            "分片 #{} 收到临时响应 HTTP {}，将自动退避重试",
+            index + 1,
+            status
+        ));
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "服务器返回 HTTP {}，分片 #{} 暂无法继续（已保留已有分片）",
+            status,
+            index + 1
+        ));
+    }
     if !super::super::http_response::is_identity_content_encoding(response.headers()) {
         return Err(format!(
             "{INVALID_RANGE_PREFIX}服务器对分片响应使用了非 identity 内容编码，不能安全校验字节范围"
         ));
     }
-    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+    if status != reqwest::StatusCode::PARTIAL_CONTENT {
         return Err(format!(
             "{INVALID_RANGE_PREFIX}服务器返回 HTTP {}，无法安全续传分片 #{}",
-            response.status(),
+            status,
             index + 1
         ));
     }
@@ -263,4 +283,64 @@ async fn write_chunk(
     runtime.downloaded_bytes.fetch_add(bytes, Ordering::Relaxed);
     session.progress.fetch_add(bytes, Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+    async fn fetch_raw_response(raw_http: &'static str) -> reqwest::Response {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await;
+                let _ = socket.write_all(raw_http.as_bytes()).await;
+            }
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .no_gzip()
+            .build()
+            .unwrap();
+        client.get(format!("http://{addr}/part")).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn transient_cdn_errors_do_not_trigger_invalid_range_quarantine() {
+        for raw in [
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 522 Origin Connection Time-out\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ] {
+            let resp = fetch_raw_response(raw).await;
+            let err = validate_range(&resp, 0, 99, 1000, 0).unwrap_err();
+            assert!(
+                !err.starts_with(INVALID_RANGE_PREFIX),
+                "non-2xx response must NOT quarantine downloaded shard: {err}"
+            );
+        }
+
+        // 200 OK (ignoring Range) MUST still trigger INVALID_RANGE_PREFIX
+        let ignored_range = fetch_raw_response(
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let err = validate_range(&ignored_range, 0, 99, 1000, 0).unwrap_err();
+        assert!(
+            err.starts_with(INVALID_RANGE_PREFIX),
+            "200 OK ignoring Range must still be rejected as INVALID_RANGE: {err}"
+        );
+
+        // Valid 206 Partial Content passes
+        let ok_206 = fetch_raw_response(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/1000\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(validate_range(&ok_206, 0, 99, 1000, 0).is_ok());
+    }
 }

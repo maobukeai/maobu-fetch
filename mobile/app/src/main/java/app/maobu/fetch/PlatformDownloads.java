@@ -144,7 +144,7 @@ final class PlatformDownloads {
                     domain(page,"douyinliving.com") || domain(page,"webcast.amemv.com")))
                 op.cancel=DouyinDirect.resolve(activity,page,episode,session.accountConfirmed,callback);
             else if (!args.optBoolean("enhanced") && x(page) && !xSpace(page))
-                op.cancel=XDirect.resolve(activity,page,episode,callback);
+                resolveXWithAppProxy(page, episode, request, op, callback);
             else if (!args.optBoolean("enhanced") && RedNotePage.isPost(page)) {
                 op.cancel=inspectXhs(page,null,callback,reason->readRedNoteGuest(page,request,op,reason,callback));
             }
@@ -212,6 +212,43 @@ final class PlatformDownloads {
                 });
             } catch(Exception e) { callback.failure("无法读取媒体解析的网络设置"); }
         });
+    }
+
+    private void resolveXWithAppProxy(String page, String episode, String request, Operation op, PlatformMedia.Callback callback) {
+        java.util.concurrent.Future<?> pending = activity.io.submit(() -> {
+            java.net.Proxy proxy = null;
+            try {
+                JSONObject settings = (JSONObject) NativeEngine.run("settings_get", new JSONObject());
+                proxy = configuredJavaProxy(settings.optString("proxy_mode", "system"), settings.optString("proxy_url", ""));
+            } catch (Exception ignored) { /* 回退系统默认网络路由 */ }
+            final java.net.Proxy resolvedProxy = proxy;
+            activity.runOnUiThread(() -> {
+                if (operations.get(request) == op && !activity.isDestroyed()) {
+                    op.cancel = XDirect.resolve(activity, page, episode, resolvedProxy, callback);
+                }
+            });
+        });
+        op.cancel = () -> pending.cancel(true);
+    }
+
+    private static java.net.Proxy configuredJavaProxy(String mode, String rawUrl) {
+        if ("none".equals(mode)) return java.net.Proxy.NO_PROXY;
+        if (!"manual".equals(mode) || rawUrl == null || rawUrl.trim().isEmpty()) return null;
+        try {
+            String normalized = rawUrl.trim();
+            if (!normalized.contains("://")) normalized = "http://" + normalized;
+            URI uri = new URI(normalized);
+            if (uri.getHost() == null || uri.getUserInfo() != null) return null;
+            String scheme = uri.getScheme() == null ? "http" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+            boolean socks = "socks5".equals(scheme) || "socks5h".equals(scheme);
+            int port = uri.getPort() < 0 ? (socks ? 1080 : 80) : uri.getPort();
+            return new java.net.Proxy(
+                    socks ? java.net.Proxy.Type.SOCKS : java.net.Proxy.Type.HTTP,
+                    java.net.InetSocketAddress.createUnresolved(uri.getHost(), port)
+            );
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private void inspectPublicPost(String command,String platform,String page,String request,Operation op,boolean accountConfirmed,PlatformMedia.Callback callback) {

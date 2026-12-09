@@ -70,6 +70,14 @@ pub(super) fn is_direct_media_cdn(url: &str) -> bool {
         .is_some()
 }
 
+/// Returns true if `url` targets Twitter/X media CDNs (`video.twimg.com`, `pbs.twimg.com`).
+pub(super) fn is_twitter_cdn(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().and_then(cdn_site))
+        == Some(Site::Twitter)
+}
+
 /// Original source URLs always win. Only a known media CDN can restore a specific
 /// source page, preferring the stored original page over a possibly unrelated Referer.
 pub(super) fn probe_source<'a>(

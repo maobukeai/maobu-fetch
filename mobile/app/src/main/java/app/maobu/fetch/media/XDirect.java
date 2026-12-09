@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URI;
 import java.net.URL;
 import java.util.WeakHashMap;
@@ -96,20 +97,37 @@ public final class XDirect implements PlatformMedia.Cancel {
     }
 
     private PlatformMedia.Result readFxEmbed(URI official) throws IOException,org.json.JSONException {
-        HttpURLConnection http=open(fxEndpoint(official));
-        try {
-            http.setRequestProperty("User-Agent","MaobuFetch/Android");
-            http.setRequestProperty("Accept","application/json");
-            int code=http.getResponseCode();
-            if(code!=200) throw new IOException(FxEmbedPost.status(code));
-            try(InputStream in=http.getInputStream()) {
-                return FxEmbedPost.parse(new JSONObject(MediaResolver.text(in,2*1024*1024)),id(official),official.toString());
+        IOException lastError = null;
+        for (int attempt = 0; attempt < 2 && !closed; attempt++) {
+            HttpURLConnection http = open(fxEndpoint(official));
+            try {
+                http.setRequestProperty("User-Agent", "MaobuFetch/Android");
+                http.setRequestProperty("Accept", "application/json");
+                int code = http.getResponseCode();
+                if (code == 200) {
+                    try (InputStream in = http.getInputStream()) {
+                        return FxEmbedPost.parse(new JSONObject(MediaResolver.text(in, 2 * 1024 * 1024)), id(official), official.toString());
+                    }
+                }
+                lastError = new IOException(FxEmbedPost.status(code));
+                if (code != 429 && code < 500) throw lastError;
+            } catch (IOException error) {
+                lastError = error;
+            } finally {
+                http.disconnect();
+                connection = null;
             }
-        } finally { http.disconnect();connection=null; }
+            if (attempt == 0 && !closed) sleepQuietly(400);
+        }
+        throw lastError != null ? lastError : new IOException("FxEmbed 暂时无法读取这条帖子，请重试或打开 X 原帖");
     }
 
     public static PlatformMedia.Cancel resolve(Activity activity,String page,String episodeId,PlatformMedia.Callback cb) {
-        return resolve(activity,page,cb,url->(HttpURLConnection)url.openConnection());
+        return resolve(activity,page,episodeId,null,cb);
+    }
+
+    public static PlatformMedia.Cancel resolve(Activity activity,String page,String episodeId,Proxy proxy,PlatformMedia.Callback cb) {
+        return resolve(activity,page,cb,url->(HttpURLConnection)(proxy==null?url.openConnection():url.openConnection(proxy)));
     }
 
     static PlatformMedia.Cancel resolve(Activity activity,String page,PlatformMedia.Callback cb,Connections connections) {
@@ -207,19 +225,39 @@ public final class XDirect implements PlatformMedia.Cancel {
         HttpURLConnection http=connections.open(url);
         connection=http;
         if(closed) { http.disconnect();throw new IOException("已取消"); }
-        http.setConnectTimeout(6500);http.setReadTimeout(6500);
+        http.setConnectTimeout(12000);http.setReadTimeout(15000);
         http.setInstanceFollowRedirects(false);http.setUseCaches(false);
         http.setRequestProperty("User-Agent",userAgent);
         return http;
     }
 
     private String publicJson(String statusId) throws IOException {
-        HttpURLConnection http=open(new URL("https://cdn.syndication.twimg.com/tweet-result?id="+statusId+"&token=5"));
-        try {
-            http.setRequestProperty("Accept","application/json");
-            if(http.getResponseCode()!=200) throw new IOException("未取得公开帖子");
-            try(InputStream in=http.getInputStream()) { return MediaResolver.text(in,2*1024*1024); }
-        } finally { http.disconnect();connection=null; }
+        IOException lastError = null;
+        for (int attempt = 0; attempt < 2 && !closed; attempt++) {
+            HttpURLConnection http = open(new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + statusId + "&token=5"));
+            try {
+                http.setRequestProperty("Accept", "application/json");
+                int code = http.getResponseCode();
+                if (code == 200) {
+                    try (InputStream in = http.getInputStream()) {
+                        return MediaResolver.text(in, 2 * 1024 * 1024);
+                    }
+                }
+                lastError = new IOException("未取得公开帖子");
+                if (code != 429 && code < 500) throw lastError;
+            } catch (IOException error) {
+                lastError = error;
+            } finally {
+                http.disconnect();
+                connection = null;
+            }
+            if (attempt == 0 && !closed) sleepQuietly(400);
+        }
+        throw lastError != null ? lastError : new IOException("未取得公开帖子");
+    }
+
+    private static void sleepQuietly(long millis) {
+        try { Thread.sleep(millis); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
     }
 
     public static void authorize(Activity a,String page,Consumer<Boolean> done) {

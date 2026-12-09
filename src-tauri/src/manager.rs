@@ -1784,6 +1784,9 @@ impl DownloadManager {
         // 云盘直链自动刷新计数：链接失效哨兵触发时刷新直链并续传，
         // 超过 MAX_LINK_REFRESHES 后进入终态失败（防止分享失效时无限刷新）。
         let mut link_refreshes = 0u32;
+        // 防止主机在线但数据流反复在同位置断流时在 WaitingNetwork 与 Downloading 之间无限空转。
+        let mut last_network_progress = task.downloaded_bytes;
+        let mut consecutive_network_stalls = 0u32;
         // Task 14: 任务总超时起点。任务总超时优先于连接重试，
         // 即使未达 max_retries，超过 task_timeout_secs 也强制失败。
         let worker_start = Instant::now();
@@ -2093,6 +2096,35 @@ impl DownloadManager {
                 Err(error) if is_network_error(&error) => {
                     if let Ok(Some(current)) = manager.store.get_task(&id).await {
                         task = current;
+                    }
+                    if task.downloaded_bytes > last_network_progress {
+                        last_network_progress = task.downloaded_bytes;
+                        consecutive_network_stalls = 0;
+                    } else {
+                        consecutive_network_stalls = consecutive_network_stalls.saturating_add(1);
+                    }
+                    let max_network_stalls = policy.max_retries.max(3);
+                    if consecutive_network_stalls > max_network_stalls {
+                        task.status = TaskStatus::Failed;
+                        task.error = Some(format!(
+                            "连续 {} 次网络流中断且无实质进展，已保留已有分片：{}",
+                            consecutive_network_stalls, error
+                        ));
+                        task.speed = 0;
+                        task.eta_seconds = None;
+                        task.retry_count = attempt;
+                        task.active_connections = 0;
+                        for segment in &mut task.segments {
+                            if segment.status == "downloading" {
+                                segment.status = "failed".into();
+                            }
+                        }
+                        if !manager.save_worker_state(&mut task).await {
+                            break;
+                        }
+                        manager.emit_task("updated", &task);
+                        manager.notify_download_failed(&task).await;
+                        break;
                     }
                     task.status = TaskStatus::WaitingNetwork;
                     task.error = Some("网络不可用，恢复连接后将自动续传".into());
@@ -5002,6 +5034,17 @@ fn task_client_builder(
         // Some CDN/proxy combinations fail HTTP/2 flow control as the receive window grows.
         // Keep normal ALPN negotiation, with a fixed receive window for these tracks.
         builder = builder.http2_adaptive_window(false);
+    }
+    if media_source::is_twitter_cdn(&task.url)
+        || task
+            .final_url
+            .as_deref()
+            .is_some_and(media_source::is_twitter_cdn)
+    {
+        // video.twimg.com / pbs.twimg.com 经 Cloudflare/Fastly 复用单条 HTTP/2 连接时，
+        // 在代理与移动端 VPN 下并发 Range 易触发流控卡死或 GOAWAY 级联断流；
+        // 强制使用独立 HTTP/1.1 连接，保证各分片互不干扰。
+        builder = builder.http1_only();
     }
     let is_private = is_task_lan_or_tailscale(task);
     match task.proxy_override.as_deref() {

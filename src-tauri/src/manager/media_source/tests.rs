@@ -115,6 +115,12 @@ fn twitter_cdn_detection_and_page_validation_reject_spoofed_or_non_status_urls()
     assert!(is_direct_media_cdn(
         "https://pbs.twimg.com/media/Gsample.jpg"
     ));
+    assert!(is_twitter_cdn(
+        "https://video.twimg.com/amplify_video/2130702961865072640/vid/avc1/1080x1920/clip.mp4?tag=29"
+    ));
+    assert!(is_twitter_cdn("https://pbs.twimg.com/media/Gsample.jpg"));
+    assert!(!is_twitter_cdn("https://v3-dy-o.zjcdn.com/media/file.mp4"));
+    assert!(!is_twitter_cdn("https://video.twimg.com.evil.example/clip.mp4"));
     assert!(!is_direct_media_cdn(
         "https://x.com/sample_user/status/1900123456789012345"
     ));

@@ -16,7 +16,7 @@ final class FxEmbedPost {
     static PlatformMedia.Result parse(JSONObject body,String id,String page) {
         if(body.optInt("code")!=200) throw new IllegalArgumentException(status(body.optInt("code")));
         JSONObject tweet=body.optJSONObject("tweet");
-        if(tweet==null || !id.equals(tweet.opt("id")))
+        if(tweet==null || !id.equals(tweet.optString("id","")))
             throw new IllegalArgumentException("FxEmbed 返回的帖子编号不匹配，请重试或打开 X 原帖");
         JSONObject author=tweet.optJSONObject("author");
         if(author!=null && Boolean.TRUE.equals(author.opt("protected")) || tweet.optJSONObject("tombstone")!=null)
