@@ -10,7 +10,9 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -31,6 +33,7 @@ final class DouyinPlayer {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private long stageStart;
+    private int stageId;
     private boolean second;
     private PlatformMedia.Result fallback;
 
@@ -86,6 +89,12 @@ final class DouyinPlayer {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !DouyinDirect.official(MediaLinks.web(request.getUrl().toString()));
             }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) onStageFailure(stageId, 0);
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) onStageFailure(stageId, response.getStatusCode());
+            }
         });
         FrameLayout root = activity.findViewById(android.R.id.content);
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -95,26 +104,61 @@ final class DouyinPlayer {
         web.setTranslationX(-activity.getResources().getDisplayMetrics().widthPixels * 2f);
         root.addView(web, 0, new FrameLayout.LayoutParams(480, 640));
         // The authorized session belongs to the work page; host-only and path-specific cookies cannot serve the embed.
-        navigate(firstPage(id, gallery, account));
+        // Guest galleries are not rendered by open.douyin.com/player/video, so go directly to the share note page.
+        if (!account && gallery) {
+            second = true;
+            navigate("https://www.iesdouyin.com/share/note/" + id + "/");
+        } else {
+            navigate(firstPage(id, gallery, account));
+        }
     }
 
     private void navigate(String url) {
+        main.removeCallbacksAndMessages(null);
+        stageId++;
+        fallback = null;
         stageStart = SystemClock.uptimeMillis();
         web.loadUrl(url);
-        main.postDelayed(this::probe, 350);
+        int current = stageId;
+        main.postDelayed(() -> probe(current), 350);
     }
 
-    private void probe() {
-        if (web == null) return;
+    private void onStageFailure(int failedStage, int httpCode) {
+        if (web == null || failedStage != stageId) return;
+        if (!second) {
+            if (owner.hasShareFallback()) {
+                owner.failOrFallback("抖音官方播放器加载失败");
+                return;
+            }
+            advanceToFallback();
+            return;
+        }
+        if (httpCode == 401 || httpCode == 403) owner.access(page);
+        else if (httpCode == 429) owner.failOrFallback("抖音请求过于频繁，请稍后重试");
+        else if (httpCode >= 400) owner.failOrFallback("抖音来源返回 HTTP " + httpCode + "，请检查作品链接后重试");
+        else owner.failOrFallback("无法连接抖音官方播放器，请检查网络或代理设置后重试");
+    }
+
+    private void advanceToFallback() {
+        second = true;
+        navigate("https://www.iesdouyin.com/share/" + (gallery ? "note/" : "video/") + id + "/");
+    }
+
+    private void probe(int currentStage) {
+        if (web == null || currentStage != stageId) return;
         String url = web.getUrl();
         if (url != null && !DouyinDirect.official(MediaLinks.web(url))) { owner.access(page); return; }
         web.evaluateJavascript(script, raw -> {
-            if (web == null) return;
+            if (web == null || currentStage != stageId) return;
             try {
                 JSONObject data = new JSONObject(raw);
                 if (data.optBoolean("drm")) { owner.fail("这部抖音作品受 DRM 保护，无法下载"); return; }
                 if (data.optBoolean("denied")) { owner.fail("作者已关闭这部抖音作品的下载权限"); return; }
-                if (data.optBoolean("access")) {owner.access(page);return;}
+                if (data.optBoolean("access")) {
+                    if (!second && !owner.hasShareFallback()) { advanceToFallback(); return; }
+                    owner.access(page);
+                    return;
+                }
                 PlatformMedia.Result current = formats(page,id,data,url,false);
                 if (!current.formats.isEmpty()) {
                     if (data.optBoolean("structured")) { owner.success(current); return; }
@@ -123,11 +167,10 @@ final class DouyinPlayer {
             } catch (Exception ignored) { /* The WebView may still be replacing its document. */ }
             long elapsed = SystemClock.uptimeMillis() - stageStart;
             if (fallback != null && elapsed >= 6000) { owner.success(fallback); return; }
-            if (elapsed < (second ? 9000 : 13000)) { main.postDelayed(this::probe, 550); return; }
-            if (!second) {
-                second = true;
-                navigate("https://www.iesdouyin.com/share/" + (gallery ? "note/" : "video/") + id + "/");
-            } else owner.fail("抖音未返回可下载的作品，请在原站检查链接是否仍然有效");
+            long limit = second ? 9000 : (owner.hasShareFallback() ? 6000 : 13000);
+            if (elapsed < limit) { main.postDelayed(() -> probe(currentStage), 550); return; }
+            if (!second && !owner.hasShareFallback()) advanceToFallback();
+            else owner.failOrFallback("抖音未返回可下载的作品，请在原站检查链接是否仍然有效");
         });
     }
 
@@ -151,6 +194,18 @@ final class DouyinPlayer {
                 MediaLinks.filename(title,index,ext), target, "", image ? "image" : "http",
                 item.optInt("height"), item.optLong("bitrate"));
             if (image) f.withGroup("image-" + index);
+            else {
+                JSONArray alternates = item.optJSONArray("alternates");
+                if (alternates != null && alternates.length() > 0) {
+                    List<String> backups = new ArrayList<>();
+                    for (int j = 0; j < alternates.length() && backups.size() < 7; j++) {
+                        String alt = alternates.optString(j);
+                        boolean validAlt = isolated ? DouyinGuestSession.publicMedia(alt) : MediaLinks.web(alt) != null && alt.length() <= 16384;
+                        if (validAlt && !alt.equals(target) && !backups.contains(alt)) backups.add(alt);
+                    }
+                    f.withAlternates(backups);
+                }
+            }
             result.add(f.withReferer(MediaLinks.referer(referer == null ? page : referer, target)));
         }
         return new PlatformMedia.Result(page, title, result, Collections.emptyList());

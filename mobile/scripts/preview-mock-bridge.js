@@ -295,7 +295,7 @@
     { key: "baidupan", name: "百度网盘", category: "drive", host: "pan.baidu.com", logged_in: true },
     { key: "quark", name: "夸克网盘", category: "drive", host: "pan.quark.cn", logged_in: false },
   ];
-  const verified = { app_version: "0.10.32.1", tool_version: "builtin", sample: "公开视频实测通过", scope: "download", result: "passed" };
+  const verified = { app_version: "0.10.34.1", tool_version: "builtin", sample: "公开视频实测通过", scope: "download", result: "passed" };
   let compatList = [
     { platform: "bilibili", level: "verified", notes: "支持多 P、番剧与 FLV/HLS 直播录制", verification: verified, last_tested_at: "2026-12-04" },
     { platform: "douyin", level: "verified", notes: "支持无水印视频、图集与直播录制", verification: verified, last_tested_at: "2026-12-04" },
@@ -431,7 +431,7 @@
       case "bootstrap":
         return ok({
           tasks: tasks.map(t => ({ ...t })),
-          version: "0.10.32.1",
+          version: "0.10.34.1",
           online: true,
           metered: false,
           theme_mode: mobilePrefs.theme_mode,
@@ -455,7 +455,7 @@
         return ok({ ...mobilePrefs });
       case "app_info":
         return ok({
-          version: "0.10.32.1", core_version: "0.10.32", version_code: 1003201, abi: "arm64-v8a",
+          version: "0.10.34.1", core_version: "0.10.34", version_code: 1003401, abi: "arm64-v8a",
           supported_abis: ["arm64-v8a", "x86_64"], android_sdk: 35,
           engines: ["Rust HTTP Range", "librqbit BT", "原生混流"],
           used_bytes: 168 * MB, available_bytes: 24 * 1024 * MB, file_count: 4,
@@ -469,10 +469,10 @@
       case "app_check_update":
         updatePrefs.last_check_at = Date.now();
         if (!simulateUpdate) {
-          return ok({ current_version: "0.10.32.1", has_update: false, abi: "arm64-v8a", checked_at: updatePrefs.last_check_at });
+          return ok({ current_version: "0.10.34.1", has_update: false, abi: "arm64-v8a", checked_at: updatePrefs.last_check_at });
         }
         return ok({
-          current_version: "0.10.32.1", has_update: true, abi: "arm64-v8a", checked_at: updatePrefs.last_check_at,
+          current_version: "0.10.34.1", has_update: true, abi: "arm64-v8a", checked_at: updatePrefs.last_check_at,
           latest: {
             version: "0.10.33.1", release_date: "2026-12-05",
             release_notes: "- 预览模拟更新弹窗展示\n- 支持包内 SHA-256 校验与系统安装器唤起",

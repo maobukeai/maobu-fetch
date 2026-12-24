@@ -7,7 +7,7 @@ import puppeteer from "puppeteer-core";
 import { createAuditServer } from "./ui-server.mjs";
 import { mediaUiFixture } from "./media-ui-fixture.mjs";
 import { checkBilibiliCollectionSubmit, checkCloudOfficialFallback, checkDouyinSubmit, checkGallerySubmit, checkPan123PassCode, checkQuarkIncompleteSelection, checkSourceSelection, checkTelegramSubmit, checkWeiboSubmit, checkXSpaceSubmit } from "./media-submit-checks.mjs";
-import { checkFxEmbed } from "./fxembed-ui-checks.mjs";
+import { checkFxEmbed, checkXOfficialFallback } from "./fxembed-ui-checks.mjs";
 
 const output = await mkdtemp(path.join(tmpdir(), "maobu-media-ui-"));
 const server = await createAuditServer(output);
@@ -21,13 +21,53 @@ server.middlewares.stack.unshift(server.middlewares.stack.pop());
 let browser;
 const results = [];
 const inputStyles = [];
-const luminance = (color) => color.match(/[\d.]+/g).slice(0,3).map(Number)
+const luminance = (color) => color.slice(0, 3)
   .map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value+.055)/1.055)**2.4)
   .reduce((sum,value,index) => sum + value * [.2126,.7152,.0722][index],0);
-const contrast = (foreground,background) => {
-  const values = [luminance(foreground),luminance(background)].sort((a,b)=>b-a);
+const contrast = (foreground, background) => {
+  const alpha = foreground[3] / 255;
+  const paintedText = background.map((channel, index) => channel + (foreground[index] - channel) * alpha);
+  const values = [luminance(paintedText), luminance(background)].sort((a,b)=>b-a);
   return (values[0]+.05)/(values[1]+.05);
 };
+
+async function inputContrast(page, input) {
+  // Sample the actual painted backdrop, which includes the dialog's translucent pseudo-element.
+  const textFill = "-webkit-text-fill-color";
+  const textColor = await input.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), textFill);
+  const previous = await input.evaluate((element, property) => {
+    const before = [element.style.getPropertyValue(property), element.style.getPropertyPriority(property)];
+    element.style.setProperty(property, "transparent", "important");
+    return before;
+  }, textFill);
+  let screenshot;
+  try {
+    screenshot = await input.screenshot({encoding: "base64"});
+  } finally {
+    await input.evaluate((element, property, [value, priority]) => {
+      if (value) element.style.setProperty(property, value, priority);
+      else element.style.removeProperty(property);
+    }, textFill, previous);
+  }
+  const {foreground, backgrounds} = await page.evaluate(async (png, color) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const backgrounds = [.25, .5, .75].map(position =>
+      Array.from(context.getImageData(Math.floor(canvas.width * position), Math.floor(canvas.height / 2), 1, 1).data.slice(0, 3)));
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return {foreground: Array.from(context.getImageData(0, 0, 1, 1).data), backgrounds};
+  }, screenshot, textColor);
+  return {backgrounds, contrastRatio: Math.min(...backgrounds.map(background => contrast(foreground, background)))};
+}
+
 try {
   await server.listen();
   browser = await puppeteer.launch({ headless:true, pipe:true, timeout:120000,
@@ -43,6 +83,7 @@ try {
   page.on("pageerror", error => { errors.push(String(error)); console.error(String(error)); });
   const base = `http://127.0.0.1:${server.httpServer.address().port}/__media-audit.html`;
   await checkFxEmbed(page, base, results, output);
+  await checkXOfficialFallback(page, base, results);
   await checkDouyinSubmit(page, base, results);
   await checkGallerySubmit(page, base, results);
   await checkWeiboSubmit(page, base, results);
@@ -171,10 +212,17 @@ try {
       inputs:inputs.map(input=>({value:input.value,type:input.type,disabled:input.disabled,parent:input.parentElement.className,
         background:getComputedStyle(input).backgroundColor,color:getComputedStyle(input).color}))
     }),`${width}x${height}-${scale}-${theme}`));
-    for (const input of inputStyles.at(-1).inputs.filter(input => input.type === "text" && !input.disabled)) {
-      assert.ok(contrast(input.color,input.background) >= 4.5,
-        `Unreadable ${theme} input: ${input.color} on ${input.background}`);
+    const controls = await page.$$(".new-task-form input");
+    const measured = inputStyles.at(-1).inputs;
+    for (const [index, input] of measured.entries()) {
+      const control = controls[index];
+      if (input.type !== "text" || input.disabled || !(await control.isVisible())) continue;
+      Object.assign(input, await inputContrast(page, control));
+      assert.ok(input.contrastRatio >= 4.5,
+        `Unreadable ${theme} input: ${input.color} on ${JSON.stringify(input.backgrounds)} (${input.contrastRatio.toFixed(2)}:1)`);
     }
+    assert.ok(measured.some(input => Number.isFinite(input.contrastRatio)), "Expected at least one measured text input");
+    await page.$eval(".episode-picker-list", list => list.scrollIntoView({block:"center"}));
     await page.screenshot({path:path.join(output,`${width}x${height}-${scale}-${theme}.png`)});
   }
   assert.deepEqual(errors,[]);

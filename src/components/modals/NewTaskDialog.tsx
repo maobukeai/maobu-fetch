@@ -29,7 +29,10 @@ import {
   telegramMessageLink, telegramScopeUrl,
 } from "../../media-page-url";
 import { telegramInput } from "../../telegram-downloads";
-import { fxFiles, fxGroups, isXShortLink, isXSpacePage, normalizeXPostUrl, xPostId, type FxSelection } from "../../fxembed";
+import {
+  fxFiles, fxGroups, isXShortLink, isXSpacePage, normalizeXPostUrl, usesXAttachmentPicker,
+  X_SYNDICATION_EXTRACTOR, xPostId, xSyndicationVideoUrl, type FxSelection,
+} from "../../fxembed";
 import { FxMediaPicker } from "./FxMediaPicker";
 import { t, useLocale } from "../../i18n";
 import type {
@@ -312,13 +315,17 @@ export function NewTaskDialog({
   sourceRef.current = singleUrl;
   const postId = xPostId(singleUrl, normalizedUrlPreview);
   const isFx = media?.extractor === "FxEmbed";
+  const isXOfficial = media?.extractor === X_SYNDICATION_EXTRACTOR;
+  const isPublicX = isFx || isXOfficial;
   const selectedFormat = media?.formats.find((item) => item.id === format);
-  const nativeMediaUrl = selectedFormat && !selectedFormat.requires_ffmpeg
-    && ["Douyin", "DouyinLive", "TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic", "TelegramPublic"].includes(media?.extractor || "")
-    ? selectedFormat.url || undefined : undefined;
+  const nativeMediaUrl = isXOfficial ? xSyndicationVideoUrl(selectedFormat)
+    : selectedFormat && !selectedFormat.requires_ffmpeg
+      && ["Douyin", "DouyinLive", "TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic", "TelegramPublic"].includes(media?.extractor || "")
+      ? selectedFormat.url || undefined : undefined;
   const fxMedia = useMemo(() => fxGroups(media), [media]);
+  const groupedX = fxMedia.length > 0;
   const selectedFx = fxFiles(fxMedia, fxSelection, fileName || media?.title || "");
-  const precheckUrl = enterpriseBaiduPage || telegram ? "" : isFx
+  const precheckUrl = enterpriseBaiduPage || telegram ? "" : groupedX
     ? (selectedFx.length === 1 ? selectedFx[0].url : "")
     : (postId || isXShortLink(singleUrl)) && !media ? "" : lines[0];
   const isLocalTorrent = !!singleUrl && !/^https?:/i.test(singleUrl) && /\.torrent$/i.test(singleUrl);
@@ -581,7 +588,7 @@ export function NewTaskDialog({
     };
   }, [urls, lines, telegram]);
 
-  const requestedFilename = isFx ? selectedFx[0]?.file_name : (media || userEditedFileName.current) && fileName ? fileName : undefined;
+  const requestedFilename = groupedX ? selectedFx[0]?.file_name : (media || userEditedFileName.current) && fileName ? fileName : undefined;
   useEffect(() => {
     if (userEditedFileName.current || media?.extractor !== "DouyinLive" || !media.is_live || !format) return;
     const flv = /^live-flv(?:-|$)/.test(format), hls = /^live-hls(?:-|$)/.test(format);
@@ -615,7 +622,7 @@ export function NewTaskDialog({
       setDuplicateResult(undefined);
 
       const reqHeaders: Record<string, string> =
-        !isFx && !telegram ? buildCustomHeaders() : {};
+        !isPublicX && !telegram ? buildCustomHeaders() : {};
 
       try {
         const result = await api.precheck({
@@ -634,10 +641,10 @@ export function NewTaskDialog({
           result.file_name && cleanupRules.length > 0
             ? applyFilenameCleanup(result.file_name, cleanupRules)
             : result.file_name;
-        const effectiveFileName = isFx ? requestedFilename : userEditedFileName.current
+        const effectiveFileName = groupedX ? requestedFilename : userEditedFileName.current
           ? fileName
           : finalFileName || fileName;
-        if (!isFx && !userEditedFileName.current && finalFileName) {
+        if (!groupedX && !userEditedFileName.current && finalFileName) {
           setFileName(finalFileName);
         }
         try {
@@ -667,7 +674,7 @@ export function NewTaskDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [urls, destination, buildCustomHeaders, requestedFilename, precheckUrl, isFx, telegram]);
+  }, [urls, destination, buildCustomHeaders, requestedFilename, precheckUrl, groupedX, isPublicX, telegram]);
 
   const runPrecheckNow = useCallback(() => {
     const firstUrl = precheckUrl;
@@ -682,7 +689,7 @@ export function NewTaskDialog({
     setPrecheckError(undefined);
 
     const reqHeaders: Record<string, string> =
-      !isFx && !telegram ? buildCustomHeaders() : {};
+      !isPublicX && !telegram ? buildCustomHeaders() : {};
 
     void (async () => {
       try {
@@ -702,10 +709,10 @@ export function NewTaskDialog({
           result.file_name && cleanupRules.length > 0
             ? applyFilenameCleanup(result.file_name, cleanupRules)
             : result.file_name;
-        const effectiveFileName = isFx ? requestedFilename : userEditedFileName.current
+        const effectiveFileName = groupedX ? requestedFilename : userEditedFileName.current
           ? fileName
           : finalFileName || fileName;
-        if (!isFx && !userEditedFileName.current && finalFileName) {
+        if (!groupedX && !userEditedFileName.current && finalFileName) {
           setFileName(finalFileName);
         }
         try {
@@ -728,7 +735,7 @@ export function NewTaskDialog({
         if (seq === precheckSeqRef.current) setPrecheckLoading(false);
       }
     })();
-  }, [lines, destination, buildCustomHeaders, fileName, cleanupRules, requestedFilename, precheckUrl, isFx, telegram]);
+  }, [lines, destination, buildCustomHeaders, fileName, cleanupRules, requestedFilename, precheckUrl, groupedX, isPublicX, telegram]);
 
   const suffixedFileName = (name: string): string => {
     if (!name) return `download-${Date.now()}.bin`;
@@ -805,7 +812,7 @@ export function NewTaskDialog({
   const hasConflicts = !isAnyCloudActive && activeConflicts.length > 0;
   const hasDuplicates = !isAnyCloudActive && Boolean(duplicateResult?.matches?.length);
   const isGalleryWithoutSelection =
-    (isFx ? selectedFx.length === 0 : media?.media_type === "gallery" && selectedImageIds.size === 0) ||
+    (groupedX ? selectedFx.length === 0 : media?.media_type === "gallery" && selectedImageIds.size === 0) ||
     (media?.media_type === "collection" && selectedEpisodeIndices.size === 0);
   const showConflictOptions = hasConflicts && !hasDuplicates;
 
@@ -905,7 +912,7 @@ export function NewTaskDialog({
       if (activeProbe.current !== ticket) return;
       if (result.drm)
         throw new Error("检测到 DRM 保护，猫步下载器不处理此内容");
-      if (result.extractor === "FxEmbed") {
+      if (usesXAttachmentPicker(result)) {
         const groups = fxGroups(result);
         if (!groups.length) throw new Error("这条公开帖子没有可下载的图片或视频");
         setFxSelection(Object.fromEntries(groups.map(g => [g.index, g.formats[0].id])));
@@ -945,7 +952,8 @@ export function NewTaskDialog({
         if (!userEditedFileName.current) setFileName(`${safeDisplayName(result.title)}.${selected.extension || "m4a"}`);
       } else {
         const hasFfmpeg = result.ffmpeg_available ?? toolStatus?.ffmpeg_available ?? false;
-        const selection = selectInitialVideoFormat(result.formats, hasFfmpeg, ["TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic"].includes(result.extractor || ""));
+        const verifiedOriginal = [X_SYNDICATION_EXTRACTOR, "TikTokPublic", "KuaishouPublic", "Xiaohongshu", "XiguaPublic", "WeiboPublic"].includes(result.extractor || "");
+        const selection = selectInitialVideoFormat(result.formats, hasFfmpeg, verifiedOriginal);
         setFormat(selection.formatId);
         setMediaSelectionNotice(selection.notice);
         if (!userEditedFileName.current) setFileName(`${safeDisplayName(result.title)}.mp4`);
@@ -1134,8 +1142,8 @@ export function NewTaskDialog({
       setDiskConfirm({ override: overrideFileName });
       return;
     }
-    const headers: Record<string, string> = buildCustomHeaders();
-    if (media && !isFx && ["video", "mixed", "audio"].includes(media.media_type) && !selectedFormat) {
+    const headers: Record<string, string> = isPublicX ? {} : buildCustomHeaders();
+    if (media && !groupedX && ["video", "mixed", "audio"].includes(media.media_type) && !selectedFormat) {
       setError(media.extractor === "TelegramPublic" ? "请先选择要下载的 Telegram 公开视频" : "请先选择要下载的原片或音视频格式");
       setBusy(false);
       return;
@@ -1212,7 +1220,7 @@ export function NewTaskDialog({
       setBusy(false);
       return;
     }
-    if (!isFx && media?.media_type === "gallery") {
+    if (!groupedX && media?.media_type === "gallery") {
       const allImages = media.formats.filter(item => item.image_url);
       const imageItems = allImages.filter(item => selectedImageIds.has(item.id));
       if (imageItems.length === 0) {
@@ -1711,7 +1719,7 @@ export function NewTaskDialog({
     const template: Omit<NewTaskRequest, "url"> = {
       file_name: activeFileName || undefined,
       destination,
-      headers: isFx ? {} : headers,
+      headers,
       scheduled_at: schedule ? new Date(schedule).getTime() : undefined,
       priority,
       expected_checksum: checksum || undefined,
@@ -1720,7 +1728,7 @@ export function NewTaskDialog({
       collision_policy: policy,
       completion_action: lines.length > 1 || selectedFx.length > 1 ? "none" : completionAction,
       connection_count: connections,
-      media: media && !isFx
+      media: media && !groupedX
         ? {
             extractor: media.extractor,
             is_live: media.is_live === true,
@@ -1736,7 +1744,7 @@ export function NewTaskDialog({
         userEditedFileName.current || overrideFileName !== undefined,
     };
     try {
-      if (isFx && media) {
+      if (groupedX && media) {
         const files = fxFiles(fxMedia, fxSelection, activeFileName || media.title);
         if (!files.length) throw new Error("请至少选择一个媒体文件");
         const results = await createSelectedTasks(files, item => api.add({ ...template, ...item }));
@@ -2643,7 +2651,7 @@ ${String(cause)}`);
                     <span>{platformCompat.notes}</span>
                   </div>
                 )}
-              {detectedPlatform === "twitter" && !isFx && (
+              {detectedPlatform === "twitter" && !isPublicX && (
                 <div
                   className="url-platform-hint"
                   title="FxEmbed 只会收到帖子编号"
@@ -2821,7 +2829,7 @@ ${String(cause)}`);
               }
             }} />}
 
-          {!isFx && !telegram && !nativeMediaUrl && toolStatus &&
+          {!isPublicX && !telegram && !nativeMediaUrl && toolStatus &&
             (!toolStatus.yt_dlp_available ||
               ((media?.formats.find((item) => item.id === format)?.requires_ffmpeg ||
                 (!format && media?.formats.some((item) => item.requires_ffmpeg))) &&
@@ -2839,7 +2847,7 @@ ${String(cause)}`);
           {media && (
             <div className="media-result-card">
               <div className="media-result-header">
-                <span className="media-tag">{isFx ? "FxEmbed" : "已探测媒体"}</span>
+                <span className="media-tag">{isFx ? "FxEmbed" : isXOfficial ? "X 官方" : "已探测媒体"}</span>
                 <strong>{media.title}</strong>
               </div>
               {mediaSelectionNotice && !format && (
@@ -2871,7 +2879,7 @@ ${String(cause)}`);
                   })()}
                 </div>
               )}
-              {isFx ? <FxMediaPicker groups={fxMedia} selected={fxSelection} onChange={setFxSelection} /> : media.media_type === "gallery" ? (
+              {groupedX ? <FxMediaPicker groups={fxMedia} selected={fxSelection} onChange={setFxSelection} /> : media.media_type === "gallery" ? (
                 <GalleryPicker
                   formats={media.formats}
                   thumbnail={media.thumbnail}

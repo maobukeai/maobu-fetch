@@ -36,6 +36,7 @@ api.imageViewerGetFolderImages = async path => {
 api.playerGetFolderVideos = api.imageViewerGetFolderImages;
 api.releaseHttpDownloadPreview = async source => { released.push(source); };
 api.playerGetMatchedSubtitles = async path => [item(path + '.srt')];
+api.playerGetChapters = async () => [];
 api.playerReadSubtitleContent = async path => path.startsWith('old') ? wait('old-subtitle') : '1\\n00:00:00,000 --> 00:00:10,000\\nnew subtitle';
 window.audit = { waiting, scans, sources, released, names, item,
   open: (path, title) => emit(image ? 'image-viewer-load-file' : 'player-load-file', {file:path, title}),

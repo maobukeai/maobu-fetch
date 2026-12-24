@@ -20,6 +20,54 @@ fn public_xigua_and_kuaishou_download_on_isolated_webview2() {
 }
 
 #[test]
+#[ignore = "opt-in Douyin guest audit using MAOBU_TEST_PUBLIC_SAMPLES and MAOBU_TEST_PUBLIC_MANIFEST"]
+fn public_douyin_samples_download_on_isolated_webview2() {
+    run_isolated(|app| async move {
+        super::site_cases::public_samples(&app).await;
+        Ok(())
+    });
+}
+
+#[test]
+#[ignore = "local audit requiring an installed Windows WebView2 runtime"]
+fn isolated_guest_controllers_start_and_release_repeatedly_without_network() {
+    run_isolated(|app| async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|error| error.to_string())?;
+        let proxy = format!(
+            "http://maobu:{}@{}",
+            Uuid::new_v4().simple(),
+            listener.local_addr().map_err(|error| error.to_string())?,
+        );
+        let page = url::Url::parse("about:blank").map_err(|error| error.to_string())?;
+        let cancel = CancellationToken::new();
+        let sample = || {
+            media_platforms::test_guest_dom(
+                &app,
+                &page,
+                &proxy,
+                &cancel,
+                |url| url.as_str() == "about:blank",
+                "({done:true, blank:location.href==='about:blank'})",
+            )
+        };
+        for _ in 0..4 {
+            let value = sample().await?.ok_or("WebView2 未返回本地测试文档")?;
+            assert_eq!(value["blank"], true);
+        }
+        let (first, second) = tokio::try_join!(sample(), sample())?;
+        for value in [first, second] {
+            assert_eq!(
+                value.ok_or("并发 WebView2 未返回本地测试文档")?["blank"],
+                true,
+            );
+        }
+        Ok(())
+    });
+}
+
+#[test]
 #[ignore = "opt-in live public room via MAOBU_TEST_PUBLIC_BILIBILI_ROOM and installed media tools"]
 fn public_bilibili_live_records_on_windows() {
     let room =

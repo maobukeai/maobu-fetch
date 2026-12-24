@@ -138,7 +138,10 @@ async fn inspect_post(client: &Client, input: &str) -> (Post, bool) {
         Ok(html) => html,
         Err(reason) if reason == ACCESS => {
             return (
-                empty.problem("Telegram 未公开这条消息的附件，请在官方客户端或授权窗口查看。", true),
+                empty.problem(
+                    "Telegram 未公开这条消息的附件，请在官方客户端或授权窗口查看。",
+                    true,
+                ),
                 false,
             )
         }
@@ -146,7 +149,10 @@ async fn inspect_post(client: &Client, input: &str) -> (Post, bool) {
     };
     let Some(found) = attachment::discover(&html, &post) else {
         return (
-            empty.problem("Telegram 未公开这条消息的附件，请在官方客户端或授权窗口查看。", true),
+            empty.problem(
+                "Telegram 未公开这条消息的附件，请在官方客户端或授权窗口查看。",
+                true,
+            ),
             false,
         );
     };
@@ -161,15 +167,22 @@ async fn inspect_post(client: &Client, input: &str) -> (Post, bool) {
     let document = found.document;
     let document_extra = found.document_extra;
     let truncated = found.items.len() > 12;
-    empty.attachments = stream::iter(found.items.into_iter().take(12).enumerate())
-        .map(|(index, candidate)| {
-            verify::confirm(client, candidate, &name, post.username, index)
-        })
-        .buffered(4)
-        .filter_map(std::future::ready)
-        .collect()
-        .await;
+    let mut deferred = false;
+    let mut temporary = false;
+    let mut probes = stream::iter(found.items.into_iter().take(12).enumerate())
+        .map(|(index, candidate)| verify::confirm(client, candidate, &name, post.username, index))
+        .buffered(4);
+    while let Some(result) = probes.next().await {
+        match result {
+            Ok(attachment) => empty.attachments.push(attachment),
+            Err(verify::ProbeFailure::RetryLater) => deferred = true,
+            Err(verify::ProbeFailure::Temporary) => temporary = true,
+            Err(verify::ProbeFailure::Rejected) => {}
+        }
+    }
     let post = match empty.attachments.len() {
+        _ if deferred => empty.problem("Telegram 暂时限制了附件请求，请稍后重新解析。", true),
+        _ if temporary => empty.problem("Telegram 附件暂时无法验证，请检查网络后重新解析。", true),
         0 => {
             let reason = if too_big {
                 "这条消息的媒体超过 Telegram 网页公开预览大小上限（通常约 20MB），请通过授权下载获取。".into()

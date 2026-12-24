@@ -55,5 +55,8 @@ pub(super) async fn receive_response<O: StreamObserver>(
     }.await;
     // 取消、网络断开、长度校验失败都必须完成 flush；失败不能被当作已暂停成功。
     file.flush().await.map_err(|error| format!("保存下载分片失败：{error}"))?;
+    if result.is_ok() {
+        file.get_ref().sync_all().await.map_err(|error| format!("同步下载临时文件失败：{error}"))?;
+    }
     result
 }

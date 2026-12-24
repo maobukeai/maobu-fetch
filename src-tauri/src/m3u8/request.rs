@@ -1,4 +1,5 @@
 //! Bounded, cancellable HLS requests shared by playlists, keys and media.
+use crate::manager::http_cooldown::{self, Cooldown};
 use futures_util::StreamExt;
 use reqwest::{
     header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED, RANGE},
@@ -99,6 +100,7 @@ pub struct HlsClient {
     pub headers: HashMap<String, String>,
     pub cancel: CancellationToken,
     pub progress: Arc<TransferProgress>,
+    pub(crate) cooldown: Arc<Cooldown>,
     pub limit: LimitHook,
     pub retries: u32,
     #[cfg(target_os = "android")]
@@ -114,7 +116,7 @@ pub struct FetchedBytes {
 
 pub(crate) struct ActiveRequest(Arc<TransferProgress>);
 impl ActiveRequest {
-    pub(crate) fn new(progress: Arc<TransferProgress>) -> Self {
+    fn new(progress: Arc<TransferProgress>) -> Self {
         progress.active_connections.fetch_add(1, Ordering::Relaxed);
         Self(progress)
     }
@@ -201,7 +203,7 @@ impl HlsClient {
         method: Method,
         url: &str,
         range: Option<(u64, Option<u64>)>,
-    ) -> Result<Response, String> {
+    ) -> Result<(Response, ActiveRequest), String> {
         let mut current = url::Url::parse(url).map_err(|_| "M3U8 校验失败：请求地址无效")?;
         let mut visited = std::collections::HashSet::new();
         for hop in 0..=10 {
@@ -218,9 +220,21 @@ impl HlsClient {
                     .ok_or("M3U8 校验失败：字节范围无效")?;
                 request = request.header(RANGE, format!("bytes={start}-{end}"));
             }
+            self.cooldown.wait(&self.cancel, Duration::ZERO).await?;
+            let active = ActiveRequest::new(self.progress.clone());
             let response = self.send_once(request).await?;
-            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
+            if let Some(error) = self.cooldown.observe(&response).await {
+                return Err(error);
+            }
+            let status = response.status();
+            if status == StatusCode::REQUEST_TIMEOUT
+                || (status.is_server_error()
+                    && !matches!(status, StatusCode::NOT_IMPLEMENTED | StatusCode::HTTP_VERSION_NOT_SUPPORTED))
+            {
+                return Err(format!("获取 M3U8 数据失败：HTTP {}", status.as_u16()));
+            }
+            if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok((response, active));
             }
             if hop == 10 {
                 return Err("M3U8 校验失败：重定向超过 10 次，请更新媒体链接".into());
@@ -258,12 +272,9 @@ impl HlsClient {
         }
         #[cfg(target_os = "android")]
         let _slot = self.rendition_permit().await?;
-        let _active = ActiveRequest::new(self.progress.clone());
-        let response = match self.send(Method::HEAD, url, None).await {
-            Ok(response) => response,
-            Err(error) if self.cancel.is_cancelled() => return Err(error),
-            Err(_) => return Ok(false),
-        };
+        let (response, _active) = self
+            .retry_request(|_| self.send(Method::HEAD, url, None))
+            .await?;
         if !response.status().is_success() {
             return Ok(false);
         }
@@ -281,15 +292,24 @@ impl HlsClient {
         range: Option<(u64, Option<u64>)>,
         max_bytes: u64,
     ) -> Result<FetchedBytes, String> {
+        self.retry_request(|attempt| self.fetch_once(url, range, max_bytes, attempt))
+            .await
+    }
+
+    async fn retry_request<T, F>(&self, mut request: impl FnMut(u32) -> F) -> Result<T, String>
+    where
+        F: Future<Output = Result<T, String>>,
+    {
         let mut attempt = 0;
         loop {
-            match self.fetch_once(url, range, max_bytes, attempt).await {
+            match request(attempt).await {
                 Ok(value) => return Ok(value),
                 Err(error)
                     if self.cancel.is_cancelled()
                         || (error.starts_with("M3U8 校验失败")
                             && !error.starts_with("M3U8 校验失败：响应长度不完整或为空"))
                         || error.starts_with("REMOTE_CHANGED:")
+                        || http_cooldown::deferred_message(&error).is_some()
                         || attempt >= self.retries =>
                 {
                     return Err(error)
@@ -316,7 +336,6 @@ impl HlsClient {
     ) -> Result<FetchedBytes, String> {
         #[cfg(target_os = "android")]
         let _slot = self.rendition_permit().await?;
-        let _active = ActiveRequest::new(self.progress.clone());
         let first = range;
         #[cfg(target_os = "android")]
         let first = if _attempt > 0 && self.track_validator.is_some() {
@@ -324,7 +343,7 @@ impl HlsClient {
         } else {
             first
         };
-        let response = self.send(Method::GET, url, first).await?;
+        let (response, active) = self.send(Method::GET, url, first).await?;
         let expected = self.response_length(&response, first, max_bytes)?;
         let budget = range
             .map(|(size, _)| size)
@@ -349,6 +368,7 @@ impl HlsClient {
             .map_err(|_| "M3U8 媒体缓冲内存不足，请减少同时下载任务后重试")?;
         self.read_body(response, &mut bytes, expected, budget)
             .await?;
+        drop(active);
         #[cfg(target_os = "android")]
         if first != range {
             let (length, offset) = range.ok_or("音视频子范围无效")?;
@@ -357,7 +377,7 @@ impl HlsClient {
                 let saved = bytes.len() as u64;
                 let offset = start.checked_add(saved).ok_or("音视频范围越界")?;
                 let part = Some(((length - saved).min(TRACK_RETRY_WINDOW), Some(offset)));
-                let next = self.send(Method::GET, url, part).await?;
+                let (next, _active) = self.send(Method::GET, url, part).await?;
                 let expected = self.response_length(&next, part, length - saved)?;
                 self.read_body(next, &mut bytes, expected, length - saved)
                     .await?;

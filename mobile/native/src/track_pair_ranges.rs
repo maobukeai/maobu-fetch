@@ -25,7 +25,7 @@ async fn probe(
     total: u64,
 ) -> Result<Validators, String> {
     let range = Some((1, Some(position)));
-    let response = http.send(reqwest::Method::GET, url, range).await?;
+    let (response, _active) = http.send(reqwest::Method::GET, url, range).await?;
     validate_response(&response, range, 1)?;
     let observed_total = response
         .headers()

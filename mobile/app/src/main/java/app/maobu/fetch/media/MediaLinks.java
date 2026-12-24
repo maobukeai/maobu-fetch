@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 final class MediaLinks {
     private static final Pattern LINK = Pattern.compile("(?i)(?:https?://|magnet:\\?|tg://)[^\\s<>\"，。；、【】《》]+");
     private static final Pattern WORK = Pattern.compile("/(?:video|note|slides|status)/(\\d+)(?:/|$)");
-    private static final Pattern WORK_QUERY = Pattern.compile("(?:^|&)(?:modal_id|vid)=(\\d+)(?:&|$)");
+    private static final Pattern WORK_QUERY = Pattern.compile("(?:^|&)(?:modal_id|vid|aweme_id|item_id)=(\\d+)(?:&|$)");
     private static final Pattern LANZOU_HOST = Pattern.compile("(?i)(?:[a-z0-9-]+\\.)*(?:i?lanzou[a-z]?|lanzo[a-z]?)\\.(?:com|cn|net)");
     private static final String[] PLATFORMS = {"douyin.com", "iesdouyin.com", "douyinliving.com", "amemv.com", "x.com", "twitter.com",
         "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com", "twittpr.com",
@@ -61,8 +61,12 @@ final class MediaLinks {
     }
 
     static boolean gallery(URI uri) {
-        String path = uri == null ? null : uri.getPath();
-        return path != null && (path.contains("/note/") || path.contains("/slides/") || path.contains("/photo/"));
+        if (uri == null) return false;
+        String path = uri.getPath();
+        if (path != null && (path.contains("/note/") || path.contains("/slides/") || path.contains("/photo/"))) return true;
+        String query = uri.getRawQuery();
+        if (query == null) query = uri.getQuery();
+        return query != null && (query.contains("aweme_type=68") || query.contains("aweme_type=150"));
     }
 
     static String filename(String title, String suffix) {

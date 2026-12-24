@@ -91,10 +91,11 @@ export async function checkBtFileProgress({ page, locale = "zh-CN" }) {
     await page.waitForFunction(() => typeof window.btFileProgressFixture.release === "function");
     await page.locator(`${section} summary`).click();
     await page.waitForSelector(`${section}:not([open])`);
+    const collapsedReads = (await reads()).length;
     await page.evaluate(() => { window.btFileProgressFixture.release(); });
     await publish(7 * mb / 8);
     await wait(1000);
-    assert.equal((await reads()).length, 3, "Collapsed files do not read in response to progress");
+    assert.equal((await reads()).length, collapsedReads, "Collapsed files do not read in response to progress");
     assert.equal(await page.$eval(progress, bar => bar.value), mb / 2, "A late read cannot replace the last visible snapshot");
 
     await setReading(7 * mb / 8);
@@ -102,11 +103,12 @@ export async function checkBtFileProgress({ page, locale = "zh-CN" }) {
     await page.keyboard.press("Enter");
     await page.waitForSelector(`${section}[open]`);
     await waitForProgress(7 * mb / 8, 87);
+    assert.equal((await reads()).length, collapsedReads + 1, "Reopening refreshes the file progress once");
     assert.equal(await page.$eval(secondCheckbox, checkbox => checkbox.checked), false);
     await openTab(text.info);
     await publish(9 * mb / 10);
     await wait(1000);
-    assert.equal((await reads()).length, 4, "The Info tab does not fetch BT file progress");
+    assert.equal((await reads()).length, collapsedReads + 1, "The Info tab does not fetch BT file progress");
 
     await setReading(mb - 1, { fail: true });
     await openTab(text.progress);
@@ -116,11 +118,13 @@ export async function checkBtFileProgress({ page, locale = "zh-CN" }) {
     assert.equal(await page.$eval(`${section} .tools button`, button => button.textContent), text.retry);
     await page.locator(`${section} .tools button`).click();
     await waitForProgress(mb - 1, 99);
+    const refreshedReads = (await reads()).length;
+    assert.equal(refreshedReads, collapsedReads + 3, "Opening the Progress tab and retrying each read once");
 
     await closeSheet();
     await publish(mb);
     await wait(1000);
-    assert.equal((await reads()).length, 6, "Closed details do not poll");
+    assert.equal((await reads()).length, refreshedReads, "Closed details do not poll");
   } finally {
     await closeSheet();
     await page.evaluate(id => {

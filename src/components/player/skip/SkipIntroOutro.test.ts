@@ -7,8 +7,11 @@ declare const process: { exitCode: number; argv: string[] };
 import {
   canSkipIntro,
   canSkipOutro,
+  clampSkipSeconds,
   getSeriesKey,
   isEpisodeLike,
+  matchChaptersFromList,
+  parseSkipDurationInput,
   resolveSkipSettings,
 } from "./SkipIntroOutroManager";
 import type { SkipIntroOutroConfig } from "./SkipTypes";
@@ -73,9 +76,10 @@ test("getSeriesKey: 正确从父目录或文件名提取剧集归属", () => {
   assertEqual(getSeriesKey(""), "default_series", "fallback to default");
 });
 
-test("isEpisodeLike: 正确识别剧集特征与看剧模式", () => {
-  // 列表多于1个视频，自动认定看剧模式
-  assertTrue(isEpisodeLike("sample.mp4", 5), "multiple items in playlist");
+test("isEpisodeLike: 仅凭明确剧集编号识别，不因普通多视频目录误判", () => {
+  // 普通多视频目录但无剧集命名，不应误判为连续剧
+  assertFalse(isEpisodeLike("sample.mp4", 5), "plain video in multi-video folder");
+  assertFalse(isEpisodeLike("2026_demo_1080p_x264.mp4", 5), "year/resolution must not false-trigger");
 
   // 常见剧集命名模式
   assertTrue(isEpisodeLike("Frieren.S01E03.1080p.mkv", 1), "S01E03 format");
@@ -88,7 +92,37 @@ test("isEpisodeLike: 正确识别剧集特征与看剧模式", () => {
   assertFalse(isEpisodeLike("MyHomeVideo.mp4", 1), "single home video");
 });
 
-test("canSkipIntro: 边界与跳过片头条件判定", () => {
+test("matchChaptersFromList: 识别真实容器章节（含冷开场非零起点 OP 与 ED）", () => {
+  const dur = 1440;
+  const matched = matchChaptersFromList(
+    [
+      { title: "Prologue", start_seconds: 0, end_seconds: 92 },
+      { title: "OP - 勇者", start_seconds: 92, end_seconds: 182 },
+      { title: "Part A", start_seconds: 182, end_seconds: 1320 },
+      { title: "ED", start_seconds: 1320, end_seconds: 1410 },
+      { title: "Next Preview", start_seconds: 1410, end_seconds: 1440 },
+    ],
+    dur
+  );
+  assertTrue(matched !== null, "should match OP and ED chapters");
+  assertEqual(matched!.introStartSeconds, 92, "cold-open OP start");
+  assertEqual(matched!.introEndSeconds, 182, "cold-open OP end");
+  assertEqual(matched!.introSeconds, 90, "cold-open OP length");
+  assertEqual(matched!.outroStartSeconds, 1320, "ED start");
+  assertEqual(matched!.outroSeconds, 120, "remaining from ED start");
+
+  // 仅包含正片章节（无 OP/ED）应返回 null
+  const noOpEd = matchChaptersFromList(
+    [
+      { title: "Chapter 1", start_seconds: 0, end_seconds: 600 },
+      { title: "Chapter 2", start_seconds: 600, end_seconds: 1200 },
+    ],
+    1200
+  );
+  assertEqual(noOpEd, null, "generic chapter names should not trigger skip");
+});
+
+test("canSkipIntro: 支持 0s 片头与冷开场非零起点区间", () => {
   const dur = 1440; // 24分钟典型剧集
 
   // 1. 开头 0~2秒 且满足时长，应当跳过
@@ -99,13 +133,18 @@ test("canSkipIntro: 边界与跳过片头条件判定", () => {
   assertFalse(canSkipIntro(5, 90, dur, false), "at 5s");
   assertFalse(canSkipIntro(100, 90, dur, false), "at 100s");
 
-  // 3. 已跳过标记为 true，不再重复跳过
+  // 3. 冷开场 OP (92s..182s)：0s 不跳，播到 92s~94.9s 触发跳过
+  assertFalse(canSkipIntro(0, 90, dur, false, 92), "cold open at 0s must not skip");
+  assertTrue(canSkipIntro(92.5, 90, dur, false, 92), "cold open at OP start triggers skip");
+  assertFalse(canSkipIntro(96, 90, dur, false, 92), "cold open past trigger window");
+
+  // 4. 已跳过标记为 true，不再重复跳过
   assertFalse(canSkipIntro(0, 90, dur, true), "already skipped");
 
-  // 4. 短视频（如时长仅120秒，片头90秒），保护机制不予跳过
+  // 5. 短视频保护机制不予跳过
   assertFalse(canSkipIntro(0, 90, 120, false), "short video");
 
-  // 5. 片头秒数为0时不跳过
+  // 6. 片头秒数为0时不跳过
   assertFalse(canSkipIntro(0, 0, dur, false), "zero intro");
 });
 
@@ -140,17 +179,19 @@ test("resolveSkipSettings: 优先级与决策正确", () => {
   assertEqual(disabledRes.enabled, false, "disabled enabled flag");
   assertEqual(disabledRes.source, "disabled", "disabled source");
 
-  // 2. 视频内置章节优先级最高
+  // 2. 视频内置章节优先级最高（仅识别到片头时绝不硬塞假 90s 片尾）
   const chapterRes = resolveSkipSettings(
     "D:/Anime/Frieren/01.mp4",
     "01.mp4",
     mockConfig,
     1,
-    { introSeconds: 88, outroSeconds: 88, introTitle: "OP - 勇者", outroTitle: "ED" }
+    { introStartSeconds: 92, introEndSeconds: 180, introSeconds: 88, introTitle: "OP - 勇者" }
   );
   assertEqual(chapterRes.source, "chapter", "chapter source");
+  assertEqual(chapterRes.introStartSeconds, 92, "chapter intro start");
+  assertEqual(chapterRes.introEndSeconds, 180, "chapter intro end");
   assertEqual(chapterRes.introSeconds, 88, "chapter intro");
-  assertEqual(chapterRes.outroSeconds, 88, "chapter outro");
+  assertEqual(chapterRes.outroSeconds, 0, "unmatched outro must stay 0, not fake default");
 
   // 3. 剧集专属记忆命中
   const seriesRes = resolveSkipSettings(
@@ -163,16 +204,43 @@ test("resolveSkipSettings: 优先级与决策正确", () => {
   assertEqual(seriesRes.introSeconds, 95, "series intro");
   assertEqual(seriesRes.outroSeconds, 90, "series outro");
 
-  // 4. 无记忆无章节时回退到默认设置
-  const defaultRes = resolveSkipSettings(
+  // 4. 自动识别模式下无记忆无章节：不盲跳 90s
+  const noneRes = resolveSkipSettings(
     "D:/Other/Movie/01.mp4",
     "01.mp4",
     mockConfig,
     1
   );
-  assertEqual(defaultRes.source, "default", "default fallback");
-  assertEqual(defaultRes.introSeconds, 90, "default intro");
-  assertEqual(defaultRes.outroSeconds, 85, "default outro");
+  assertEqual(noneRes.source, "none", "no blind jump in auto mode");
+  assertEqual(noneRes.introSeconds, 0, "no blind intro");
+  assertEqual(noneRes.outroSeconds, 0, "no blind outro");
+
+  // 5. 手动固定模式下使用用户全局固定时长
+  const manualRes = resolveSkipSettings(
+    "D:/Other/Movie/01.mp4",
+    "01.mp4",
+    { ...mockConfig, autoDetect: false },
+    1
+  );
+  assertEqual(manualRes.source, "manual", "manual fallback");
+  assertEqual(manualRes.introSeconds, 90, "manual intro");
+  assertEqual(manualRes.outroSeconds, 85, "manual outro");
+});
+
+test("parseSkipDurationInput: 支持秒数与分秒格式手动输入及边界截断", () => {
+  assertEqual(parseSkipDurationInput("0"), 0, "zero seconds");
+  assertEqual(parseSkipDurationInput("90"), 90, "plain seconds");
+  assertEqual(parseSkipDurationInput(" 105s "), 105, "seconds with s suffix");
+  assertEqual(parseSkipDurationInput("75秒"), 75, "seconds with chinese suffix");
+  assertEqual(parseSkipDurationInput("1:30"), 90, "m:ss format");
+  assertEqual(parseSkipDurationInput("02:05"), 125, "mm:ss format");
+  assertEqual(parseSkipDurationInput("1：45"), 105, "fullwidth colon format");
+  assertEqual(parseSkipDurationInput("999"), 600, "clamp above max");
+  assertEqual(parseSkipDurationInput("12:00"), 600, "clamp mm:ss above max");
+  assertEqual(parseSkipDurationInput(""), null, "empty input");
+  assertEqual(parseSkipDurationInput("1:65"), null, "invalid seconds >= 60");
+  assertEqual(parseSkipDurationInput("abc"), null, "non-numeric input");
+  assertEqual(clampSkipSeconds(-10), 0, "clamp negative");
 });
 
 let failed = 0;

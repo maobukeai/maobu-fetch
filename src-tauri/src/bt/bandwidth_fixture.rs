@@ -10,6 +10,12 @@ use std::{
     time::Duration,
 };
 
+impl super::BtEngine {
+    pub(crate) fn current_download_budget(&self) -> u64 {
+        self.download_budget.load(Ordering::Relaxed)
+    }
+}
+
 pub(crate) struct LocalTorrent {
     pub(crate) source: Arc<Session>,
     pub(crate) source_file: PathBuf,

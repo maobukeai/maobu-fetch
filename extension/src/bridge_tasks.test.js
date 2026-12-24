@@ -1266,6 +1266,7 @@ test("download-page-media: X 镜像页归一为 x.com 并读取 x.com Cookie 与
   const cookieUrls = [];
   const probeBodies = [];
   const taskBodies = [];
+  const directUrl = "https://video.twimg.com/ext_tw_video/42/vid/1280x720/fixture.mp4?tag=14";
   await withMagnetEnv(
     {
       storageLocal: { bridgeToken: "tok" },
@@ -1278,7 +1279,8 @@ test("download-page-media: X 镜像页归一为 x.com 并读取 x.com Cookie 与
             json: async () => ({
               title: "X 视频帖",
               extractor: "FxEmbed",
-              formats: [{ id: "mp4-720", height: 720, has_video: true, has_audio: true, extension: "mp4" }],
+              formats: [{ id: "fx-1-1", height: 720, has_video: true, has_audio: false,
+                audio_unknown: true, extension: "mp4", url: directUrl }],
             }),
           };
         }
@@ -1308,8 +1310,36 @@ test("download-page-media: X 镜像页归一为 x.com 并读取 x.com Cookie 与
       assert.equal(probeBodies[0].cookie, "auth_token=x_tok");
       assert.equal(probeBodies[0].referer, "https://x.com/");
       assert.equal(taskBodies[0].url, "https://x.com/demo/status/1899999999999");
+      assert.equal(taskBodies[0].media.url, directUrl);
+      assert.equal(taskBodies[0].headers?.Cookie, undefined);
     },
   );
+});
+
+test("download-page-media: X 多视频帖只探测并提示选附件，不下发任务", async () => {
+  let submitted = 0;
+  for (const extractor of ["FxEmbed", "TwitterSyndication"]) {
+    await withMagnetEnv({
+      storageLocal: { bridgeToken: "tok", mediaQuality: "720" },
+      fetchImpl: async (url) => {
+        if (String(url).includes("/v1/tasks")) submitted++;
+        return { ok: true, json: async () => ({
+          extractor, media_type: "video",
+          formats: [360, 1080].map((height, i) => ({
+            id: `fx-${i + 1}-1`, height, has_video: true, audio_unknown: true,
+            url: `https://video.twimg.com/ext_tw_video/${i + 1}/vid/${height}.mp4`,
+          })),
+        }) };
+      },
+    }, async (handler) => {
+      const response = await sendBackgroundMessage(handler, {
+        type: "download-page-media", url: "https://x.com/demo/status/1899999999999",
+      });
+      assert.equal(response.ok, false);
+      assert.match(response.error, /桌面端.*选择.*附件/);
+    });
+  }
+  assert.equal(submitted, 0);
 });
 
 test("lumaget-selection: 划词单条直链按目标 URL 读取 Cookie 且支持平衡括号链接", async () => {

@@ -8,6 +8,12 @@ pub(crate) fn handler() -> impl FnMut(&AppHandle, RunEvent) {
     move |app, event| {
         let RunEvent::ExitRequested { api, code, .. } = event else { return; };
         if ready.load(Ordering::Acquire) { return; }
+        // `code.is_none()` 表示最后一个窗口被关闭/销毁（例如托盘零窗口内存回收），
+        // 并非显式调用 `app.exit(...)`；阻止退出以保持系统托盘后台常驻。
+        if code.is_none() {
+            api.prevent_exit();
+            return;
+        }
         let Some(manager) = app.try_state::<SharedManager>() else { return; };
         api.prevent_exit();
         if started.swap(true, Ordering::AcqRel) { return; }
@@ -27,10 +33,7 @@ async fn shutdown(app: AppHandle, manager: SharedManager,
         }
         Err(error) => {
             started.store(false, Ordering::Release);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-            }
+            let _ = crate::main_window::show_or_create(&app, None, None).await;
             let _ = app.emit("shutdown-error", format!("退出前保存下载状态失败，程序保持运行：{}", redact_sensitive(&error)));
         }
     }

@@ -12,8 +12,9 @@ import org.json.JSONTokener;
 
 /** The legacy provider can still read ordinary, fully populated official share snapshots. */
 final class DouyinGuestSession {
-    private static final String[] MEDIA_DOMAINS={"douyin.com","iesdouyin.com","douyinvod.com","douyincdn.com",
-            "douyinliving.com","douyinpic.com","byteimg.com","bytecdn.cn","amemv.com","pstatp.com"};
+    private static final String[] MEDIA_DOMAINS={"douyin.com","iesdouyin.com","douyinvod.com","idouyinvod.com","douyincdn.com",
+            "douyinliving.com","douyinpic.com","byteimg.com","bytecdn.cn","bytecdn.com","byteplusvod.com","ibytedtos.com",
+            "zjcdn.com","snssdk.com","amemv.com","pstatp.com"};
     private static final java.util.regex.Pattern IMAGE_EXT=java.util.regex.Pattern.compile(
             "\\.(avif|webp|png|jpeg|jpg)(?:$|[~?!])",java.util.regex.Pattern.CASE_INSENSITIVE);
     private DouyinGuestSession() {}
@@ -78,22 +79,58 @@ final class DouyinGuestSession {
                 || v.optBoolean("isDrm") || v.optInt("isDrm")==1 || !v.isNull("drmInfo");
     }
     private static void addVideo(List<PlatformMedia.Format> formats,String page,String title,JSONObject data,long rate) {
-        JSONObject addr=data.optJSONObject("play_addr"); String url=mediaUrl(addr);
-        if(url==null) return;
+        JSONObject addr=data.optJSONObject("play_addr");
+        List<String> urls=mediaUrls(addr);
+        if(urls.isEmpty()) return;
+        String url=urls.get(0);
         for(PlatformMedia.Format f:formats) if(f.url.equals(url)) return;
         int w=addr.optInt("width",data.optInt("width")),h=addr.optInt("height",data.optInt("height"));
         String label=w>0 && h>0?w+"×"+h:"官方画质";
         if(rate>0) label+=" · "+(rate/1000)+" kbps";
-        formats.add(new PlatformMedia.Format(label,MediaLinks.filename(title,0,"mp4"),url,"","http",w>0 && h>0?Math.min(w,h):h,rate)
-                .withReferer(MediaLinks.referer(page,url)));
+        PlatformMedia.Format format=new PlatformMedia.Format(label,MediaLinks.filename(title,0,"mp4"),url,"","http",w>0 && h>0?Math.min(w,h):h,rate)
+                .withReferer(MediaLinks.referer(page,url));
+        if(urls.size()>1) format.withAlternates(urls.subList(1,urls.size()));
+        formats.add(format);
     }
     private static String mediaUrl(JSONObject addr) {
+        List<String> urls=mediaUrls(addr);
+        return urls.isEmpty()?null:urls.get(0);
+    }
+    static List<String> mediaUrls(JSONObject addr) {
+        List<String> result=new ArrayList<>();
+        List<String> upgraded=new ArrayList<>();
         JSONArray urls=addr==null?null:addr.optJSONArray("url_list");
-        for(int i=0;urls!=null && i<urls.length();i++) {
+        for(int i=0;urls!=null && i<urls.length() && result.size()+upgraded.size()<16;i++) {
             String value=urls.optString(i);
-            if(publicMedia(value))return value;
+            if(publicMedia(value)) {
+                addDouyinCandidate(result, value);
+            } else {
+                String https=upgradePublicMedia(value);
+                if(https!=null) addDouyinCandidate(upgraded, https);
+            }
         }
-        return null;
+        for(String candidate:upgraded) {
+            if(result.size()>=8) break;
+            if(!result.contains(candidate)) result.add(candidate);
+        }
+        return result.size()>8?new ArrayList<>(result.subList(0,8)):result;
+    }
+
+    private static void addDouyinCandidate(List<String> target, String url) {
+        // 抖音官方分享页常返回 aweme.snssdk.com/aweme/v1/playwm/，将同源同参数的 /play/ 作为首选，保留原 playwm 为备用。
+        if(url.contains("://aweme.snssdk.com/aweme/v1/playwm/")) {
+            String clean=url.replace("/aweme/v1/playwm/","/aweme/v1/play/");
+            if(publicMedia(clean) && !target.contains(clean)) target.add(clean);
+        }
+        if(!target.contains(url)) target.add(url);
+    }
+
+    private static String upgradePublicMedia(String value) {
+        if(value==null || value.length()>16384 || !value.regionMatches(true,0,"http://",0,7)) return null;
+        URI u=MediaLinks.web(value);
+        if(u==null || u.getRawFragment()!=null || (u.getPort()!=-1 && u.getPort()!=80)) return null;
+        String https="https://"+value.substring(7);
+        return publicMedia(https)?https:null;
     }
 
     static boolean publicMedia(String value) {

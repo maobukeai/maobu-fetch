@@ -151,7 +151,9 @@ async fn transfer(harness: &Harness, metadata: &Value, expected: &File, index: u
         .expect("queue public attachment through native manager");
     assert_eq!(task.source, "telegram");
     harness.manager.dispatch_once().await.unwrap();
-    let row = harness.wait(&task.id, TaskStatus::Completed).await;
+    let row = harness
+        .wait_with_timeout(&task.id, TaskStatus::Completed, Duration::from_secs(70))
+        .await;
     let path = Path::new(&row.destination).join(&row.file_name);
     assert_eq!(fs::metadata(&path).await.unwrap().len(), expected.bytes);
     assert_eq!(row.total_bytes, expected.bytes);

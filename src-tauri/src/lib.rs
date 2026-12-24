@@ -16,8 +16,10 @@ mod logging;
 #[path = "../../mobile/native/src/live_flv.rs"]
 mod live_flv;
 pub mod m3u8;
+mod main_window;
 mod manager;
 mod media;
+mod media_chapters;
 mod media_cookies;
 pub mod media_protocol;
 mod http_preview_player;
@@ -185,10 +187,7 @@ async fn bt_inspect_torrent(
     manager: State<'_, SharedManager>,
 ) -> Result<crate::models::BtTorrentInspectResult, String> {
     if let Some(base64_str) = torrent_base64.filter(|s| !s.trim().is_empty()) {
-        use base64::Engine as _;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(base64_str.trim())
-            .map_err(|e| format!("解码 Base64 失败: {e}"))?;
+        let bytes = crate::bt::decode_torrent_base64(&base64_str)?;
         return crate::bt::inspect_torrent_bytes(&bytes);
     }
     let input = source
@@ -202,10 +201,7 @@ async fn bt_inspect_torrent(
     if input.to_lowercase().starts_with("magnet:") {
         return manager.inner().bt.inspect_magnet(&input, 12).await;
     }
-    if std::path::Path::new(&input).exists() {
-        return crate::bt::inspect_torrent_file(std::path::Path::new(&input)).await;
-    }
-    Err("无效的种子文件路径或磁力链接".into())
+    crate::bt::inspect_torrent_file(std::path::Path::new(&input)).await
 }
 
 #[tauri::command]
@@ -2069,14 +2065,7 @@ fn register_deep_link_handler(app: &tauri::AppHandle, manager: SharedManager) {
 fn dispatch_deep_link(app: &tauri::AppHandle, manager: &SharedManager, uri: &str) {
     match parse_deep_link(uri) {
         Ok(DeepLinkAction::Add { url }) => {
-            let _ = app.emit(
-                "deep-link-received",
-                DeepLinkReceivedPayload {
-                    action: "add",
-                    url: Some(url),
-                    count: None,
-                },
-            );
+            main_window::spawn_show_or_create(app.clone(), None, Some(url));
         }
         Ok(DeepLinkAction::Pause { id }) => {
             let app = app.clone();
@@ -2198,11 +2187,11 @@ async fn update_tray_progress(app: &tauri::AppHandle, manager: &SharedManager) {
         // 托盘尚未构建（启动早期）或构建失败。
         return;
     };
-    let tasks = match manager.list().await {
+    let rows = match manager.store.list_active_tray_rows().await {
         Ok(list) => list,
         Err(_) => return,
     };
-    let progress = tray_icon::compute_tray_progress(&tasks);
+    let progress = tray_icon::compute_tray_progress_from_rows(&rows);
     let tooltip = tray_icon::format_tray_tooltip(&progress);
     let _ = tray.set_tooltip(Some(tooltip));
 
@@ -2300,7 +2289,21 @@ fn spawn_metered_network_check(app: tauri::AppHandle, manager: SharedManager) {
         // 触发 clear_user_resumed_after_metered。
         let mut was_metered = false;
         loop {
-            tokio::time::sleep(StdDuration::from_secs(METERED_CHECK_INTERVAL_SECS)).await;
+            if manager.is_shutting_down() {
+                return;
+            }
+            let settings = manager.settings().await;
+            let has_active = manager.has_active_downloads().await;
+            if !network_awareness::should_monitor_metered_network(
+                settings.metered_auto_pause,
+                has_active,
+                was_metered,
+                settings.user_resumed_after_metered,
+            ) {
+                // 空闲或未启用计量自动暂停时彻底休眠，不唤醒、不查网络。
+                manager.wait_metered_wake().await;
+                continue;
+            }
 
             let is_metered = network_awareness::detect_metered_network()
                 .await
@@ -2323,9 +2326,7 @@ fn spawn_metered_network_check(app: tauri::AppHandle, manager: SharedManager) {
                             },
                         );
                     }
-                    Ok(_) => {
-                        // 没有正在下载的任务，无需 emit 事件。
-                    }
+                    Ok(_) => {}
                     Err(err) => {
                         tracing::warn!("计量网络自动暂停失败：{err}");
                     }
@@ -2339,6 +2340,11 @@ fn spawn_metered_network_check(app: tauri::AppHandle, manager: SharedManager) {
                 }
             }
             was_metered = is_metered;
+
+            tokio::select! {
+                _ = manager.wait_metered_wake() => {},
+                _ = tokio::time::sleep(StdDuration::from_secs(METERED_CHECK_INTERVAL_SECS)) => {},
+            }
         }
     });
 }
@@ -2857,11 +2863,9 @@ fn handle_single_instance_forward(app: &tauri::AppHandle, argv: Vec<String>) {
     match command {
         CliCommand::Run { autostart } => {
             // 无子命令：用户再次启动了 GUI。
-            // 若不是自启标志转发，则唤醒并聚焦主窗口。
+            // 若不是自启标志转发，则唤醒并聚焦主窗口（若处于零窗口托盘态则按需创建）。
             if !autostart {
-                if let Some(window) = app.get_webview_window("main") {
-                    bring_window_to_front(&window);
-                }
+                main_window::spawn_show_or_create(app.clone(), None, None);
             }
         }
         CliCommand::Play { path } => {
@@ -3336,6 +3340,21 @@ fn is_silent_startup(state: State<'_, StartupState>) -> bool {
     state.is_silent
 }
 
+#[tauri::command]
+async fn window_hide_to_tray(
+    app: tauri::AppHandle,
+    destroyable: Option<bool>,
+) -> Result<(), String> {
+    main_window::hide_to_tray(&app, destroyable.unwrap_or(false)).await
+}
+
+#[tauri::command]
+fn main_window_drain_pending(
+    state: State<'_, Arc<main_window::MainWindowState>>,
+) -> main_window::PendingMainIntent {
+    state.drain_pending()
+}
+
 #[derive(Default)]
 pub struct PlayerState {
     pub current_file: std::sync::Mutex<Option<(String, Option<String>)>>,
@@ -3679,6 +3698,19 @@ async fn player_get_matched_subtitles(video_path: String) -> Result<Vec<Subtitle
 #[tauri::command]
 async fn player_read_subtitle_content(subtitle_path: String) -> Result<String, String> {
     media_files::read_subtitle(std::path::Path::new(&subtitle_path)).await
+}
+
+#[tauri::command]
+async fn player_get_chapters(video_path: String) -> Result<Vec<media_chapters::MediaChapter>, String> {
+    let trimmed = video_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        media_chapters::read_chapters_from_path(std::path::Path::new(&trimmed))
+    })
+    .await
+    .map_err(|_| "读取视频内嵌章节任务异常中断".to_string())?
 }
 
 #[tauri::command]
@@ -4441,6 +4473,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             handle_single_instance_forward(app, argv);
         }))
         .setup(move |app| {
+            app.manage(Arc::new(main_window::MainWindowState::default()));
             app.manage(PlayerState::default());
             app.manage(http_preview_player::PlayerPreview::default());
             app.manage(ImageViewerState::default());
@@ -4598,9 +4631,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                     .menu(&menu)
                     .on_menu_event(|app, event| {
                         if event.id.as_ref() == "show" {
-                            if let Some(window) = app.get_webview_window("main") {
-                                bring_window_to_front(&window);
-                            }
+                            main_window::spawn_show_or_create(app.clone(), None, None);
                         } else if event.id.as_ref() == "clipboard" {
                             let tray_items = app.state::<TrayMenuItems>();
                             if let Ok(checked) = tray_items.clipboard.is_checked() {
@@ -4611,6 +4642,9 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                                 let _ = tauri::async_runtime::block_on(
                                     manager.save_settings(settings.clone()),
                                 );
+                                if checked {
+                                    main_window::spawn_ensure_hidden_for_clipboard(app.clone());
+                                }
                                 let _ = app.emit("settings-changed", settings);
                             }
                         } else if event.id.as_ref() == "low-memory" {
@@ -4657,29 +4691,32 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
                         } = event
                         {
                             let app = tray.app_handle();
-                            if let Some(window) = app.get_webview_window("main") {
-                                bring_window_to_front(&window);
-                            }
+                            main_window::spawn_show_or_create(app.clone(), None, None);
                         }
                     })
                     .build(app)?;
             }
 
-            if is_silent {
-                if let Some(window) = app.get_webview_window("main") {
+            if main_window::should_create_on_startup(is_silent, initial_settings.clipboard_monitor)
+            {
+                let window = main_window::create_on_startup(app.handle(), !is_silent)
+                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+                if is_silent {
                     let _ = window.hide();
-                    tracing::info!("启动为静默/最小化模式，主窗口已隐藏至托盘");
-                }
-            } else {
-                if let Some(window) = app.get_webview_window("main") {
+                    tracing::info!("启动为静默/最小化模式（剪贴板监视已开启），主窗口已隐藏至托盘");
+                } else {
                     bring_window_to_front(&window);
                 }
+            } else {
+                tracing::info!("启动为静默/最小化模式，主窗口按需懒创建（零 WebView2 后台常驻）");
             }
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             is_silent_startup,
+            window_hide_to_tray,
+            main_window_drain_pending,
             tasks_list,
             task_add,
             tasks_add_batch,
@@ -4864,6 +4901,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             player_get_folder_videos,
             player_get_matched_subtitles,
             player_read_subtitle_content,
+            player_get_chapters,
             desktop_completion::commands::desktop_completion_snapshot,
             desktop_completion::commands::desktop_completion_present,
             desktop_completion::commands::desktop_completion_act,
@@ -4878,7 +4916,17 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             progress_window::completion_commands::progress_window_set_interacting,
             progress_window::completion_commands::progress_window_open_completed
         ])
-        .build(tauri::generate_context!());
+        .build({
+            let mut context = tauri::generate_context!();
+            // 禁用静态预创建 main 窗口：由 setup() 按启动模式与设置按需创建，
+            // 避免 --autostart / start_minimized 静默后台启动时常驻 6 个 WebView2 进程。
+            for window in &mut context.config_mut().app.windows {
+                if window.label == main_window::MAIN_LABEL {
+                    window.create = false;
+                }
+            }
+            context
+        });
     startup_failure::finish_build(
         built,
         presentation,

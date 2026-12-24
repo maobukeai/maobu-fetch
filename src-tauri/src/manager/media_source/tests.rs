@@ -6,6 +6,38 @@ fn headers(referer: &str) -> HashMap<String, String> {
 }
 
 #[test]
+fn x_automatic_selection_and_retries_never_switch_attachments() {
+    use serde_json::json;
+    for extractor in ["FxEmbed", TWITTER_SYNDICATION_EXTRACTOR] {
+        let mut probe: MediaProbeResult = serde_json::from_value(json!({
+            "extractor": extractor, "title": "X", "subtitles": [], "drm": false, "episodes": [],
+            "formats": [
+                {"id":"fx-1-1", "label":"360p", "has_video":true, "has_audio":true},
+                {"id":"fx-2-1", "label":"1080p", "has_video":true, "has_audio":true}
+            ]
+        }))
+        .unwrap();
+        let mut choice: MediaSelection = serde_json::from_value(json!({
+            "extractor": extractor, "format_id": "fx-2-1", "subtitles": []
+        }))
+        .unwrap();
+        assert!(ensure_x_attachment(&probe, None).is_err());
+        assert!(ensure_x_attachment(&probe, Some(&choice)).is_ok());
+        choice.extractor = None;
+        assert!(ensure_x_attachment(&probe, Some(&choice)).is_err());
+        choice.extractor = probe.extractor.clone();
+        probe.formats[1].id = "fx-1-2".into();
+        assert!(ensure_x_attachment(&probe, Some(&choice)).is_err());
+        assert!(ensure_x_attachment(&probe, None).is_ok());
+        probe.formats[0].id = "http-360".into();
+        probe.formats[1].id = "http-1080".into();
+        assert!(ensure_x_attachment(&probe, None).is_ok());
+        probe.media_type = MediaType::Mixed;
+        assert!(ensure_x_attachment(&probe, None).is_err());
+    }
+}
+
+#[test]
 fn direct_public_media_uses_each_sites_validated_target_and_fixed_headers() {
     for (extractor, address, referer) in [
         (
@@ -203,4 +235,33 @@ fn malformed_sources_and_invalid_recorded_page_remain_safe() {
         CDN
     );
     assert_eq!(probe_source(CDN, None, &HashMap::new()), CDN);
+}
+
+#[test]
+fn douyin_cdn_detection_covers_all_media_hosts_and_rejects_spoofs() {
+    for valid in [
+        "https://v26-web.douyinvod.com/video/tos/clip",
+        "https://pull-flv-l26.douyincdn.com/live/stream.flv",
+        "https://v3-dy-o.zjcdn.com/media/file.mp4",
+        "https://v1.byteplusvod.com/video/clip.mp4",
+        "https://sf1-cdn.ibytedtos.com/obj/video.mp4",
+        "https://v1.bytecdn.cn/video.mp4",
+        "https://v1.bytecdn.com/video.mp4",
+        "https://v1.idouyinvod.com/video.mp4",
+        "https://aweme.snssdk.com/aweme/v1/play/?video_id=1",
+        "https://p3-sign.douyinpic.com/img.jpg",
+        "https://p3.pstatp.com/video.mp4",
+        "https://v1.amemv.com/video.mp4",
+    ] {
+        assert!(is_douyin_cdn(valid), "expected Douyin CDN: {valid}");
+    }
+    for invalid in [
+        "https://evilzjcdn.com/file.mp4",
+        "https://douyinvod.com.evil.example/file.mp4",
+        "https://evil.example/douyincdn.com/file.mp4",
+        "https://video.twimg.com/clip.mp4",
+        "https://www.douyin.com/video/7694589931460594953",
+    ] {
+        assert!(!is_douyin_cdn(invalid), "rejected non-Douyin CDN: {invalid}");
+    }
 }

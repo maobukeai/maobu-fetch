@@ -39,11 +39,17 @@ pub(crate) fn public_media(value: &str) -> Option<&str> {
             "douyin.com",
             "iesdouyin.com",
             "douyinvod.com",
+            "idouyinvod.com",
             "douyincdn.com",
             "douyinliving.com",
             "douyinpic.com",
             "byteimg.com",
             "bytecdn.cn",
+            "bytecdn.com",
+            "byteplusvod.com",
+            "ibytedtos.com",
+            "zjcdn.com",
+            "snssdk.com",
             "amemv.com",
             "pstatp.com",
         ]
@@ -253,6 +259,29 @@ pub(super) fn from_player(id: &str, value: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_media_accepts_current_douyin_cdns_and_rejects_spoofs() {
+        for valid in [
+            "https://v3-dy-o.zjcdn.com/video/tos/clip.mp4",
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=abc",
+            "https://v1.byteplusvod.com/clip.mp4",
+            "https://sf1-cdn.ibytedtos.com/obj/clip.mp4",
+            "https://v26.idouyinvod.com/clip.mp4",
+            "https://v1.bytecdn.com/clip.mp4",
+        ] {
+            assert_eq!(public_media(valid), Some(valid), "expected valid: {valid}");
+        }
+        for invalid in [
+            "http://v3-dy-o.zjcdn.com/video/clip.mp4",
+            "https://zjcdn.com.evil.example/video.mp4",
+            "https://snssdk.com.evil.example/play",
+            "https://user@aweme.snssdk.com/play",
+            "https://v3-dy-o.zjcdn.com:8443/clip.mp4",
+        ] {
+            assert!(public_media(invalid).is_none(), "expected rejected: {invalid}");
+        }
+    }
+
     #[test]
     fn guest_keeps_real_quality_and_rejects_nonofficial_authorities() {
         let data = json!({"items":[

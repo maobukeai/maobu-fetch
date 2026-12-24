@@ -45,6 +45,28 @@ impl TrayProgress {
 ///   参与分子分母）。`total_bytes == 0` 的任务（未知长度）对百分比贡献为 0，
 ///   但仍计入 `active_count`。
 /// - 预计完成时间：剩余字节总和 / 速度总和。速度为 0 时返回 `None`。
+pub(crate) fn compute_tray_progress_from_rows(rows: &[crate::store::TrayTaskRow]) -> TrayProgress {
+    let active: Vec<&crate::store::TrayTaskRow> = rows
+        .iter()
+        .filter(|row| is_active_status(&row.status))
+        .collect();
+    if active.is_empty() {
+        return TrayProgress::idle();
+    }
+    let aggregate = active.iter().filter(|row| row.total_bytes > 0).fold(
+        Aggregate::default(),
+        |acc, row| {
+            let downloaded = row.downloaded_bytes.min(row.total_bytes);
+            acc.add(downloaded, row.total_bytes, row.speed)
+        },
+    );
+    TrayProgress {
+        active_count: active.len(),
+        percent: aggregate.percent(),
+        eta: aggregate.eta(),
+    }
+}
+
 pub fn compute_tray_progress(tasks: &[DownloadTask]) -> TrayProgress {
     let active: Vec<&DownloadTask> = tasks
         .iter()

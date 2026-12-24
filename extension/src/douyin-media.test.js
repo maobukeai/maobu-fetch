@@ -104,8 +104,21 @@ browserTest("Douyin: 播放列表和分片不能作为完整视频直链发送",
 browserTest("Douyin: 状态反馈结束恢复可见底色，媒体刷新保留当前反馈", async (t) => {
   const page = await fixture(t);
   await page.evaluate(() => {
-    const original = window.setTimeout;
-    window.setTimeout = (callback, duration, ...args) => original(callback, duration === 3500 ? 150 : duration, ...args);
+    const setTimeout = window.setTimeout.bind(window);
+    const clearTimeout = window.clearTimeout.bind(window);
+    const feedbackTimer = -1;
+    window.setTimeout = (callback, duration, ...args) => {
+      if (duration !== 3500) return setTimeout(callback, duration, ...args);
+      window.__finishFabFeedback = () => {
+        delete window.__finishFabFeedback;
+        callback(...args);
+      };
+      return feedbackTimer;
+    };
+    window.clearTimeout = (timer) => {
+      if (timer === feedbackTimer) delete window.__finishFabFeedback;
+      else clearTimeout(timer);
+    };
     document.getElementById("maobu-fetch-media-fab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   });
   await page.waitForFunction(() => typeof window.__menuCallback === "function");
@@ -113,6 +126,7 @@ browserTest("Douyin: 状态反馈结束恢复可见底色，媒体刷新保留�
   await page.waitForFunction(() => document.getElementById("maobu-fetch-media-fab").textContent.startsWith("✓"));
   await page.evaluate(() => window.__listeners.forEach((callback) => callback({ type: "sniffed-media", items: [] }, {}, () => {})));
   assert.match(await page.$eval("#maobu-fetch-media-fab", (element) => element.textContent), /^✓/);
+  await page.evaluate(() => window.__finishFabFeedback());
   await page.waitForFunction(() => document.getElementById("maobu-fetch-media-fab").textContent === "⬇ 猫步下载");
   assert.deepEqual(await page.$eval("#maobu-fetch-media-fab", (element) => ({ background: element.style.background, color: element.style.color })), { background: "rgba(29, 29, 31, 0.88)", color: "rgb(245, 245, 247)" });
 });

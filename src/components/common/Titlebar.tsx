@@ -29,7 +29,13 @@ export async function applyWindowAppearance(frostedGlass: boolean, dark: boolean
   }
 }
 
-export function Titlebar({ minimizeToTray = false }: { minimizeToTray?: boolean }) {
+export function Titlebar({
+  minimizeToTray = false,
+  onHideToTray,
+}: {
+  minimizeToTray?: boolean;
+  onHideToTray?: () => void;
+}) {
   const [isMaximized, setIsMaximized] = useState(false);
   const appWindow = useMemo(() => (isDesktop() ? getCurrentWindow() : null), []);
 
@@ -51,7 +57,11 @@ export function Titlebar({ minimizeToTray = false }: { minimizeToTray?: boolean 
 
   const handleMinimize = () => {
     if (minimizeToTray) {
-      void appWindow?.hide();
+      if (onHideToTray) {
+        onHideToTray();
+      } else {
+        void appWindow?.hide();
+      }
     } else {
       void appWindow?.minimize();
     }

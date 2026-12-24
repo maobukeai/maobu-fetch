@@ -13,6 +13,7 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, "../..");
 const webAssetsDir = join(rootDir, "mobile", "app", "build", "generated", "webAssets");
+const appIconSvgPath = join(rootDir, "src-tauri", "icons", "app-icon.svg");
 const studioHtmlPath = join(__dirname, "preview-studio.html");
 const bridgeJsPath = join(__dirname, "preview-mock-bridge.js");
 
@@ -90,6 +91,12 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && pathname === "/__rebuild") {
       await buildMobileWeb();
       res.writeHead(200, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (pathname === "/favicon.ico" || pathname === "/app-icon.svg") {
+      const svg = await readFile(appIconSvgPath, "utf8");
+      res.writeHead(200, { "content-type": MIME[".svg"], "cache-control": "no-store" }).end(svg);
       return;
     }
 

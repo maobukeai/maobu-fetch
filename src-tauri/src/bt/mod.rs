@@ -17,6 +17,7 @@ pub use removal::BtRemovalGuard;
 mod engine;
 mod inspect;
 mod limits;
+mod magnet_metadata;
 mod metainfo;
 mod paths;
 #[cfg(target_os = "android")]
@@ -27,9 +28,11 @@ mod seed_policy;
 mod seeding;
 mod selection;
 mod snapshot;
+mod tracker_proxy;
 mod worker;
 
 pub use engine::BtEngine;
+pub(crate) use metainfo::{decode_torrent_base64, read_torrent_file_async};
 pub use metainfo::{
     inspect_torrent_bytes, inspect_torrent_file, validate_torrent_bytes, validate_torrent_file,
     validate_torrent_file_async,
@@ -96,6 +99,8 @@ pub const DEFAULT_PUBLIC_TRACKERS: &[&str] = &[
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
+mod dht_tests;
+#[cfg(test)]
 pub(crate) mod bandwidth_fixture;
 #[cfg(test)]
 pub(crate) mod history_tests;
@@ -107,6 +112,8 @@ pub(crate) mod lifecycle_tests;
 mod metainfo_tests;
 #[cfg(test)]
 mod peer_order_tests;
+#[cfg(test)]
+mod proxy_tests;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(test)]

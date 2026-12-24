@@ -11,6 +11,7 @@ where
     Fut: Future<Output = Result<(), String>>,
 {
     tokio::fs::create_dir_all(root).await.unwrap();
+    eprintln!("native BT lifecycle: starting the loopback swarm");
     let swarm = local_swarm(root).await;
     use base64::Engine as _;
     let task = manager
@@ -29,6 +30,7 @@ where
         .unwrap();
     dispatch().await.unwrap();
     let complete = wait_row(manager, &task.id, |row| row.status == TaskStatus::Completed).await;
+    eprintln!("native BT lifecycle: download completed, verifying content and seeding");
     assert!(
         !manager
             .bt
@@ -46,6 +48,7 @@ where
     );
     assert_eq!(manager.bt.active_downloads().await, 0);
     enable_and_toggle_seed(manager, &task.id).await;
+    eprintln!("native BT lifecycle: explicit seeding verified, reopening the session");
     check_requested_only_restart(manager, &task.id).await;
     swarm.seeder.stop().await;
     // 返回时无限分享率且没有 leecher，父测试用同 manager 验证下个 HTTP 任务可完成。

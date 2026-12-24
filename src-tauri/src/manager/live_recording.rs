@@ -297,6 +297,7 @@ mod selected_source_tests {
                 headers: HashMap::new(),
                 cancel: cancel.clone(),
                 progress: progress.clone(),
+                cooldown: Arc::default(),
                 retries: 1,
                 #[cfg(target_os = "android")]
                 track_validator: None,

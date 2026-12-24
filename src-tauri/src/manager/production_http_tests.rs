@@ -1,8 +1,10 @@
 //! Windows native-context tests of the actual manager, database and HTTP workers.
 //! No windows, single-instance plugin, bridge listener or real user data are created.
 use super::*;
+mod backpressure_cases;
 mod bridge_cases;
 mod bt_bandwidth;
+mod bt_public_ubuntu;
 mod creation_cases;
 mod fixture;
 mod harness;
@@ -19,11 +21,13 @@ mod public_webview;
 mod startup_cases;
 mod telegram_authorized_case;
 mod telegram_case;
+mod telegram_mtproto_case;
 mod cloud_file_case;
 mod cloud_content_cases;
 mod cloud_content_fixture;
 mod support;
 mod transfer_cases;
+mod x_official_case;
 
 #[test]
 fn native_manager_http_downloads_are_integral_resumable_and_cancellable() {

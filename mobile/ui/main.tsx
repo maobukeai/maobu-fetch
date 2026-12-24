@@ -866,11 +866,13 @@ function App() {
           <button type="button" className="updateDismissBtn" aria-label={t("dismissUpdate")} onClick={() => setUpdateBannerDismissed(true)}><X size={14} aria-hidden="true" /></button>
         </div>
       </div>}
-      {search && <div className="search wsSearch"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
-        {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
-        {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
-      <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="pill" size="sm" ariaLabel={t("taskCategories")}
-        onChange={item => { if (item !== statusTab) setListRevealTick(tick => tick + 1); setStatusTab(item); closeSelection(); }} />
+      <div className="wsToolbarRow">
+        {search && <div className="search wsSearch"><Search /><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder={t("searchInput")} aria-label={t("searchInput")} />
+          {query && <span className="searchCount">{t("searchCount", { count: visible.length })}</span>}
+          {query && <button type="button" className="icon searchClear" aria-label={t("clearSearch")} onClick={() => setQuery("")}><X /></button>}</div>}
+        <SegmentedSlider className="tabs" options={statusOptions} value={statusTab} variant="pill" size="sm" ariaLabel={t("taskCategories")}
+          onChange={item => { if (item !== statusTab) setListRevealTick(tick => tick + 1); setStatusTab(item); closeSelection(); }} />
+      </div>
       {(tasks.length > 0 || savedViews.length > 0) && <div className="quickStrip">
         {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
           {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
@@ -1122,7 +1124,7 @@ function dismissBootSplash() {
     el.remove();
     return;
   }
-  const minHoldMs = 580;
+  const minHoldMs = 760;
   const elapsed = typeof performance !== "undefined" ? performance.now() : minHoldMs;
   const waitMs = Math.max(0, Math.round(minHoldMs - elapsed));
   window.setTimeout(() => {

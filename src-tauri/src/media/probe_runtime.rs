@@ -16,7 +16,7 @@ pub(super) struct ProbeSession<'a> {
     pub data_dir: &'a Path,
 }
 impl ProbeSession<'_> {
-    fn no_redirect_client(&self) -> Result<reqwest::Client, String> {
+    pub(super) fn no_redirect_client(&self) -> Result<reqwest::Client, String> {
         no_redirect_client(self.proxy_address)
     }
     pub(super) fn cloud_context(
@@ -371,7 +371,7 @@ async fn probe_inner(
         }
         MediaPlatform::Douyin => super::probe_platforms::douyin(&session, &effective_url).await?,
         MediaPlatform::Twitter if !is_twitter_space(&effective_url) => {
-            super::probe_platforms::twitter(&session, &effective_url).await?
+            super::probe_platforms::twitter(&session, &effective_url, ffmpeg_available).await?
         }
         MediaPlatform::Xiaohongshu => {
             super::probe_platforms::xiaohongshu(&session, &effective_url).await?

@@ -59,6 +59,10 @@ pub(crate) async fn download_with(
     let progress = Arc::new(TransferProgress::default());
     let work_cancel = token.child_token();
     let finalize_live = manager.live_finalize_permission(&task.id).await;
+    let settings = manager.settings().await;
+    let effective_retries = crate::manager::effective_retry_policy(&task, &settings)
+        .max_retries
+        .max(task.max_retries);
     let options = HlsOptions {
         http: HlsClient {
             client: client.clone(),
@@ -66,7 +70,8 @@ pub(crate) async fn download_with(
             headers: task.headers.clone(),
             cancel: work_cancel.clone(),
             progress: progress.clone(),
-            retries: task.max_retries,
+            cooldown: runtime.http_cooldown.clone(),
+            retries: effective_retries,
             #[cfg(target_os="android")]
             track_validator: None,
             limit: bandwidth_hook(manager, &task, task_limiter, runtime.clone()),

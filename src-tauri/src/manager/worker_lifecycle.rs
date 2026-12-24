@@ -232,7 +232,7 @@ impl DownloadManager {
                 tracing::error!(error = %redact_sensitive(&error), "重新分配全局限速失败");
             }
             control.finish();
-            manager.dispatcher.notify_waiters();
+            manager.wake_dispatcher();
         });
     }
 }

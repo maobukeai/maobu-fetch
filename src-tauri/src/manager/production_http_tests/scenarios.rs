@@ -2,6 +2,18 @@ use super::super::*;
 use super::{fixture::Mode, lifecycle_cases::*, recovery_cases::*, transfer_cases::*};
 
 pub async fn run(app: AppHandle) {
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("http-backpressure") {
+        super::backpressure_cases::run(&app).await;
+        return;
+    }
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("bt-lifecycle") {
+        bt_lifecycle_and_background_seeding(&app).await;
+        return;
+    }
+    if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("bt-public-ubuntu") {
+        Box::pin(super::bt_public_ubuntu::run(&app)).await;
+        return;
+    }
     if std::env::var("MAOBU_TEST_NATIVE_ONLY").as_deref() == Ok("quark-refresh") {
         super::quark_refresh_case::run(&app).await;
         return;
@@ -92,6 +104,7 @@ pub async fn run(app: AppHandle) {
     network_wait_obeys_total_deadline(&app).await;
     eprintln!("NATIVE_STAGE start=http-protocol");
     super::protocol_cases::run(&app).await;
+    Box::pin(super::backpressure_cases::run(&app)).await;
     eprintln!("NATIVE_STAGE done=http-protocol done=http-core");
     if std::env::var("MAOBU_TEST_NATIVE_ONLY").ok().as_deref() == Some("http-core") {
         raw_share_requires_selection_and_never_spawns_children(&app).await;

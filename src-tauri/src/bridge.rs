@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::sync::Mutex;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -408,9 +408,7 @@ async fn focus_window(
 /// 与 `lib.rs` CLI `Run` 分支相同的唤窗序列：显示 + 还原 + 聚焦。
 /// 抽出为独立函数便于复用；窗口不存在（异常状态）时静默返回，不视为错误。
 fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        crate::bring_window_to_front(&window);
-    }
+    crate::main_window::spawn_show_or_create(app.clone(), None, None);
 }
 
 async fn probe_media(

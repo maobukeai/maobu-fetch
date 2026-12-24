@@ -49,7 +49,7 @@ pub(crate) fn register(app: &AppHandle, manager: SharedManager) {
     let initial_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let settings = manager.settings().await;
-        match manager.list().await {
+        match manager.store.list_active_progress_tasks().await {
             Ok(tasks) => {
                 if let Ok(mut cache) = initial_state.lock() {
                     cache.initialize(tasks, &settings);
@@ -65,12 +65,19 @@ pub(crate) fn register(app: &AppHandle, manager: SharedManager) {
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        const IDLE_DESTROY_DELAY: Duration = Duration::from_secs(30);
+        let mut idle_destroy_at: Option<Instant> = None;
         loop {
-            let deadline = state
+            let completion_deadline = state
                 .lock()
                 .ok()
                 .and_then(|cache| cache.completion_deadline());
-            match deadline {
+            let next_deadline = match (completion_deadline, idle_destroy_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            match next_deadline {
                 Some(deadline) => tokio::select! {
                     _ = state.notify.notified() => {},
                     _ = tokio::time::sleep_until(deadline.into()) => {},
@@ -80,8 +87,31 @@ pub(crate) fn register(app: &AppHandle, manager: SharedManager) {
             // One event-driven, coalesced update. No permanent polling timer and
             // no per-progress-event scan of the user's SQLite task history.
             tokio::time::sleep(Duration::from_millis(250)).await;
-            if let Ok(mut cache) = state.lock() {
-                cache.expire_completions(Instant::now());
+            let now = Instant::now();
+            let should_show = if let Ok(mut cache) = state.lock() {
+                cache.expire_completions(now);
+                cache.should_show()
+            } else {
+                false
+            };
+            if !should_show {
+                if app.get_webview_window(super::LABEL).is_some() {
+                    let deadline = *idle_destroy_at.get_or_insert(now + IDLE_DESTROY_DELAY);
+                    if now >= deadline {
+                        idle_destroy_at = None;
+                        let destroy_app = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(window) = destroy_app.get_webview_window(super::LABEL) {
+                                let _ = window.destroy();
+                            }
+                        });
+                        continue;
+                    }
+                } else {
+                    idle_destroy_at = None;
+                }
+            } else {
+                idle_destroy_at = None;
             }
             if let Err(error) = creation::prepare(&app, &state).await {
                 report(&app, &state, error);

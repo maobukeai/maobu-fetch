@@ -30,10 +30,30 @@ export function NavSpeedSpark({
 
   useEffect(() => {
     if (activeCount <= 0) return;
-    const timer = window.setInterval(() => {
-      setSamples((prev) => [...prev.slice(1), speedRef.current]);
-    }, 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    const start = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (document.hidden) return;
+        setSamples((prev) => [...prev.slice(1), speedRef.current]);
+      }, 1000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [activeCount]);
 
   const heights = computeSparkHeights(samples, 3, 11);

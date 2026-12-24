@@ -4,7 +4,7 @@ use super::{
 };
 use crate::manager::SharedManager;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 
 type Progress<'a> = State<'a, Arc<ProgressWindowState>>;
 
@@ -164,13 +164,6 @@ pub(crate) async fn progress_window_show_main(
             return Err("任务已被移除，请打开任务列表查看".into());
         }
     }
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "主窗口尚未准备好，请稍后重试".to_string())?;
-    crate::bring_window_to_front(&main);
-    if let Some(id) = task_id {
-        app.emit_to("main", "notification-focus-task", id)
-            .map_err(|error| format!("主窗口已打开，但未能定位任务：{error}"))?;
-    }
+    crate::main_window::show_or_create(&app, task_id, None).await?;
     state.snapshot()
 }

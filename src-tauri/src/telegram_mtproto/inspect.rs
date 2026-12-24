@@ -12,8 +12,7 @@ use grammers_session::types::{PeerAuth, PeerId, PeerInfo, PeerRef};
 use grammers_tl_types as tl;
 use serde::Serialize;
 
-pub(crate) const PROTECTED_ERROR: &str =
-    "MEDIA_DRM_PROTECTED: Telegram 已限制保存这条消息的媒体。";
+pub(crate) const PROTECTED_ERROR: &str = "MEDIA_DRM_PROTECTED: Telegram 已限制保存这条消息的媒体。";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TargetLink {
@@ -60,8 +59,10 @@ pub(crate) struct MtprotoInspectResult {
 /// Parses public (`t.me/<user>/<id>`, `t.me/s/<user>/<id>`, forum topic) and private
 /// (`t.me/c/<channel_id>/<id>`, `tg://privatepost?...`, `tg://resolve?...`) links.
 pub(crate) fn parse_target_link(raw: &str) -> Result<(TargetLink, String), String> {
-    let url = public_tg::normalize_official_url(raw)
-        .ok_or_else(|| "请粘贴有效的 Telegram 消息链接（支持公开频道、私有群组 t.me/c/... 与 tg:// 链接）".to_owned())?;
+    let url = public_tg::normalize_official_url(raw).ok_or_else(|| {
+        "请粘贴有效的 Telegram 消息链接（支持公开频道、私有群组 t.me/c/... 与 tg:// 链接）"
+            .to_owned()
+    })?;
     let parts: Vec<&str> = url
         .path()
         .trim_matches('/')
@@ -80,13 +81,19 @@ pub(crate) fn parse_target_link(raw: &str) -> Result<(TargetLink, String), Strin
                 .ok()
                 .filter(|v| *v > 0)
                 .ok_or_else(|| "Telegram 私有频道编号无效".to_owned())?;
-            let message_id = parse_msg_id(post)
-                .ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
-            Ok((TargetLink::PrivateChannel { channel_id, message_id }, canonical))
+            let message_id =
+                parse_msg_id(post).ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
+            Ok((
+                TargetLink::PrivateChannel {
+                    channel_id,
+                    message_id,
+                },
+                canonical,
+            ))
         }
         ["s", user, post] | [user, post] => {
-            let message_id = parse_msg_id(post)
-                .ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
+            let message_id =
+                parse_msg_id(post).ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
             Ok((
                 TargetLink::Public {
                     username: (*user).to_owned(),
@@ -96,8 +103,8 @@ pub(crate) fn parse_target_link(raw: &str) -> Result<(TargetLink, String), Strin
             ))
         }
         ["s", user, topic, post] | [user, topic, post] if parse_msg_id(topic).is_some() => {
-            let message_id = parse_msg_id(post)
-                .ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
+            let message_id =
+                parse_msg_id(post).ok_or_else(|| "Telegram 消息编号无效".to_owned())?;
             Ok((
                 TargetLink::Public {
                     username: (*user).to_owned(),
@@ -106,7 +113,10 @@ pub(crate) fn parse_target_link(raw: &str) -> Result<(TargetLink, String), Strin
                 canonical,
             ))
         }
-        _ => Err("请复制具体消息链接（例如 https://t.me/频道名/123 或 https://t.me/c/123456/789）".into()),
+        _ => Err(
+            "请复制具体消息链接（例如 https://t.me/频道名/123 或 https://t.me/c/123456/789）"
+                .into(),
+        ),
     }
 }
 
@@ -144,7 +154,10 @@ pub(crate) async fn inspect_message(
 ) -> Result<(String, String, Vec<ResolvedItem>), String> {
     let (target, canonical) = parse_target_link(raw_url)?;
     let (peer_ref, peer_title, msg_id) = match &target {
-        TargetLink::Public { username, message_id } => {
+        TargetLink::Public {
+            username,
+            message_id,
+        } => {
             let peer = client
                 .resolve_username(username)
                 .await
@@ -193,7 +206,9 @@ pub(crate) async fn inspect_message(
     let mut messages = vec![primary.clone()];
     if let Some(group_id) = primary.grouped_id() {
         let start = (msg_id - 9).max(1);
-        let ids: Vec<i32> = (start..=(msg_id + 9)).filter(|id| *id != msg_id).collect();
+        let ids: Vec<i32> = (start..=msg_id.saturating_add(9))
+            .filter(|id| *id != msg_id)
+            .collect();
         if let Ok(neighbors) = client.get_messages_by_id(peer_ref, &ids).await {
             for msg in neighbors.into_iter().flatten() {
                 if msg.grouped_id() == Some(group_id) {
@@ -220,35 +235,63 @@ pub(crate) async fn inspect_message(
     Ok((canonical, title, items))
 }
 
-/// Refreshes a stale `file_reference` when `FILE_REFERENCE_EXPIRED` occurs during a long
-/// download, while strictly re-checking `noforwards` on the reloaded message.
-pub(crate) async fn refresh_item_location(
+/// Recheck both protection markers and resolve the exact attachment the user selected.
+pub(crate) async fn revalidate_item(
     client: &Client,
     session: &EncryptedSession,
     item: &ResolvedItem,
-) -> Result<(tl::enums::InputFileLocation, Option<i32>), String> {
-    if let Some(peer_ref) = item.peer_ref {
-        let fetched = client
-            .get_messages_by_id(peer_ref, &[item.message_id])
+) -> Result<ResolvedItem, String> {
+    let fresh = if let Some(peer_ref) = item.peer_ref {
+        let peer = client
+            .resolve_peer(peer_ref)
             .await
             .map_err(super::redact_invocation_error)?;
-        if let Some(msg) = fetched.into_iter().flatten().next() {
-            check_raw_message_noforwards(&msg.raw)?;
-            if let Some(fresh) = extract_downloadable(&msg, "", &item.message_url, item.id) {
-                return Ok((fresh.location, fresh.dc_id));
-            }
-        }
-    }
-    if parse_target_link(&item.message_url).is_ok() {
+        Some(fetch_exact_item(client, peer, item.message_id, &item.message_url, item.id).await?)
+    } else {
         let (_, _, items) = inspect_message(client, session, &item.message_url).await?;
-        if let Some(fresh) = items
+        items
             .into_iter()
             .find(|cand| cand.message_id == item.message_id)
-        {
-            return Ok((fresh.location, fresh.dc_id));
-        }
+    };
+    let mut fresh = fresh.ok_or("Telegram 原消息已删除或移除附件，请重新解析原消息")?;
+    if !same_attachment(item, &fresh) {
+        return Err("Telegram 原消息中的附件已变化，请重新解析后选择文件".into());
     }
-    Err("Telegram 文件引用已过期且无法自动刷新，请重新解析消息后继续下载".into())
+    fresh.peer_ref = item.peer_ref.or(fresh.peer_ref);
+    Ok(fresh)
+}
+
+pub(super) fn same_attachment(original: &ResolvedItem, fresh: &ResolvedItem) -> bool {
+    super::attachment_identity::same_file(original, fresh)
+}
+
+pub(super) async fn fetch_exact_item(
+    client: &Client,
+    peer: Peer,
+    message_id: i32,
+    message_url: &str,
+    index: usize,
+) -> Result<ResolvedItem, String> {
+    check_peer_noforwards(&peer)?;
+    let peer_ref = peer
+        .to_ref()
+        .await
+        .map_err(|_| "无法获取 Telegram 原会话的访问引用")?
+        .ok_or("无法获取 Telegram 原会话的访问引用")?;
+    let messages = client
+        .get_messages_by_id(peer_ref, &[message_id])
+        .await
+        .map_err(super::redact_invocation_error)?;
+    let message = messages
+        .into_iter()
+        .flatten()
+        .find(|msg| msg.id() == message_id)
+        .ok_or("Telegram 原消息已删除或当前账号无权访问")?;
+    check_raw_message_noforwards(&message.raw)?;
+    let mut item = extract_downloadable(&message, "", message_url, index)
+        .ok_or("Telegram 原消息已移除附件，请重新解析原消息")?;
+    item.peer_ref = Some(peer_ref);
+    Ok(item)
 }
 
 pub(super) async fn resolve_private_channel(
@@ -256,7 +299,12 @@ pub(super) async fn resolve_private_channel(
     session: &EncryptedSession,
     channel_id: i64,
 ) -> Result<Peer, String> {
-    if let Some(PeerInfo::Channel { id, auth: Some(auth), .. }) = session.find_channel_peer(channel_id) {
+    if let Some(PeerInfo::Channel {
+        id,
+        auth: Some(auth),
+        ..
+    }) = session.find_channel_peer(channel_id)
+    {
         let input = tl::enums::InputChannel::Channel(tl::types::InputChannel {
             channel_id: id,
             access_hash: auth.hash(),
@@ -278,7 +326,7 @@ pub(super) async fn resolve_private_channel(
         .map_err(super::redact_invocation_error)?
     {
         let peer = dialog.peer();
-        if peer.id().bare_id() == Some(channel_id) {
+        if peer.id() == PeerId::channel(channel_id).ok_or("Telegram 频道编号无效")? {
             return Ok(peer.clone());
         }
         scanned += 1;
@@ -338,7 +386,8 @@ pub(super) fn extract_downloadable(
             let location = doc.to_raw_input_location()?;
             let bytes = raw_doc.size.max(0) as u64;
             let mime = raw_doc.mime_type.clone();
-            let (kind, fallback_ext, attr_name) = inspect_document_attrs(&raw_doc.attributes, &mime);
+            let (kind, fallback_ext, attr_name) =
+                inspect_document_attrs(&raw_doc.attributes, &mime);
             let filename = attr_name
                 .map(|n| safe_name(&n))
                 .filter(|n| !n.is_empty())

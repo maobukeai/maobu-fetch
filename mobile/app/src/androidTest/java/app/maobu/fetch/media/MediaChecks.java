@@ -26,21 +26,9 @@ public final class MediaChecks {
         check(choices.get(1).name.getBytes(StandardCharsets.UTF_8).length <= 255, "文件名过长");
         check(TweetMedia.parse(tweet.toString(), "123").isEmpty(), "不能返回另一条推文的资源");
 
-        JSONObject variants = new JSONObject().put("variants", new JSONArray()
-            .put(new JSONObject().put("content_type", "video/mp4").put("bitrate", 900)
-                .put("url", "https://video.twimg.com/vid/480x270/clip.mp4"))
-            .put(new JSONObject().put("content_type", "application/x-mpegURL")
-                .put("url", "https://video.twimg.com/movie.m3u8")));
-        JSONObject unified = new JSONObject().put("media_entities",
-            new JSONObject().put("media-1", new JSONObject().put("type", "video").put("video_info", variants)));
-        tweet.remove("mediaDetails");
-        tweet.put("card", new JSONObject().put("binding_values", new JSONObject()
-            .put("unified_card", new JSONObject().put("string_value", unified.toString()))));
-        choices = TweetMedia.parse(tweet.toString(), postId);
-        check(choices.size() == 2 && choices.get(0).label.contains("480×270") && choices.get(1).kind.equals("hls"),
-            "推文卡片的文件与清单类型不正确");
         check("https://x.com/".equals(MediaLinks.referer("https://x.com/post?code=private", choices.get(0).url)),
             "不应跨域传递完整来源链接");
+        TweetSyndicationChecks.verify();
         check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://www.douyin.com/note/7345678901234567890"))),
             "未提取抖音 note 作品编号");
         check("7345678901234567890".equals(MediaLinks.id(MediaLinks.web("https://www.douyin.com/slides/7345678901234567890"))),

@@ -10,6 +10,7 @@ mod crypto_and_parser;
 mod fixture;
 mod integrity;
 mod live;
+mod backpressure;
 mod recovery;
 mod redirects;
 use fixture::{Fixture, Reply};
@@ -26,6 +27,7 @@ fn options(url: &str, cancel: CancellationToken) -> HlsOptions {
             headers: HashMap::new(),
             cancel: cancel.child_token(),
             progress: Arc::new(TransferProgress::default()),
+            cooldown: Arc::default(),
             limit: Arc::new(|_, _| Box::pin(async {})),
             retries: 0,
             #[cfg(target_os="android")]

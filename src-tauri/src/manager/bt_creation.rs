@@ -11,9 +11,8 @@ async fn parse_bt_source(request: &BtNewTaskRequest) -> Result<BtSource, String>
     if request.selected_files.contains(&0) { return Err("BT 文件索引从1开始，请重新选择文件".into()); }
     let inline = request.source_data_base64.as_deref().map(str::trim).filter(|data| !data.is_empty());
     if inline.is_none() && source.to_ascii_lowercase().starts_with("magnet:") {
-        let cleaned = crate::bt::magnet::clean_magnet_input(source);
-        let info = crate::bt::magnet::parse_magnet(&cleaned)?;
-        let normalized_url = crate::bt::magnet::normalize_magnet_uri(&cleaned)?;
+        let info = crate::bt::magnet::parse_magnet(source)?;
+        let normalized_url = info.to_uri();
         return Ok(BtSource { url: normalized_url, name: info.display_name.clone().unwrap_or_default(), total_bytes: 0,
             meta: BtTaskMeta { info_hash: info.info_hash, display_name: info.display_name,
                 selected_files: request.selected_files.clone(), streaming_priority: request.streaming_priority,
@@ -34,18 +33,11 @@ async fn parse_bt_source(request: &BtNewTaskRequest) -> Result<BtSource, String>
 }
 
 async fn read_torrent_bytes(source: &str, inline: Option<&str>) -> Result<Vec<u8>, String> {
-    const MAX: usize = 20 * 1024 * 1024;
-    let bytes = if let Some(data) = inline {
-        if data.len() > (MAX + 2) / 3 * 4 { return Err("种子文件超过20MiB限制".into()); }
-        base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "种子文件内容无效（base64解码失败）")?
+    if let Some(data) = inline {
+        crate::bt::decode_torrent_base64(data)
     } else {
-        let file = fs::File::open(source).await.map_err(|e| format!("读取种子文件失败：{e}"))?;
-        let mut bytes = Vec::new();
-        file.take((MAX + 1) as u64).read_to_end(&mut bytes).await.map_err(|e| format!("读取种子文件失败：{e}"))?;
-        bytes
-    };
-    if bytes.len() > MAX { return Err("种子文件超过20MiB限制".into()); }
-    Ok(bytes)
+        crate::bt::read_torrent_file_async(Path::new(source)).await
+    }
 }
 
 impl DownloadManager {
@@ -126,7 +118,7 @@ impl DownloadManager {
         self.store.upsert_task(&task).await?;
         self.register_power_action_target(&task.id).await;
         self.emit_task("created", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 

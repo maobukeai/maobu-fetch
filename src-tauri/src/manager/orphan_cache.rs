@@ -1,5 +1,5 @@
 //! Finds removable HTTP recovery files inside an identified task workspace.
-use super::{is_window_part_name, temp_layout};
+use super::{http_stream_checkpoint, is_window_part_name, temp_layout};
 use crate::{models::CacheClearResult, store::Store};
 use std::{
     collections::HashSet,
@@ -147,10 +147,15 @@ fn snapshot(directory: &Path, task_id: &str) -> Option<Residue> {
         if name == temp_layout::LAYOUT {
             continue;
         }
-        if name != basename && name != merged && !shard_name(&name, &part_prefix) {
+        let stamp = FileStamp::read(&item.path(), name)?;
+        if stamp.name != basename
+            && stamp.name != merged
+            && !shard_name(&stamp.name, &part_prefix)
+            && !http_stream_checkpoint::is_cache_sidecar(&stamp.name, stamp.bytes)
+        {
             return None;
         }
-        shards.push(FileStamp::read(&item.path(), name)?);
+        shards.push(stamp);
     }
     if shards.is_empty() {
         return None;

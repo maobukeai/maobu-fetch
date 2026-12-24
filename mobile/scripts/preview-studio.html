@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>猫步下载器 · 手机端 UI 审核工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/app-icon.svg">
   <style>
     :root {
       --bg: #eceff4;
@@ -94,7 +95,7 @@
 </head>
 <body>
   <header class="toolbar">
-    <div class="brand">猫步下载器 <small>手机端 UI 预览</small></div>
+    <div class="brand"><img src="/app-icon.svg" width="22" height="22" alt="" style="display:block;border-radius:5px">猫步下载器 <small>手机端 UI 预览</small></div>
 
     <div class="group" id="size-group" role="group" aria-label="设备尺寸">
       <button type="button" data-w="390" data-h="844" data-device="phone" class="active">390×844 主流</button>
@@ -126,11 +127,12 @@
     <button type="button" class="btn on" id="btn-tick">动态进度：开</button>
     <button type="button" class="btn" id="btn-landrop">模拟扫码传链</button>
     <button type="button" class="btn" id="btn-update">模拟新版提示</button>
+    <button type="button" class="btn" id="btn-replay">重播启动动画</button>
     <button type="button" class="btn" id="btn-rebuild">重新编译刷新</button>
     <a class="btn" id="btn-standalone" href="/app.html?scene=demo&theme=light" target="_blank" rel="noopener">独立全屏打开</a>
 
     <div class="spacer"></div>
-    <span class="status" id="studio-status">390×844 · 浅色 · v0.10.32.1</span>
+    <span class="status" id="studio-status">390×844 · 浅色 · v0.10.34.1</span>
   </header>
 
   <main class="stage" id="stage">
@@ -183,7 +185,7 @@
       const orientText = state.orient === "landscape" ? "横屏" : "竖屏";
       const scalePct = Math.round(state.scale * 100);
       const scalePart = scalePct < 100 ? ` · 缩放 ${scalePct}%` : "";
-      statusEl.textContent = `${state.w}×${state.h} · ${orientText}${scalePart} · ${state.theme === "dark" ? "深色" : "浅色"} · v0.10.32.1`;
+      statusEl.textContent = `${state.w}×${state.h} · ${orientText}${scalePart} · ${state.theme === "dark" ? "深色" : "浅色"} · v0.10.34.1`;
       standaloneLink.href = buildAppUrl();
     }
 
@@ -279,6 +281,10 @@
     btnUpdate.addEventListener("click", () => {
       state.update = !state.update;
       btnUpdate.classList.toggle("on", state.update);
+      reloadFrame();
+    });
+
+    document.getElementById("btn-replay").addEventListener("click", () => {
       reloadFrame();
     });
 

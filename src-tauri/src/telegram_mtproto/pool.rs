@@ -1,115 +1,12 @@
-//! Multi-TCP DC media connection pool and adaptive FLOOD_WAIT gate for Telegram MTProto.
-//!
-//! Inspired by `tdl-next`:
-//! - Spawns up to `MAX_MEDIA_LANES` independent `grammers` `SenderPool` TCP transports sharing
-//!   the same `Arc<EncryptedSession>`, eliminating single-socket bottlenecks on large files.
-//! - Coordinates `FLOOD_WAIT_X` backoff globally across all lanes and temporarily steps down
-//!   active worker concurrency before gradually recovering after sustained clean chunks.
-use super::session_store::EncryptedSession;
-use grammers_client::Client;
-use grammers_mtsender::{ConnectionParams, SenderPool};
+//! Adaptive FLOOD_WAIT gate for parallel Telegram file requests.
 use std::{
-    sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-
-/// Maximum independent TCP/MTProto media transport lanes per download task.
-/// Keeps throughput high (e.g. 8 chunk workers across 4 TCP lanes) without triggering
-/// Telegram's per-DC connection-count abuse thresholds.
-pub(crate) const MAX_MEDIA_LANES: usize = 4;
 
 /// Consecutive clean 512 KB chunks needed before stepping concurrency back up by 1.
 pub(crate) const FLOOD_RECOVERY_CHUNKS: usize = 16;
-
-/// Computes how many independent TCP media lanes to allocate for a requested worker count.
-pub(crate) fn lane_count_for_workers(workers: usize) -> usize {
-    if workers <= 1 {
-        1
-    } else {
-        workers.min(MAX_MEDIA_LANES)
-    }
-}
-
-struct SpawnedLane {
-    client: Client,
-    runner: JoinHandle<()>,
-}
-
-/// Manages dedicated TCP media lanes for a single MTProto download task.
-/// Automatically disconnects and aborts all spawned lanes on `shutdown()` or `Drop`.
-pub(crate) struct MediaSenderPool {
-    fallback_client: Client,
-    spawned: Vec<SpawnedLane>,
-}
-
-impl MediaSenderPool {
-    pub(crate) fn new(
-        control_client: Client,
-        session: Arc<EncryptedSession>,
-        api_id: i32,
-        proxy_url: Option<String>,
-        workers: usize,
-    ) -> Self {
-        let lanes = lane_count_for_workers(workers);
-        if lanes <= 1 {
-            return Self {
-                fallback_client: control_client,
-                spawned: Vec::new(),
-            };
-        }
-        let mut spawned = Vec::with_capacity(lanes);
-        for _ in 0..lanes {
-            let mut params = ConnectionParams::default();
-            params.device_model = "Maobu Fetch".into();
-            params.app_version = env!("CARGO_PKG_VERSION").into();
-            params.proxy_url = proxy_url.clone();
-            let pool = SenderPool::with_configuration(Arc::clone(&session), api_id, params);
-            let client = Client::new(pool.handle);
-            let runner = tokio::spawn(async move {
-                let _ = pool.runner.run().await;
-            });
-            spawned.push(SpawnedLane { client, runner });
-        }
-        Self {
-            fallback_client: control_client,
-            spawned,
-        }
-    }
-
-    pub(crate) fn lane_count(&self) -> usize {
-        if self.spawned.is_empty() {
-            1
-        } else {
-            self.spawned.len()
-        }
-    }
-
-    pub(crate) fn client_for_worker(&self, worker_idx: usize) -> Client {
-        if self.spawned.is_empty() {
-            self.fallback_client.clone()
-        } else {
-            self.spawned[worker_idx % self.spawned.len()].client.clone()
-        }
-    }
-
-    pub(crate) fn shutdown(&mut self) {
-        for lane in self.spawned.drain(..) {
-            lane.client.disconnect();
-            lane.runner.abort();
-        }
-    }
-}
-
-impl Drop for MediaSenderPool {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
 
 /// Shared adaptive rate-limit coordinator across all workers of a download task.
 pub(crate) struct AdaptiveFloodGate {
@@ -176,17 +73,8 @@ impl AdaptiveFloodGate {
         has_work: impl Fn() -> bool,
     ) -> bool {
         loop {
-            if cancel.is_cancelled() {
+            if !self.wait_backoff(cancel).await {
                 return false;
-            }
-            let now_ms = self.origin.elapsed().as_millis() as u64;
-            let until_ms = self.blocked_until_ms.load(Ordering::SeqCst);
-            if until_ms > now_ms {
-                let sleep_dur = Duration::from_millis(until_ms - now_ms);
-                tokio::select! {
-                    _ = cancel.cancelled() => return false,
-                    _ = tokio::time::sleep(sleep_dur) => continue,
-                }
             }
             if worker_idx < self.allowed_workers.load(Ordering::Relaxed) {
                 return true;
@@ -197,6 +85,24 @@ impl AdaptiveFloodGate {
             tokio::select! {
                 _ = cancel.cancelled() => return false,
                 _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
+        }
+    }
+
+    pub(crate) async fn wait_backoff(&self, cancel: &CancellationToken) -> bool {
+        loop {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            let now_ms = self.origin.elapsed().as_millis() as u64;
+            let until_ms = self.blocked_until_ms.load(Ordering::SeqCst);
+            if until_ms <= now_ms {
+                return true;
+            }
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return false,
+                _ = tokio::time::sleep(Duration::from_millis(until_ms - now_ms)) => {}
             }
         }
     }

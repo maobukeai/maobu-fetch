@@ -14,10 +14,22 @@ final class FxEmbedLinks {
         URI uri=cdn(raw,"video.twimg.com");
         if(uri==null) return null;
         Matcher m=VIDEO.matcher(uri.getRawPath());
-        if(m.matches()) return m.group(1).equals(item.optString("id","")) ? uri : null;
+        if(m.matches()) {
+            String expected=numericId(item);
+            return !expected.isEmpty() && m.group(1).equals(expected) ? uri : null;
+        }
         if(!uri.getRawPath().startsWith("/tweet_video/")) return null;
         URI primary=cdn(item.optString("url",""),"video.twimg.com");
         return primary!=null && uri.getRawPath().equals(primary.getRawPath()) ? uri : null;
+    }
+
+    private static String numericId(JSONObject item) {
+        String raw=item.optString("id","");
+        if(raw.isEmpty()) raw=item.optString("id_str","");
+        raw=raw.trim();
+        int sep=raw.lastIndexOf('_');
+        String tail=sep>=0?raw.substring(sep+1):raw;
+        return tail.matches("[0-9]+")?tail:"";
     }
 
     static boolean photo(String raw) {

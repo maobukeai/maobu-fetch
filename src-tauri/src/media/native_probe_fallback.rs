@@ -4,13 +4,28 @@ use serde_json::Value;
 
 #[derive(Default)]
 struct Evidence {
+    multiple_attachments: bool,
     playable: bool,
-    audio: bool,
+    muxed: bool,
+    video_only: bool,
+    audio_only: bool,
     images: bool,
 }
 
+impl Evidence {
+    fn audible_video(&self, ffmpeg_available: bool) -> bool {
+        self.muxed || ffmpeg_available && self.video_only && self.audio_only
+    }
+}
+
 fn evidence(value: &Value) -> Evidence {
-    let mut result = Evidence::default();
+    // A post-level tool result cannot identify which attachment it describes.
+    let mut result = Evidence {
+        multiple_attachments: value["_twitter_attachment_count"]
+            .as_u64()
+            .is_some_and(|n| n > 1),
+        ..Default::default()
+    };
     for format in parse_formats(value) {
         let valid_url = format.url.as_deref().is_some_and(|url| {
             url::Url::parse(url).is_ok_and(|url| {
@@ -24,7 +39,14 @@ fn evidence(value: &Value) -> Evidence {
             result.images = true;
         } else if format.has_video || format.has_audio || format.audio_unknown {
             result.playable = true;
-            result.audio |= format.has_audio && !format.audio_unknown;
+            if !format.audio_unknown {
+                match (format.has_video, format.has_audio) {
+                    (true, true) => result.muxed = true,
+                    (true, false) => result.video_only = true,
+                    (false, true) => result.audio_only = true,
+                    (false, false) => {}
+                }
+            }
         }
     }
     result
@@ -33,10 +55,14 @@ fn evidence(value: &Value) -> Evidence {
 pub(super) fn needs_tool(native: &Value) -> Result<bool, String> {
     drm::ensure_unprotected(native)?;
     let native = evidence(native);
-    Ok(!native.audio && (native.playable || !native.images))
+    Ok(!native.multiple_attachments && !native.muxed && (native.playable || !native.images))
 }
 
-pub(super) fn select(native: Value, tool: Option<Result<Value, String>>) -> Result<Value, String> {
+pub(super) fn select(
+    native: Value,
+    tool: Option<Result<Value, String>>,
+    ffmpeg_available: bool,
+) -> Result<Value, String> {
     drm::ensure_unprotected(&native)?;
     let original = evidence(&native);
     let usable_native = original.playable || original.images;
@@ -61,9 +87,11 @@ pub(super) fn select(native: Value, tool: Option<Result<Value, String>>) -> Resu
     };
     if let Some(candidate) = candidate {
         let candidate_evidence = evidence(&candidate);
-        if candidate_evidence.playable
-            && (!usable_native || (!original.audio && candidate_evidence.audio))
-        {
+        let improves_native = !original.multiple_attachments
+            && original.playable
+            && !original.audible_video(ffmpeg_available)
+            && candidate_evidence.audible_video(ffmpeg_available);
+        if candidate_evidence.playable && (!usable_native || improves_native) {
             return Ok(candidate);
         }
     }

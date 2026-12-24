@@ -183,3 +183,58 @@ test("public direct extractors allow audio_unknown direct video while generic ex
   }
   assert.throws(() => selectBridgeMediaFormat({ extractor: "Generic", formats: [direct] }), /未确认/);
 });
+
+test("real public X format shapes require a standalone official MP4 and preserve known-audio preference", () => {
+  const high = {id: "http-1080", height: 1080, has_video: true, audio_unknown: true,
+    url: "https://video.twimg.com/ext_tw_video/42/vid/1920x1080/clip.mp4?tag=14"};
+  const low = {id: "http-720", height: 720, has_video: true, audio_unknown: true,
+    url: "https://video.twimg.com/ext_tw_video/42/vid/1280x720/clip.mp4?tag=14"};
+  const audible = {...low, id: "confirmed", has_audio: true, audio_unknown: false};
+  for (const extractor of ["FxEmbed", "TwitterSyndication"]) {
+    assert.equal(bridgeMediaTask({extractor, formats: [low, high]}).media.url, high.url);
+    assert.equal(bridgeMediaTask({extractor, formats: [low, high]}, "X", "720").media.url, low.url);
+    assert.equal(bridgeMediaTask({extractor, formats: [high, audible]}).format, audible);
+    assert.throws(() => selectBridgeMediaFormat({extractor, formats: [high]}, "audio"), /未找到可下载的音轨/);
+    for (const url of [
+      "http://video.twimg.com/a.mp4",
+      "https://video.twimg.com.evil.test/a.mp4",
+      "https://pbs.twimg.com/a.mp4",
+      "https://user@video.twimg.com/a.mp4",
+      "https://video.twimg.com:444/a.mp4",
+      "https://video.twimg.com/master.m3u8?view=clip.mp4",
+      "https://video.twimg.com/a.mp4#other",
+    ]) {
+      assert.throws(() => bridgeMediaTask({extractor, formats: [{...high, url}]}), /原始 MP4/);
+      assert.throws(() => bridgeMediaTask({extractor, formats: [{...audible, url}]}), /原始 MP4/);
+    }
+  }
+});
+
+test("X 多附件必须先选附件，不能按清晰度、音轨或可播放性替用户选帖内文件", () => {
+  const video = (id, item, height) => ({
+    id, height, has_video: true, audio_unknown: true,
+    url: `https://video.twimg.com/ext_tw_video/${item}/vid/${height}.mp4`,
+  });
+  const low = video("fx-1-1", 42, 360);
+  const high = video("fx-2-1", 43, 1080);
+  const image = { id: "fx-3-1", image_url: "https://pbs.twimg.com/media/3.jpg" };
+  for (const extractor of ["FxEmbed", "TwitterSyndication"]) {
+    for (const [media_type, formats] of [
+      ["video", [low, high]],
+      ["video", [low, video("fx-2-1", 43, 360)]],
+      ["video", [low, { ...high, requires_ffmpeg: true }]],
+      ["video", [low, image]],
+      ["mixed", [low, high, image]],
+      ["gallery", [image, { id: "image-2", image_url: "https://pbs.twimg.com/media/2.jpg" }]],
+      ["video", [video("http-360", 42, 360), video("http-1080", 43, 1080)]],
+    ]) {
+      for (const quality of ["best", "720", "1080", "audio"]) {
+        assert.throws(() => bridgeMediaTask({ extractor, media_type, formats }, "X", quality), /桌面端.*选择.*附件/);
+      }
+    }
+    const single = { extractor, media_type: "video", formats: [low, video("fx-1-2", 42, 1080)] };
+    assert.equal(bridgeMediaTask(single, "X", "best").media.format_id, "fx-1-2");
+    assert.equal(bridgeMediaTask(single, "X", "720").media.format_id, "fx-1-1");
+    assert.equal(bridgeMediaTask({ extractor, media_type: "gallery", formats: [image] }).media.url, image.image_url);
+  }
+});

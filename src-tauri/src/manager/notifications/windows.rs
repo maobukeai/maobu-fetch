@@ -117,33 +117,17 @@ async fn activate(manager: &SharedManager, task_id: &str, action: Action) -> Res
     let current = manager.store.get_task(task_id).await?;
     checked_task(current.as_ref(), action)?;
     if action == Action::Details {
-        show_main(&manager.app)?;
-        return manager
-            .app
-            .emit("notification-focus-task", task_id)
-            .map_err(|_| "无法定位任务，请在主窗口任务列表中查找".to_string());
+        crate::main_window::show_or_create(&manager.app, Some(task_id.to_string()), None).await?;
+        return Ok(());
     }
     task_file_actions::open_completed_task(manager, task_id, action == Action::Folder, || Ok(()))
         .await
 }
 
-fn show_main(app: &AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or("主窗口不可用，请重新打开猫步下载器")?;
-    window
-        .show()
-        .and_then(|_| window.unminimize())
-        .and_then(|_| window.set_focus())
-        .map_err(|_| "无法显示主窗口，请从任务栏打开猫步下载器".to_string())
-}
-
 fn report_action_error(app: &AppHandle, error: &str) {
     let message = redact_sensitive(error);
     tracing::warn!(reason = %message, "系统通知操作失败");
-    if let Err(error) = show_main(app) {
-        tracing::warn!(reason = %error, "显示通知操作错误失败");
-    }
+    crate::main_window::spawn_show_or_create(app.clone(), None, None);
     let _ = app.emit("notification-error", message);
 }
 

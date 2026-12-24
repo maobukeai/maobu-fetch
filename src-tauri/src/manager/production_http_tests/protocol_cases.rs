@@ -6,12 +6,134 @@ use super::{
 };
 
 pub(super) async fn run(app: &AppHandle) {
+    Box::pin(first_stream_response_must_match_probe(app)).await;
+    Box::pin(unverified_full_stream_is_fetched_again_after_restart(app)).await;
+    Box::pin(recovery_reuses_the_full_probe_when_range_is_ignored(app)).await;
     late_extra_response(app).await;
     full_pending_checkpoint_is_not_a_completed_window(app).await;
     unvalidated_resume(app).await;
+    for (validator, change) in [(true, false), (false, false), (true, true)] {
+        reconnect_in_same_attempt(app, validator, change).await;
+    }
     for (connections, zero_database_progress) in [(4, false), (1, false), (4, true)] {
         legacy_missing_validator_with_fresh_probe(app, connections, zero_database_progress).await;
     }
+}
+
+async fn first_stream_response_must_match_probe(app: &AppHandle) {
+    eprintln!("native manager: reject a same-size full response with a different ETag");
+    let fixture = Fixture::with_length(Mode::StreamValidatorDrift, 1024 * 1024 + 137).await;
+    let harness = Harness::new(app, None).await;
+    let mut task = harness.queued_task(&fixture, 1).await;
+    task.expected_checksum = None;
+    harness.manager.store.upsert_task(&task).await.unwrap();
+    harness.manager.dispatch_once().await.unwrap();
+
+    let row = terminal(&harness, &task.id).await;
+    assert_eq!(row.status, TaskStatus::RemoteChanged, "{:?}", row.error);
+    assert_eq!(row.downloaded_bytes, 0);
+    assert!(!task_temp_path(&task.destination, &task.id, &task.file_name).exists());
+    assert!(!harness.output.join(&task.file_name).exists());
+    harness.manager.shutdown_bt().await.unwrap();
+}
+
+async fn unverified_full_stream_is_fetched_again_after_restart(app: &AppHandle) {
+    eprintln!("native manager: reject and re-fetch a full stream whose last chunk exceeds its probe size");
+    let fixture = Fixture::with_length(Mode::LateExtra, 1024 * 1024 + 137).await;
+    let mut harness = Harness::new(app, None).await;
+    let task = harness.task(&fixture, 1).await;
+    let temp = task_temp_path(&task.destination, &task.id, &task.file_name);
+    let advertised = fixture.expected();
+    let failed = terminal(&harness, &task.id).await;
+    assert_eq!(failed.status, TaskStatus::Failed, "{:?}", failed.error);
+    assert!(failed.error.as_deref().unwrap_or("").contains("超出声明范围"));
+    assert_eq!(fs::read(&temp).await.unwrap(), advertised);
+    assert!(!harness.output.join(&task.file_name).exists());
+
+    harness.reopen(app).await;
+    assert_eq!(fs::read(&temp).await.unwrap(), advertised);
+    harness.resume(&task.id).await;
+    assert_eq!(terminal(&harness, &task.id).await.status, TaskStatus::Failed);
+    assert!(!harness.output.join(&task.file_name).exists());
+    let hash = hex::encode(Sha256::digest(&advertised));
+    assert!(harness.fingerprints(&task).await.iter().any(|(name, length, digest)| {
+        name.starts_with("http-stream.rejected-") && *length == advertised.len() as u64 && digest == &hash
+    }));
+    let full_requests = fixture.state.requests.lock().unwrap().iter()
+        .filter(|request| !request.probe && request.start == 0 && request.status == 200)
+        .count();
+    assert_eq!(full_requests, 2, "each attempt must validate a full response");
+    harness.manager.shutdown_bt().await.unwrap();
+}
+
+async fn recovery_reuses_the_full_probe_when_range_is_ignored(app: &AppHandle) {
+    eprintln!("native manager: reuse the clean full probe after quarantining a pending stream");
+    let fixture = Fixture::with_length(Mode::Ignore, 1024 * 1024 + 137).await;
+    let mut harness = Harness::new(app, None).await;
+    let mut task = harness.queued_task(&fixture, 1).await;
+    let source = fixture.expected();
+    let total = source.len() as u64;
+    let temp = temp_layout::ensure_owned(&task, &harness.manager.store).await.unwrap();
+    http_stream_checkpoint::begin(&task).await.unwrap();
+    fs::write(&temp, &source).await.unwrap();
+    task.status = TaskStatus::Downloading;
+    task.total_bytes = total;
+    task.downloaded_bytes = total;
+    task.etag = Some("\"ABC\"".into());
+    harness.manager.store.upsert_task(&task).await.unwrap();
+
+    harness.reopen(app).await;
+    harness.resume(&task.id).await;
+    harness.check_output(&task.id, &source).await;
+    assert_eq!(fixture.state.hits.load(Ordering::Acquire), 1);
+    harness.manager.shutdown_bt().await.unwrap();
+}
+
+async fn reconnect_in_same_attempt(app: &AppHandle, validator: bool, change: bool) {
+    eprintln!("native manager: reconnect interrupted Range, validator={validator} change={change}");
+    let fixture = Fixture::new(Mode::InterruptedRange { validator, change }).await;
+    let harness = Harness::new(app, None).await;
+    let mut task = harness.queued_task(&fixture, 4).await;
+    let mut policy = harness.manager.settings().await.default_retry_policy;
+    policy.max_retries = 1;
+    policy.initial_backoff_ms = 20;
+    task.retry_policy_override = Some(policy);
+    harness.manager.store.upsert_task(&task).await.unwrap();
+    harness.manager.dispatch_once().await.unwrap();
+
+    if validator && !change {
+        let row = harness.check_output(&task.id, &fixture.expected()).await;
+        assert_eq!(row.retry_count, 0, "recovery must occur within the same attempt");
+    } else {
+        let row = terminal(&harness, &task.id).await;
+        assert_eq!(row.status, TaskStatus::RemoteChanged, "{:?}", row.error);
+        assert!(!harness.output.join(&task.file_name).exists());
+        let temporary = task_temp_path(&task.destination, &task.id, &task.file_name);
+        let bytes = fs::read(window_part_path(&temporary, 0, 0)).await.unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(bytes, fixture.state.data[..bytes.len()]);
+    }
+    let (_, _, end) = planned_segment_ranges(&task, super::fixture::LENGTH as u64, 4)[0];
+    let requests = fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| !request.probe && request.start <= end)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(requests[0].start, 0);
+    assert_eq!(requests[0].if_range, None);
+    if validator {
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert_eq!(requests[1].start, 256 * 1024);
+        assert_eq!(requests[1].end, requests[0].end);
+        assert_eq!(requests[1].if_range.as_deref(), Some("\"ABC\""));
+    } else {
+        assert_eq!(requests.len(), 1, "must not append an unverifiable response: {requests:?}");
+    }
+    harness.manager.shutdown_bt().await.unwrap();
 }
 
 async fn terminal(harness: &Harness, id: &str) -> DownloadTask {

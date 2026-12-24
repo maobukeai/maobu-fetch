@@ -57,6 +57,17 @@ public final class PlatformMedia {
         public Format withGroup(String value) { group = value; return this; }
         public Format withUserAgent(String value) { userAgent = value; return this; }
         public Format withNamingMetadata(JSONObject value) { namingMetadata = namingFields(value); return this; }
+        public Format withAlternates(List<String> alternates) {
+            if (alternates == null || alternates.isEmpty()) return this;
+            List<String> copy = new ArrayList<>();
+            for (String candidate : alternates) {
+                if (candidate != null && !candidate.isEmpty() && !candidate.equals(url) && !copy.contains(candidate) && copy.size() < 7) {
+                    copy.add(candidate);
+                }
+            }
+            if (!copy.isEmpty()) videoAlternates = Collections.unmodifiableList(copy);
+            return this;
+        }
         Format withTrackAlternates(List<String> video, List<String> audio) {
             videoAlternates = Collections.unmodifiableList(new ArrayList<>(video));
             audioAlternates = Collections.unmodifiableList(new ArrayList<>(audio));
@@ -98,7 +109,9 @@ public final class PlatformMedia {
             this.title = title;
             List<Format> sorted = new ArrayList<>(formats);
             if (sortByQuality) sorted.sort(Comparator.comparingInt((Format f) -> f.height)
-                    .thenComparingInt(f -> f.rank).thenComparingLong(f -> f.bitrate).reversed());
+                    .thenComparingInt(f -> f.rank)
+                    .thenComparingLong(f -> f.bitrate)
+                    .thenComparingInt(f -> "http".equals(f.kind) ? 1 : 0).reversed());
             this.formats = Collections.unmodifiableList(sorted);
             this.episodes = Collections.unmodifiableList(new ArrayList<>(episodes));
         }

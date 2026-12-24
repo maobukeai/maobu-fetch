@@ -46,7 +46,7 @@ final class MobileCommands {
             case "media_inspect": activity.runOnUiThread(() -> media.inspect(id, args)); return;
             case "media_authorize": activity.runOnUiThread(() -> media.authorize(id, args.optString("key"))); return;
             case "media_cancel": activity.runOnUiThread(() -> { media.cancel(args.optString("request")); activity.done(id, true); }); return;
-            case "media_add": TransferRuntime.commands.execute(() -> media.add(id, args)); return;
+            case "media_add": activity.io.execute(() -> media.add(id, args)); return;
             case "telegram_scan": activity.io.execute(() -> telegram.scan(id, args)); return;
             case "telegram_add": TransferRuntime.commands.execute(() -> telegram.add(id, args)); return;
             case "telegram_open": activity.runOnUiThread(() -> telegram.open(id, args)); return;

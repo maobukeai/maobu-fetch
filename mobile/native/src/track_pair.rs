@@ -108,7 +108,7 @@ async fn download_source(
     let mut local = options.clone();
     local.http.source_url = source.url.clone();
     local.http.headers = source.headers;
-    let sample = local
+    let (sample, active) = local
         .http
         .send(reqwest::Method::GET, &source.url, Some((1, Some(0))))
         .await?;
@@ -122,13 +122,13 @@ async fn download_source(
             .and_then(|h| h.split_once('/'))
             .and_then(|(_, total)| total.parse::<u64>().ok());
         if let Some(total) = total.filter(|n| *n > 0) {
-            drop(sample);
+            drop((sample, active));
             if mirrored
                 && total > WINDOW
                 && ranges::fresh(output).await?
                 && !ranges::stable(&local.http, &source.url, &metadata, total).await?
             {
-                let whole = local
+                let (whole, _active) = local
                     .http
                     .send(reqwest::Method::GET, &source.url, None)
                     .await?;
@@ -141,10 +141,10 @@ async fn download_source(
         }
     }
     // Without trustworthy byte ranges restart this particular track as one streaming response.
-    let full = if sample.status() == reqwest::StatusCode::OK {
-        sample
+    let (full, _active) = if sample.status() == reqwest::StatusCode::OK {
+        (sample, active)
     } else {
-        drop(sample);
+        drop((sample, active));
         local
             .http
             .send(reqwest::Method::GET, &source.url, None)
@@ -207,7 +207,6 @@ async fn stream_source(
         .await
         .map_err(|_| "无法创建音视频暂存文件")?;
     let http = &options.http;
-    let _active = crate::m3u8::request::ActiveRequest::new(http.progress.clone());
     let mut stream = response.bytes_stream();
     let mut bytes = 0u64;
     while let Some(chunk) = tokio::select! {

@@ -5,13 +5,19 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import app.maobu.fetch.XTaskCheck;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Exercises the actual packaged X reader in Android System WebView. Network posts are opt-in. */
 public final class XChecks {
@@ -25,18 +31,34 @@ public final class XChecks {
         Intent launch=test.getTargetContext().getPackageManager().getLaunchIntentForPackage(test.getTargetContext().getPackageName());
         Activity activity=test.startActivitySync(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
+            if("yes".equals(args.getString("watchdogOnly"))) {
+                output.putString("phase","X script watchdog");
+                XWatchdogChecks.verify(test,activity);
+                output.putString("result","Missing X script callback hits the 18-second budget, then ignores late results");
+                return;
+            }
+            output.putString("phase","public API fallback");
+            XFallbackCheck.verifyRetries(test,activity);
+            if("yes".equals(args.getString("fallbackOnly"))) {
+                output.putString("result","X official fallback, bounded retries, and server cooldown verified");
+                return;
+            }
             if(args.containsKey("fxPage")) {
+                output.putString("phase","public FxEmbed post");
                 FxEmbedChecks.network(test,activity,args.getString("fxPage"),args,output);
                 return;
             }
             if("yes".equals(args.getString("officialOnly"))) {
+                output.putString("phase","official X page");
                 XPublicPageCheck.run(test,activity,args.getString("page",""),output);
                 return;
             }
+            output.putString("phase","local X WebView document");
             verifyDocument(test,activity);
             String page=args.getString("page");
             if(page==null) output.putString("result","Official warning, user confirmation, mixed album and target isolation verified");
             else {
+                output.putString("phase","public X download");
                 verifyNetwork(test,activity,page,args.getString("expect","either"),output);
                 if("yes".equals(args.getString("authControls")) && output.containsKey("access"))
                     XAccessChecks.run(test,activity,page,output);
@@ -62,19 +84,31 @@ public final class XChecks {
                 "{url:'https://video.twimg.com/ext_tw_video/33/pu/vid/1920x1080/other.mp4'}]}}</script>";
         WebView[] browser=new WebView[1];
         CompletableFuture<Boolean> loaded=new CompletableFuture<>();
+        byte[] document=content.getBytes(StandardCharsets.UTF_8);
         ViewGroup parent=activity.findViewById(android.R.id.content);
         test.runOnMainSync(()->{
             WebView web=browser[0]=new WebView(activity);
             web.getSettings().setJavaScriptEnabled(true);
-            web.getSettings().setBlockNetworkLoads(true);
             web.setWebViewClient(new WebViewClient(){
-                @Override public void onPageFinished(WebView view,String url){loaded.complete(true);}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request) {
+                    if(request.isForMainFrame() && POST.equals(request.getUrl().toString()))
+                        return new WebResourceResponse("text/html","UTF-8",new ByteArrayInputStream(document));
+                    return new WebResourceResponse("text/plain","UTF-8",204,"No Content",
+                            java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+                }
+                @Override public void onPageFinished(WebView view,String url){
+                    if(POST.equals(url)) loaded.complete(true);
+                }
+                @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    if(request.isForMainFrame())
+                        loaded.completeExceptionally(new AssertionError("X 本地测试页面加载失败："+error.getErrorCode()));
+                }
             });
             parent.addView(web,new ViewGroup.LayoutParams(-1,-1));
-            web.loadDataWithBaseURL(POST,content,"text/html","utf-8",null);
+            web.loadUrl(POST);
         });
         try {
-            loaded.get(15,TimeUnit.SECONDS);
+            await(loaded,15,"等待 X 本地测试页面加载超时");
             String probe=script+"('123')";
             check("confirm".equals(eval(test,browser[0],probe).getString("state")),"未尊重网页的显示确认");
             JSONObject result=eval(test,browser[0],"document.querySelector('#warning').click();"+probe);
@@ -94,7 +128,12 @@ public final class XChecks {
     private static JSONObject eval(Instrumentation test,WebView web,String script) throws Exception {
         CompletableFuture<String> value=new CompletableFuture<>();
         test.runOnMainSync(()->web.evaluateJavascript(script,value::complete));
-        return new JSONObject(value.get(8,TimeUnit.SECONDS));
+        return new JSONObject(await(value,8,"等待 X 本地页面脚本超时"));
+    }
+
+    private static <T> T await(CompletableFuture<T> result,long seconds,String message) throws Exception {
+        try { return result.get(seconds,TimeUnit.SECONDS); }
+        catch(TimeoutException error) { throw new AssertionError(message,error); }
     }
 
     private static void verifyNetwork(Instrumentation test,Activity activity,String page,String expect,Bundle output) throws Exception {

@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -23,9 +24,15 @@ import android.widget.Button;
 import org.json.JSONObject;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /** A separate, bridge-free first-party browser. X handles login, preferences and confirmations. */
 final class XPostView {
+    private static final long PREVIEW_TIMEOUT_MS=18_000;
+    private static final long EVALUATION_TIMEOUT_MS=8_000;
+
     interface Listener {
         void ready(PlatformMedia.Result result);
         void blocked(String reason);
@@ -36,6 +43,7 @@ final class XPostView {
     private final URI page;
     private final boolean interactive;
     private final Listener listener;
+    private final LongSupplier clock;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timer=this::inspect;
     private WebView web;
@@ -43,18 +51,26 @@ final class XPostView {
     private Dialog dialog;
     private TextView origin, status;
     private String script;
-    private long started, documentStarted;
+    private Supplier<String> currentUrl;
+    private BiConsumer<String,ValueCallback<String>> evaluate;
+    private long started, documentStarted, evaluationStarted;
     private int revision;
     private boolean closed, evaluating, documentError, pageFinished, loginRequested;
     private String last="";
 
     XPostView(Activity activity,URI page,boolean interactive,Listener listener) {
+        this(activity,page,interactive,listener,SystemClock::elapsedRealtime);
+    }
+
+    XPostView(Activity activity,URI page,boolean interactive,Listener listener,LongSupplier clock) {
         this.activity=activity;this.page=page;this.interactive=interactive;this.listener=listener;
+        this.clock=clock;
     }
 
     void start() {
+        String source;
         try(InputStream in=activity.getAssets().open("x-post.js")) {
-            script=MediaResolver.text(in,64*1024)+"("+JSONObject.quote(XDirect.id(page))+")";
+            source=MediaResolver.text(in,64*1024)+"("+JSONObject.quote(XDirect.id(page))+")";
             web=new WebView(activity);
         } catch(Exception error) {
             listener.blocked("系统网页组件无法打开 X，请更新 Android System WebView 后重试");return;
@@ -63,7 +79,8 @@ final class XPostView {
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        // Interactive login/confirmation needs third-party cookies across x.com/twitter.com/api.x.com.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web,interactive);
         web.setWebViewClient(new Browser());
         if(interactive) showOfficialPage();
         else {
@@ -73,8 +90,15 @@ final class XPostView {
             web.setFocusable(false);
             parent.addView(web,0,new ViewGroup.LayoutParams(-1,-1));
         }
-        started=SystemClock.elapsedRealtime();
+        inspectPage(source,web::getUrl,web::evaluateJavascript);
         web.loadUrl(page.toString());
+    }
+
+    void inspectPage(String source,Supplier<String> currentUrl,BiConsumer<String,ValueCallback<String>> evaluate) {
+        this.script=source;
+        this.currentUrl=currentUrl;
+        this.evaluate=evaluate;
+        started=clock.getAsLong();
         later(500);
     }
 
@@ -130,32 +154,48 @@ final class XPostView {
 
     private void later(long millis) {
         main.removeCallbacks(timer);
-        if(!closed)main.postDelayed(timer,millis);
+        if(closed)return;
+        if(!interactive && started>0) {
+            long remaining=PREVIEW_TIMEOUT_MS-(clock.getAsLong()-started);
+            millis=Math.min(millis,Math.max(0,remaining));
+        }
+        main.postDelayed(timer,millis);
     }
 
     private void inspect() {
         if(closed)return;
         if(activity.isDestroyed() || activity.isFinishing()){close();return;}
-        if(!interactive && SystemClock.elapsedRealtime()-started>18_000) {
-            blocked(pageFinished ? "X 的公开预览没有提供媒体。请在猫步内打开 X 原帖并登录，按原帖提示显示或播放媒体后，猫步会自动继续。"
+        long now=clock.getAsLong();
+        if(!interactive && now-started>=PREVIEW_TIMEOUT_MS) {
+            blocked(evaluating ? "X 官方页面未响应。请在猫步内打开 X 原帖并重新加载。"
+                    : pageFinished ? "X 的公开预览没有提供媒体。请在猫步内打开 X 原帖并登录，按原帖提示显示或播放媒体后，猫步会自动继续。"
                     : "X 原帖加载超时。请检查手机能否连接 X，再在猫步内打开原帖。");return;
         }
         if(documentError) return;
-        if(!isTarget(web.getUrl())) {
-            URI current=MediaLinks.web(web.getUrl());
+        String url=currentUrl.get();
+        if(!isTarget(url)) {
+            URI current=MediaLinks.web(url);
             if(interactive && loginRequested && current!=null && "x.com".equalsIgnoreCase(current.getHost())
                     && ("/home".equals(current.getPath()) || "/".equals(current.getPath()))) {
                 loginRequested=false;web.loadUrl(page.toString());
             }
             later(650);return;
         }
-        if(evaluating) {later(650);return;}
+        if(evaluating) {
+            if(interactive && now-evaluationStarted>=EVALUATION_TIMEOUT_MS)
+                blocked("X 官方页面未响应。请点“返回此帖”重新加载。");
+            else later(650);
+            return;
+        }
         int generation=revision;
         evaluating=true;
-        web.evaluateJavascript(script,value->{
+        evaluationStarted=now;
+        later(650);
+        evaluate.accept(script,value->{
+            if(closed || revision!=generation)return;
             evaluating=false;
-            if(closed)return;
-            if(revision!=generation || !isTarget(web.getUrl())) {later(200);return;}
+            if(documentError)return;
+            if(!isTarget(currentUrl.get())) {later(200);return;}
             try {
                 JSONObject data=new JSONObject(value==null?"{}":value);
                 String state=data.optString("state","waiting");
@@ -167,7 +207,7 @@ final class XPostView {
                 if(!reason.isEmpty() && !interactive){blocked(reason);return;}
                 if(interactive) {
                     if(reason.isEmpty()) {
-                        boolean slow=SystemClock.elapsedRealtime()-documentStarted>12_000;
+                        boolean slow=clock.getAsLong()-documentStarted>12_000;
                         state=pageFinished?(slow?"noMedia":"reading"):(slow?"slow":"loading");
                         reason=message(state);
                     }
@@ -208,7 +248,7 @@ final class XPostView {
         }
         @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
             if(closed)return;
-            revision++;documentError=false;pageFinished=false;documentStarted=SystemClock.elapsedRealtime();last="";
+            revision++;evaluating=false;documentError=false;pageFinished=false;documentStarted=clock.getAsLong();last="";
             URI site=MediaLinks.web(url);
             if(interactive && site!=null) {
                 origin.setText(site.getHost());
@@ -219,6 +259,7 @@ final class XPostView {
             if(!interactive && site!=null && MediaLinks.domain(site,"x.com") && site.getPath().matches("^/(?:i/flow/login|login)(?:/.*)?$")) {
                 blocked(message("login"));
             }
+            later(650);
         }
         @Override public void onPageFinished(WebView v,String url) {
             if(!closed && url!=null && url.equals(v.getUrl())) pageFinished=true;
@@ -239,6 +280,7 @@ final class XPostView {
     void close() {
         if(closed)return;
         closed=true;main.removeCallbacks(timer);
+        currentUrl=null;evaluate=null;
         if(dialog!=null && dialog.isShowing())dialog.dismiss();
         if(web!=null) {
             web.stopLoading();web.setWebViewClient(new WebViewClient());

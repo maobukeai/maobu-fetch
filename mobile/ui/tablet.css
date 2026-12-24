@@ -178,15 +178,14 @@
   .updateBanner {
     margin: 8px 16px 0;
   }
-  .tabs.mbSeg.mbSeg-pill {
-    margin: 8px 16px 4px;
+  .wsToolbarRow,
+  .mlToolbarRow,
+  .settingsWorkbench {
+    padding: 4px 16px 6px;
   }
   .quickStrip {
-    padding: 2px 16px 6px;
+    padding: 6px 16px 5px;
     gap: 6px;
-  }
-  .search {
-    margin: 6px 16px 2px;
   }
   .list {
     padding: 4px 16px 16px;
@@ -254,11 +253,13 @@
     min-height: 42px;
     left: 12px;
   }
-  .tabs.mbSeg.mbSeg-pill {
-    margin: 5px 14px 3px;
+  .wsToolbarRow,
+  .mlToolbarRow,
+  .settingsWorkbench {
+    padding: 3px 14px 5px;
   }
   .quickStrip {
-    padding: 1px 14px 4px;
+    padding: 5px 14px 4px;
   }
   .list {
     padding: 2px 14px 12px;
@@ -386,14 +387,13 @@
   .updateBanner {
     margin: 10px 20px 0;
   }
-  .tabs.mbSeg.mbSeg-pill {
-    margin: 10px 20px 4px;
+  .wsToolbarRow,
+  .mlToolbarRow,
+  .settingsWorkbench {
+    padding: 4px 20px 6px;
   }
   .quickStrip {
-    padding: 3px 20px 6px;
-  }
-  .search {
-    margin: 6px 20px 2px;
+    padding: 6px 20px 6px;
   }
   .list {
     padding: 6px 20px 20px;

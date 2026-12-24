@@ -45,9 +45,9 @@ pub(super) async fn bt_lifecycle_and_background_seeding(app: &AppHandle) {
     eprintln!("native manager: real BT lifecycle and background seeding slot isolation");
     let harness = Harness::new(app, None).await;
     let fixture_dir = harness.data.join("bt-fixture");
-    let id = crate::bt::lifecycle_tests::run(&harness.manager, &fixture_dir, || {
+    let id = Box::pin(crate::bt::lifecycle_tests::run(&harness.manager, &fixture_dir, || {
         harness.manager.dispatch_once()
-    })
+    }))
     .await;
     let fixture = Fixture::new(Mode::Good).await;
     let task = harness.task(&fixture, 1).await;

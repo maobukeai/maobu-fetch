@@ -27,7 +27,7 @@ impl DownloadManager {
             .await?;
         if let QueueMoveOutcome::Moved(ref updates) = outcome {
             let _ = self.app.emit("queue-position-updated", updates);
-            self.dispatcher.notify_waiters();
+            self.wake_dispatcher();
         }
         Ok(outcome)
     }
@@ -55,7 +55,7 @@ impl DownloadManager {
                     .set_priority(&patch.id, patch.priority);
             }
             let _ = self.app.emit("queue-priority-updated", &updated);
-            self.dispatcher.notify_waiters();
+            self.wake_dispatcher();
         }
         Ok(updated)
     }

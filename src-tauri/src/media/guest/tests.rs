@@ -1,6 +1,31 @@
 use super::*;
 use crate::models::MediaCredential;
 use std::cell::Cell;
+#[test]
+fn public_cdn_covers_current_douyin_and_twitter_hosts_and_rejects_spoofs() {
+    for valid in [
+        "https://video.twimg.com/amplify_video/1/vid/clip.mp4",
+        "https://pbs.twimg.com/media/img.jpg?name=orig",
+        "https://v3-dy-o.zjcdn.com/video/tos/clip.mp4",
+        "https://aweme.snssdk.com/aweme/v1/play/?video_id=abc",
+        "https://v26.idouyinvod.com/clip.mp4",
+        "https://v1.byteplusvod.com/clip.mp4",
+        "https://sf1-cdn.ibytedtos.com/obj/clip.mp4",
+        "https://v1.bytecdn.com/clip.mp4",
+        "https://v1.amemv.com/clip.mp4",
+    ] {
+        assert!(public_cdn(valid), "expected public CDN: {valid}");
+    }
+    for invalid in [
+        "https://zjcdn.com.evil.example/clip.mp4",
+        "https://snssdk.com.evil.example/play",
+        "https://www.douyin.com/video/7694589931460594953",
+        "https://x.com/i/status/1349794411333394432",
+    ] {
+        assert!(!public_cdn(invalid), "expected non-CDN: {invalid}");
+    }
+}
+
 #[tokio::test]
 async fn public_task_progress_preserves_only_submitted_credentials_for_resume() {
     use crate::models::TaskStatus;

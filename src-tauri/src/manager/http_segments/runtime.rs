@@ -71,18 +71,7 @@ impl Session {
         let progress = Arc::new(AtomicU64::new(plan.initial));
         let (effective_url, effective_headers) = resolve_session_target(task, resolved_url);
         let adaptive = Arc::new(AdaptiveConnectionGate::new(connections));
-        if connections >= 16
-            || [
-                "mypikpak.com",
-                "pikpak",
-                "quark.cn",
-                "baidupcs.com",
-                "123pan",
-                "lanzou",
-            ]
-            .iter()
-            .any(|host| task.url.contains(host) || effective_url.contains(host))
-        {
+        if should_disable_adaptive(&task.url, &effective_url, connections) {
             adaptive.user_disabled.store(1, Ordering::Relaxed);
         }
         let settings = manager.settings().await;
@@ -93,11 +82,7 @@ impl Session {
             url: effective_url,
             task_id: task.id.clone(),
             content_policy: cloud_content::ResponsePolicy::for_task(task),
-            if_range: if plan.initial > 0 {
-                http_response::if_range_validator(task).map(str::to_owned)
-            } else {
-                None
-            },
+            if_range: http_response::if_range_validator(task).map(str::to_owned),
             etag: task.etag.clone(),
             modified: task.last_modified.clone(),
             retry: effective_retry_policy(task, &settings),
@@ -124,6 +109,24 @@ impl Session {
             preview,
         })
     }
+}
+
+fn should_disable_adaptive(task_url: &str, effective_url: &str, connections: u8) -> bool {
+    connections >= 16
+        || media_source::is_twitter_cdn(task_url)
+        || media_source::is_twitter_cdn(effective_url)
+        || media_source::is_douyin_cdn(task_url)
+        || media_source::is_douyin_cdn(effective_url)
+        || [
+            "mypikpak.com",
+            "pikpak",
+            "quark.cn",
+            "baidupcs.com",
+            "123pan",
+            "lanzou",
+        ]
+        .iter()
+        .any(|host| task_url.contains(host) || effective_url.contains(host))
 }
 
 #[cfg(test)]
@@ -158,5 +161,39 @@ mod tests {
             same_headers.get("Cookie").map(String::as_str),
             Some("BDUSS=synthetic")
         );
+    }
+
+    #[test]
+    fn twitter_cdn_disables_adaptive_downshifting_without_affecting_generic_hosts() {
+        assert!(should_disable_adaptive(
+            "https://video.twimg.com/amplify_video/1/vid/avc1/720x1280/clip.mp4",
+            "https://video.twimg.com/amplify_video/1/vid/avc1/720x1280/clip.mp4",
+            8
+        ));
+        assert!(should_disable_adaptive(
+            "https://x.com/i/status/1",
+            "https://video.twimg.com/ext_tw_video/1/pu/vid/clip.mp4",
+            4
+        ));
+        assert!(should_disable_adaptive(
+            "https://v3-dy-o.zjcdn.com/media/clip.mp4",
+            "https://v3-dy-o.zjcdn.com/media/clip.mp4",
+            8
+        ));
+        assert!(should_disable_adaptive(
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=1",
+            "https://v26.douyinvod.com/clip.mp4",
+            4
+        ));
+        assert!(!should_disable_adaptive(
+            "https://cdn.example.com/file.bin",
+            "https://cdn.example.com/file.bin",
+            8
+        ));
+        assert!(should_disable_adaptive(
+            "https://cdn.example.com/file.bin",
+            "https://cdn.example.com/file.bin",
+            16
+        ));
     }
 }

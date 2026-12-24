@@ -70,7 +70,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
-use tracker_comms::{TrackerComms, UdpTrackerClient};
+use tracker_comms::UdpTrackerClient;
+
+mod tracker_http;
 
 pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
 
@@ -138,7 +140,8 @@ pub struct Session {
     listen_addr: Option<SocketAddr>,
     dht: Option<Dht>,
     pub(crate) connector: Arc<StreamConnector>,
-    reqwest_client: reqwest::Client,
+    reqwest_client: tokio::sync::watch::Sender<reqwest::Client>,
+    http_bind_device: Option<String>,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
 
@@ -470,6 +473,12 @@ pub struct SessionOptions {
     /// Options for connecting to peers (for outgiong connections).
     pub connect: Option<ConnectionOptions>,
 
+    /// Disable automatic proxy discovery for session HTTP requests. An explicit
+    /// SOCKS proxy in `connect` still takes precedence.
+    pub disable_automatic_http_proxy: bool,
+    /// Optional proxy for HTTP(S) requests, independent of the peer transport.
+    pub http_proxy_url: Option<String>,
+
     pub default_storage_factory: Option<BoxStorageFactory>,
 
     pub cancellation_token: Option<CancellationToken>,
@@ -522,6 +531,8 @@ impl Default for SessionOptions {
             peer_id: None,
             listen: None,
             connect: None,
+            disable_automatic_http_proxy: false,
+            http_proxy_url: None,
             default_storage_factory: None,
             cancellation_token: None,
             concurrent_init_limit: None,
@@ -725,8 +736,7 @@ impl Session {
             let proxy_url = opts.connect.as_ref().and_then(|s| s.proxy_url.as_ref());
             let proxy_config = match proxy_url {
                 Some(pu) => Some(
-                    SocksProxyConfig::parse(pu)
-                        .with_context(|| format!("error parsing proxy url {pu}"))?,
+                    SocksProxyConfig::parse(pu).context("error parsing SOCKS5 proxy URL")?,
                 ),
                 None => None,
             };
@@ -735,26 +745,12 @@ impl Session {
                 .client_name_and_version
                 .unwrap_or_else(|| crate::client_name_and_version().to_owned());
 
-            let reqwest_client = {
-                let builder = if let Some(proxy_url) = proxy_url {
-                    let proxy = reqwest::Proxy::all(proxy_url)
-                        .context("error creating socks5 proxy for HTTP")?;
-                    reqwest::Client::builder().proxy(proxy)
-                } else {
-                    #[allow(unused_mut)]
-                    let mut b = reqwest::Client::builder();
-                    #[cfg(not(windows))]
-                    if let Some(bd) = opts.bind_device_name.as_ref() {
-                        b = b.interface(bd);
-                    }
-                    b
-                };
-
-                builder
-                    .user_agent(&client_name_and_version)
-                    .build()
-                    .context("error building HTTP(S) client")?
-            };
+            let reqwest_client = tracker_http::build_client(
+                opts.http_proxy_url.as_deref().or(proxy_url.map(String::as_str)),
+                opts.disable_automatic_http_proxy,
+                &client_name_and_version,
+                opts.bind_device_name.as_deref(),
+            )?;
 
             let stream_connector = Arc::new(
                 StreamConnector::new(StreamConnectorArgs {
@@ -824,7 +820,8 @@ impl Session {
                 announce_port: listen_result.as_ref().and_then(|l| l.announce_port),
                 listen_addr: listen_result.as_ref().map(|l| l.addr),
                 default_storage_factory: opts.default_storage_factory,
-                reqwest_client,
+                reqwest_client: tokio::sync::watch::channel(reqwest_client).0,
+                http_bind_device: opts.bind_device_name,
                 connector: stream_connector,
                 root_span: opts.root_span,
                 stats: Arc::new(SessionStats::new()),
@@ -1123,6 +1120,16 @@ impl Session {
         add: AddTorrent<'a>,
         opts: Option<AddTorrentOptions>,
     ) -> BoxFuture<'a, anyhow::Result<AddTorrentResponse>> {
+        self.add_torrent_with_metadata_peers(add, opts, None)
+    }
+
+    /// Merge asynchronously discovered peers into the native magnet metadata lookup.
+    pub fn add_torrent_with_metadata_peers<'a>(
+        self: &'a Arc<Self>,
+        add: AddTorrent<'a>,
+        opts: Option<AddTorrentOptions>,
+        metadata_peers: Option<BoxStream<'static, SocketAddr>>,
+    ) -> BoxFuture<'a, anyhow::Result<AddTorrentResponse>> {
         async move {
             let mut opts = opts.unwrap_or_default();
             let add_res = match add {
@@ -1155,7 +1162,8 @@ impl Session {
                         AddTorrent::Url(url)
                             if url.starts_with("http://") || url.starts_with("https://") =>
                         {
-                            torrent_from_url(&self.reqwest_client, &url).await?
+                            let client = self.reqwest_client.borrow().clone();
+                            torrent_from_url(&client, &url).await?
                         }
                         AddTorrent::Url(url) => {
                             bail!(
@@ -1200,7 +1208,7 @@ impl Session {
                 }
             };
 
-            self.add_torrent_internal(add_res, opts).await
+            self.add_torrent_internal(add_res, opts, metadata_peers).await
         }
         .instrument(debug_span!(parent: self.rs(), "add_torrent"))
         .boxed()
@@ -1253,6 +1261,7 @@ impl Session {
         self: &Arc<Self>,
         add_res: InternalAddResult,
         mut opts: AddTorrentOptions,
+        metadata_peers: Option<PeerStream>,
     ) -> anyhow::Result<AddTorrentResponse> {
         let InternalAddResult {
             info_hash,
@@ -1286,7 +1295,7 @@ impl Session {
                     (metadata, peer_rx)
                 }
                 None => {
-                    let peer_rx = make_peer_rx().context(
+                    let peer_rx = merge_two_optional_streams(make_peer_rx(), metadata_peers).context(
                         "no known way to resolve peers (no DHT, no trackers, no initial_peers)",
                     )?;
                     let resolved_magnet = self
@@ -1600,20 +1609,7 @@ impl Session {
             trackers.extend(self.trackers.iter().cloned());
         }
 
-        let tracker_rx_stats = PeerRxTorrentInfo {
-            info_hash,
-            session: self.clone(),
-        };
-        let tracker_rx = TrackerComms::start(
-            info_hash,
-            self.peer_id,
-            trackers.into_iter().collect(),
-            Box::new(tracker_rx_stats),
-            force_tracker_interval,
-            self.announce_port().unwrap_or(4240),
-            self.reqwest_client.clone(),
-            self.udp_tracker_client.clone(),
-        );
+        let tracker_rx = self.tracker_peers(info_hash, trackers, force_tracker_interval);
 
         let initial_peers_rx = if initial_peers.is_empty() {
             None
@@ -1646,7 +1642,19 @@ impl Session {
     }
 
     pub async fn unpause(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
-        let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
+        self.unpause_with_initial_peers(handle, None).await
+    }
+
+    /// Restore explicit peer hints from the application's saved source URI.
+    pub async fn unpause_with_initial_peers(
+        self: &Arc<Self>,
+        handle: &ManagedTorrentHandle,
+        initial_peers: Option<BoxStream<'static, SocketAddr>>,
+    ) -> anyhow::Result<()> {
+        let mut peer_rx = self.make_peer_rx_managed_torrent(handle, true);
+        if handle.with_metadata(|m| !m.info.info().private).unwrap_or(false) {
+            peer_rx = merge_two_optional_streams(peer_rx, initial_peers);
+        }
         handle.start(peer_rx, false)?;
         self.try_update_persistence_metadata(handle).await?;
         Ok(())

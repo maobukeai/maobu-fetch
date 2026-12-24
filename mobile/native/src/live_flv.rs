@@ -2,8 +2,9 @@
 //! Persist complete tags only. Pausing and explicitly publishing share the task manager's lease.
 use crate::m3u8::{
     engine::{HlsOptions, HlsOutcome},
-    request::{ActiveRequest, PAUSED},
+    request::PAUSED,
 };
+use crate::manager::http_cooldown;
 use futures_util::StreamExt;
 use std::{io::BufReader, path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::{fs, io::AsyncWriteExt};
@@ -100,11 +101,15 @@ async fn stream_session(
     session_media: &mut bool,
 ) -> SessionEnd {
     let http = &options.http;
-    let _active = ActiveRequest::new(http.progress.clone());
-    let response = match http.send(reqwest::Method::GET, &http.source_url, None).await {
+    let (response, _active) = match http.send(reqwest::Method::GET, &http.source_url, None).await {
         Ok(response) => response,
         Err(_) if http.cancel.is_cancelled() => return SessionEnd::Cancelled,
-        Err(error) if error.starts_with("M3U8 校验失败") => return SessionEnd::Fatal(error),
+        Err(error)
+            if error.starts_with("M3U8 校验失败")
+                || http_cooldown::deferred_message(&error).is_some() =>
+        {
+            return SessionEnd::Fatal(error)
+        }
         Err(error) => return SessionEnd::Reconnect(error),
     };
     if response.status() != reqwest::StatusCode::OK {

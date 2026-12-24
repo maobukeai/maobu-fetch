@@ -93,12 +93,8 @@ impl BtEngine {
 
     pub async fn apply_settings(&self, settings: &AppSettings) -> Result<(), String> {
         {
-            let mut last_settings = self.last_settings.lock().await;
-            *last_settings = Some(settings.clone());
-        }
-        let session = self.session.lock().await.clone();
-        if let Some(session) = session.as_ref() {
-            self.apply_session_limits(session, settings);
+            let session = self.session.lock().await;
+            self.update_session_settings(session.as_deref(), settings).await?;
         }
         if !settings.bt_seed_enabled {
             self.cancel_seed_preparation(None);

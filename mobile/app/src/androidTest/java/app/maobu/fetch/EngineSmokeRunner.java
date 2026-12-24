@@ -488,7 +488,10 @@ public final class EngineSmokeRunner extends Instrumentation {
         }finally{java.net.ProxySelector.setDefault(original);}
     }
     static File awaitFile(String id) throws Exception {
-        long deadline=android.os.SystemClock.elapsedRealtime()+60_000;
+        return awaitFile(id,60_000);
+    }
+    static File awaitFile(String id,long timeoutMillis) throws Exception {
+        long deadline=android.os.SystemClock.elapsedRealtime()+timeoutMillis;
         String status="unavailable";
         while(android.os.SystemClock.elapsedRealtime()<deadline) {
             JSONArray tasks=(JSONArray)call("tasks_list");

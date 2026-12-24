@@ -1,8 +1,12 @@
 //! Admit complete files received from Telegram or selected through the system file picker.
 use super::*;
 
+mod mtproto;
+mod queue;
+
 pub(super) const SOURCE: &str = "telegram-authorized";
 pub(crate) const MTPROTO_SOURCE: &str = "telegram-mtproto";
+pub(super) const MTPROTO_RESUME_REQUIRED: &str = "Telegram 下载已中断，可在任务列表继续下载";
 
 impl DownloadManager {
     pub(crate) async fn telegram_inbox(&self) -> Result<PathBuf, String> {
@@ -15,19 +19,9 @@ impl DownloadManager {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(_) => return Err("无法创建 Telegram 附件暂存目录".into()),
         }
-        let metadata = fs::symlink_metadata(&inbox)
-            .await
-            .map_err(|_| "无法读取 Telegram 暂存目录")?;
-        let path = fs::canonicalize(&inbox)
-            .await
-            .map_err(|_| "无法读取 Telegram 暂存目录")?;
-        if !metadata.is_dir()
-            || temp_layout::redirected(&metadata)
-            || path.parent() != Some(data.as_path())
-        {
-            return Err("Telegram 暂存目录已重定向，无法保存附件".into());
-        }
-        Ok(path)
+        validate_inbox(&data)
+            .await?
+            .ok_or_else(|| "Telegram 暂存目录不存在".into())
     }
 
     pub(crate) async fn import_telegram_file(
@@ -180,176 +174,43 @@ impl DownloadManager {
         self.emit_task("created", &task);
         Ok(task)
     }
+}
 
-    pub(crate) async fn begin_mtproto_task(
-        &self,
-        message_url: &str,
-        filename: &str,
-        total_bytes: u64,
-        workers: u32,
-        per_task_speed_limit: u64,
-    ) -> Result<(DownloadTask, CancellationToken, PathBuf), String> {
-        let filename = safe_name(filename);
-        if !is_safe_path_component(&filename) {
-            return Err("Telegram 文件名无效".into());
-        }
-        let settings = self.settings().await;
-        let id = Uuid::new_v4().to_string();
-        let destination = self
-            .resolve_destination(None, &settings.download_dir, message_url, &filename)
-            .await;
-        let mut task = received_task(
-            id.clone(),
-            message_url.to_owned(),
-            filename,
-            destination,
-            total_bytes,
-            self.store.next_queue_position().await?,
-            settings.default_collision_policy,
-        );
-        task.source = MTPROTO_SOURCE.into();
-        task.status = TaskStatus::Downloading;
-        task.connection_count = workers.clamp(1, 8) as u8;
-        task.active_connections = workers.clamp(1, 8) as u8;
-        task.per_task_speed_limit = per_task_speed_limit;
-        self.reserve_output_path_with_intent(&mut task, Some(true))
-            .await?;
-        self.store.upsert_task(&task).await?;
-        let control = worker_lifecycle::WorkerControl::new();
-        let token = control.token.clone();
-        self.controls.lock().await.insert(id.clone(), control);
-        let stage_path = self.telegram_inbox().await?.join(format!("{id}.lumaget"));
-        self.emit_task("created", &task);
-        Ok((task, token, stage_path))
+async fn validate_inbox(data: &Path) -> Result<Option<PathBuf>, String> {
+    let inbox = data.join("telegram-inbox");
+    let metadata = match fs::symlink_metadata(&inbox).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取 Telegram 暂存目录".into()),
+    };
+    let path = fs::canonicalize(&inbox)
+        .await
+        .map_err(|_| "无法读取 Telegram 暂存目录")?;
+    if !metadata.is_dir() || temp_layout::redirected(&metadata) || path.parent() != Some(data) {
+        return Err("Telegram 暂存目录已重定向，无法操作附件".into());
     }
+    Ok(Some(path))
+}
 
-    pub(crate) async fn update_mtproto_progress(
-        &self,
-        id: &str,
-        downloaded: u64,
-        total: u64,
-        speed: u64,
-        eta: Option<u64>,
-        active_connections: u8,
-    ) {
-        let _op = self.task_operation(id).await;
-        if !self.controls.lock().await.contains_key(id) {
-            return;
-        }
-        if let Ok(Some(mut task)) = self.store.get_task(id).await {
-            if task.status != TaskStatus::Downloading {
-                return;
-            }
-            task.downloaded_bytes = downloaded;
-            if total > 0 {
-                task.total_bytes = total;
-            }
-            task.speed = speed;
-            task.eta_seconds = eta;
-            task.active_connections = active_connections;
-            let _ = self.store.upsert_task(&task).await;
-            self.emit_task("updated", &task);
+pub(super) async fn clear_mtproto_parts(task_id: &str, store: &Store) -> Result<(), String> {
+    let id = checked_task_id(task_id)?;
+    let data = fs::canonicalize(store.data_dir())
+        .await
+        .map_err(|_| "无法打开猫步数据目录")?;
+    if let Some(inbox) = validate_inbox(&data).await? {
+        for suffix in ["lumaget", "lumaget.state", "lumaget.state.tmp"] {
+            file_integrity::remove_optional_file(&inbox.join(format!("{id}.{suffix}"))).await?;
         }
     }
+    Ok(())
+}
 
-    pub(crate) async fn effective_mtproto_speed_limit(&self, id: &str) -> u64 {
-        let settings = self.settings().await;
-        let global_kbps = bandwidth::effective_global_limit_kbps(
-            settings.speed_limit_kbps,
-            settings.scheduled_limit.as_ref(),
-            bandwidth::local_minute_of_day(),
-        );
-        let global_bps = global_kbps.saturating_mul(1024);
-        let task_bps = self
-            .store
-            .get_task(id)
-            .await
-            .ok()
-            .flatten()
-            .map(|t| t.per_task_speed_limit)
-            .unwrap_or(0);
-        match (global_bps, task_bps) {
-            (0, b) => b,
-            (a, 0) => a,
-            (a, b) => a.min(b),
-        }
+fn checked_task_id(task_id: &str) -> Result<Uuid, String> {
+    let id = Uuid::parse_str(task_id).map_err(|_| "Telegram 附件编号无效")?;
+    if id.to_string() != task_id {
+        return Err("Telegram 附件编号无效".into());
     }
-
-    pub(crate) async fn finish_mtproto_task(
-        &self,
-        id: &str,
-        stage_path: &Path,
-        final_bytes: u64,
-    ) -> Result<(), String> {
-        let _op = self.task_operation(id).await;
-        let mut task = self
-            .store
-            .get_task(id)
-            .await?
-            .ok_or("Telegram 下载任务不存在")?;
-        if task.status == TaskStatus::Cancelled {
-            let _ = fs::remove_file(stage_path).await;
-            self.release_mtproto_worker(id).await;
-            return Ok(());
-        }
-        fs::create_dir_all(&task.destination)
-            .await
-            .map_err(|_| "无法创建下载目录")?;
-        let target = Path::new(&task.destination).join(&task.file_name);
-        file_publication::publish_file_atomically(
-            stage_path,
-            &target,
-            task.collision_policy == CollisionPolicy::Overwrite,
-        )
-        .await?;
-        let _ = fs::remove_file(stage_path).await;
-        task.status = TaskStatus::Completed;
-        task.total_bytes = final_bytes;
-        task.downloaded_bytes = final_bytes;
-        task.speed = 0;
-        task.eta_seconds = Some(0);
-        task.active_connections = 0;
-        task.completed_at = Some(now());
-        task.error = None;
-        self.store.upsert_task(&task).await?;
-        self.release_mtproto_worker(id).await;
-        self.emit_task("updated", &task);
-        Ok(())
-    }
-
-    pub(crate) async fn fail_mtproto_task(&self, id: &str, message: &str) {
-        let _op = self.task_operation(id).await;
-        if let Ok(Some(mut task)) = self.store.get_task(id).await {
-            if !matches!(task.status, TaskStatus::Completed | TaskStatus::Cancelled) {
-                task.status = TaskStatus::Failed;
-                task.speed = 0;
-                task.eta_seconds = None;
-                task.active_connections = 0;
-                task.error = Some(message.to_owned());
-                let _ = self.store.upsert_task(&task).await;
-                self.emit_task("updated", &task);
-            }
-        }
-        self.release_mtproto_worker(id).await;
-    }
-
-    pub(super) async fn recover_telegram_mtproto(
-        &self,
-        task: &DownloadTask,
-        action: &str,
-    ) -> Result<(), String> {
-        if action == "clear-shards" {
-            let _ = self.clear_parts(task).await;
-            return Ok(());
-        }
-        Err("Telegram MTProto 任务暂不支持直接从列表续传或重试，请重新粘贴原 Telegram 链接并在 MTProto 面板发起下载".into())
-    }
-
-    pub(crate) async fn release_mtproto_worker(&self, id: &str) {
-        if let Some(ctrl) = self.controls.lock().await.remove(id) {
-            ctrl.finish();
-        }
-    }
+    Ok(id)
 }
 
 fn inbox_id(name: &str) -> Option<&str> {

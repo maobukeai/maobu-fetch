@@ -2,6 +2,7 @@ use super::*;
 use super::{
     http_progress::StreamProgress,
     http_response::{if_range_validator, response_plan},
+    http_stream_checkpoint,
     http_transfer::receive_response,
 };
 
@@ -27,11 +28,7 @@ impl DownloadManager {
         limiter: Arc<RateLimiter>,
         initial: Option<reqwest::Response>,
     ) -> Result<DownloadTask, String> {
-        let existing = match fs::metadata(temp).await {
-            Ok(metadata) => metadata.len(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(format!("无法读取下载临时文件：{error}")),
-        };
+        let existing = http_stream_checkpoint::part_length(temp).await?;
         if existing > 0 && if_range_validator(&task).is_none() {
             return Err(
                 "REMOTE_CHANGED:旧数据缺少可核验的资源标识，已保留原文件，请确认后重新下载".into(),
@@ -46,6 +43,7 @@ impl DownloadManager {
             }
         };
         let plan = response_plan(&task, &response, requested_start)?;
+        http_stream_checkpoint::begin(&task).await?;
         task.downloaded_bytes = plan.initial_bytes;
         task.total_bytes = plan.total_bytes;
         task.active_connections = 1;
@@ -81,6 +79,7 @@ impl DownloadManager {
             self.store.update_http_progress(&progress.task).await?;
             return Err(error);
         }
+        http_stream_checkpoint::clear(&progress.task).await?;
         progress.finish().await
     }
 
@@ -112,6 +111,12 @@ impl DownloadManager {
                 request = request.header(IF_RANGE, validator);
             }
         }
-        super::http_redirect::send(client, request, &task.headers, &task.url, token).await
+        let runtime = self.runtime_task_options(task).await;
+        runtime.http_cooldown.wait(token, Duration::ZERO).await?;
+        let response = super::http_redirect::send(client, request, &task.headers, &task.url, token).await?;
+        if let Some(error) = runtime.http_cooldown.observe(&response).await {
+            return Err(error);
+        }
+        Ok(response)
     }
 }

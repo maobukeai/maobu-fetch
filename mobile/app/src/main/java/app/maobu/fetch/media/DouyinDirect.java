@@ -7,6 +7,7 @@ import android.webkit.WebSettings;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -18,26 +19,39 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
     private final PlatformMedia.Callback callback;
     private final String ua;
     private final boolean account;
+    private final Proxy proxy;
     private volatile boolean done;
     private volatile HttpURLConnection active;
+    private volatile PlatformMedia.Result shareFallback;
     private DouyinPlayer player;
     private PlatformMedia.Cancel isolated;
 
-    private DouyinDirect(Activity activity, PlatformMedia.Callback callback,boolean account) {
+    private DouyinDirect(Activity activity, PlatformMedia.Callback callback, boolean account, Proxy proxy) {
         this.activity = activity;
         this.callback = callback;
         this.ua = WebSettings.getDefaultUserAgent(activity);
-        this.account=account;
+        this.account = account;
+        this.proxy = proxy;
     }
 
     public static PlatformMedia.Cancel resolve(Activity activity, String page, String episodeId, PlatformMedia.Callback callback) {
-        return resolve(activity,page,episodeId,false,callback);
+        return resolve(activity, page, episodeId, false, null, callback);
     }
-    public static PlatformMedia.Cancel resolve(Activity activity,String page,String episodeId,boolean confirmed,PlatformMedia.Callback callback) {
-        DouyinDirect resolver = new DouyinDirect(activity, callback,confirmed);
+    public static PlatformMedia.Cancel resolve(Activity activity, String page, String episodeId, boolean confirmed, PlatformMedia.Callback callback) {
+        return resolve(activity, page, episodeId, confirmed, null, callback);
+    }
+    public static PlatformMedia.Cancel resolve(Activity activity, String page, String episodeId, boolean confirmed, Proxy proxy, PlatformMedia.Callback callback) {
+        DouyinDirect resolver = new DouyinDirect(activity, callback, confirmed, proxy);
         new Thread(() -> resolver.expand(page), "抖音作品解析").start();
         return resolver;
     }
+
+    private HttpURLConnection openConnection(URI uri) throws IOException {
+        java.net.URL url = uri.toURL();
+        return (HttpURLConnection) (proxy == null ? url.openConnection() : url.openConnection(proxy));
+    }
+
+    public static boolean isMediaUrl(String url) { return DouyinGuestSession.publicMedia(url); }
 
     static boolean official(URI uri) {
         return uri != null && uri.getUserInfo()==null && "https".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() < 0 || uri.getPort() == 443)
@@ -55,53 +69,85 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
                 if (!official(uri)) throw new IOException("请输入抖音官方作品或直播分享链接");
                 String id = MediaLinks.id(uri);
                 if (!id.isEmpty() && !DouyinLive.isLive(page)) {
-                    startPlayer(page, id, MediaLinks.gallery(uri));
-                    return;
-                }
-                HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
-                active = conn;
-                try {
-                    if (done) return;
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(10000);
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setRequestProperty("User-Agent", ua);
-                    conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
-                    String cookie = account ? CookieManager.getInstance().getCookie(page) : null;
-                    if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                    int code = conn.getResponseCode();
-                    if (account) for (Map.Entry<String,List<String>> entry : conn.getHeaderFields().entrySet()) {
-                        if ("Set-Cookie".equalsIgnoreCase(entry.getKey())) for (String value : entry.getValue())
-                            CookieManager.getInstance().setCookie(page, value);
-                    }
-                    if (code >= 300 && code < 400 && conn.getHeaderField("Location") != null) {
-                        String next = uri.resolve(conn.getHeaderField("Location")).toString();
-                        page = next.regionMatches(true, 0, "http://", 0, 7) ? "https://" + next.substring(7) : next;
-                        continue;
-                    }
-                    if (code == 401 || code == 403) { access(page); return; }
-                    if (code == 429) { fail("抖音请求过于频繁，请稍后重试"); return; }
-                    if (code != 200) throw new IOException("抖音来源返回 HTTP " + code);
-                    if (DouyinLive.isLive(page)) {
-                        String liveHtml;
-                        try (InputStream input = conn.getInputStream()) {
-                            liveHtml = MediaResolver.text(input, 4 * 1024 * 1024);
-                        }
-                        PlatformMedia.Result result = DouyinLive.parse(page, liveHtml);
-                        if (result != null && !result.formats.isEmpty()) { success(result); return; }
-                        String ephemeral = extractEphemeralCookies(conn.getHeaderFields());
-                        if (!ephemeral.isEmpty() && !done) {
-                            String merged = (cookie != null && !cookie.isEmpty()) ? cookie + "; " + ephemeral : ephemeral;
-                            PlatformMedia.Result retried = retryLiveWithCookies(uri, page, merged);
-                            if (retried != null && !retried.formats.isEmpty()) { success(retried); return; }
+                    boolean gallery = MediaLinks.gallery(uri);
+                    if (!account) {
+                        PlatformMedia.Result share = fetchGuestShare(page, id, gallery);
+                        if (done) return;
+                        if (share != null && !share.formats.isEmpty()) {
+                            if (gallery || share.formats.size() > 1 || !DouyinPlayer.supportsGuest()) {
+                                success(share);
+                                return;
+                            }
+                            shareFallback = share;
                         }
                     }
-                    fail("抖音未提供这个链接的可下载内容，请检查作品或直播间地址");
+                    if (!done) startPlayer(page, id, gallery);
                     return;
-                } finally {
-                    conn.disconnect();
-                    active = null;
                 }
+                HttpURLConnection conn = null;
+                IOException hopError = null;
+                int code = -1;
+                String location = null;
+                Map<String, List<String>> responseHeaders = null;
+                String liveHtml = null;
+                String cookie = account ? CookieManager.getInstance().getCookie(page) : null;
+                for (int attempt = 0; attempt < 2 && !done; attempt++) {
+                    conn = openConnection(uri);
+                    active = conn;
+                    try {
+                        if (done) return;
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(10000);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("User-Agent", ua);
+                        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+                        if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                        code = conn.getResponseCode();
+                        responseHeaders = conn.getHeaderFields();
+                        location = conn.getHeaderField("Location");
+                        if (code == 200 && DouyinLive.isLive(page)) {
+                            try (InputStream input = conn.getInputStream()) {
+                                liveHtml = MediaResolver.text(input, 4 * 1024 * 1024);
+                            }
+                        }
+                        hopError = null;
+                        break;
+                    } catch (IOException networkError) {
+                        hopError = networkError;
+                        if (attempt == 0 && !done) {
+                            try { Thread.sleep(400); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                        }
+                    } finally {
+                        conn.disconnect();
+                        active = null;
+                    }
+                }
+                if (done) return;
+                if (hopError != null) throw hopError;
+                if (account && responseHeaders != null) for (Map.Entry<String,List<String>> entry : responseHeaders.entrySet()) {
+                    if ("Set-Cookie".equalsIgnoreCase(entry.getKey())) for (String value : entry.getValue())
+                        CookieManager.getInstance().setCookie(page, value);
+                }
+                if (code >= 300 && code < 400 && location != null) {
+                    String next = uri.resolve(location).toString();
+                    page = next.regionMatches(true, 0, "http://", 0, 7) ? "https://" + next.substring(7) : next;
+                    continue;
+                }
+                if (code == 401 || code == 403) { access(page); return; }
+                if (code == 429) { fail("抖音请求过于频繁，请稍后重试"); return; }
+                if (code != 200) throw new IOException("抖音来源返回 HTTP " + code);
+                if (DouyinLive.isLive(page) && liveHtml != null) {
+                    PlatformMedia.Result result = DouyinLive.parse(page, liveHtml);
+                    if (result != null && !result.formats.isEmpty()) { success(result); return; }
+                    String ephemeral = extractEphemeralCookies(responseHeaders);
+                    if (!ephemeral.isEmpty() && !done) {
+                        String merged = (cookie != null && !cookie.isEmpty()) ? cookie + "; " + ephemeral : ephemeral;
+                        PlatformMedia.Result retried = retryLiveWithCookies(uri, page, merged);
+                        if (retried != null && !retried.formats.isEmpty()) { success(retried); return; }
+                    }
+                }
+                fail("抖音未提供这个链接的可下载内容，请检查作品或直播间地址");
+                return;
             }
             if (!done) fail("抖音短链跳转次数过多，请复制作品或直播间地址重试");
         } catch (IllegalStateException e) {
@@ -133,7 +179,7 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
 
     private PlatformMedia.Result retryLiveWithCookies(URI uri, String page, String cookieHeader) throws Exception {
         if (!official(uri) || done) return null;
-        HttpURLConnection retry = (HttpURLConnection) uri.toURL().openConnection();
+        HttpURLConnection retry = openConnection(uri);
         active = retry;
         try {
             if (done) return null;
@@ -173,32 +219,86 @@ public final class DouyinDirect implements PlatformMedia.Cancel {
         for (PlatformMedia.Format f : result.formats) f.withUserAgent(ua);
         finish(() -> callback.success(result));
     }
-    void access(String page) { finish(() -> callback.access(page, "抖音暂未向当前会话提供可下载媒体，请在官方页面确认作品和访问权限后重试")); }
-    private void legacyPlayer(String page,String id,boolean gallery) {
-        try {
-            URI url=URI.create("https://www.iesdouyin.com/share/"+(gallery?"note/":"video/")+id+"/");
-            for(int hop=0;hop<6 && !done;hop++) {
-                if(!official(url)) break;
-                HttpURLConnection c=(HttpURLConnection)url.toURL().openConnection();
-                active=c;
-                try {
-                    if(done) return;
-                    c.setConnectTimeout(8000); c.setReadTimeout(10000); c.setInstanceFollowRedirects(false);
-                    c.setRequestProperty("User-Agent",ua);
-                    int status=c.getResponseCode();
-                    if(status>=300 && status<400 && c.getHeaderField("Location")!=null) {url=url.resolve(c.getHeaderField("Location"));continue;}
-                    if(status==401 || status==403) {access(page);return;}
-                    if(status==429) {fail("抖音请求过于频繁，请稍后重试");return;}
-                    if(status!=200) break;
-                    try(InputStream in=c.getInputStream()) {
-                        PlatformMedia.Result r=DouyinGuestSession.share(page,id,MediaResolver.text(in,4*1024*1024));
-                        if(r!=null) {success(r);return;}
+    boolean hasShareFallback() {
+        PlatformMedia.Result fallback = shareFallback;
+        return fallback != null && !fallback.formats.isEmpty();
+    }
+
+    void access(String page) {
+        PlatformMedia.Result fallback = shareFallback;
+        if (fallback != null && !fallback.formats.isEmpty()) {
+            success(fallback);
+            return;
+        }
+        finish(() -> callback.access(page, "抖音暂未向当前会话提供可下载媒体，请在官方页面确认作品和访问权限后重试"));
+    }
+
+    void failOrFallback(String message) {
+        PlatformMedia.Result fallback = shareFallback;
+        if (fallback != null && !fallback.formats.isEmpty()) {
+            success(fallback);
+            return;
+        }
+        fail(message);
+    }
+
+    private PlatformMedia.Result fetchGuestShare(String page, String id, boolean gallery) {
+        String kind = gallery ? "note/" : "video/";
+        String[] endpoints = {
+                "https://www.iesdouyin.com/share/" + kind + id + "/",
+                "https://www.douyin.com/share/" + kind + id + "/"
+        };
+        for (String endpoint : endpoints) {
+            if (done) return null;
+            try {
+                URI url = URI.create(endpoint);
+                for (int hop = 0; hop < 6 && !done; hop++) {
+                    if (!official(url)) break;
+                    HttpURLConnection c = openConnection(url);
+                    active = c;
+                    try {
+                        if (done) return null;
+                        c.setConnectTimeout(8000);
+                        c.setReadTimeout(10000);
+                        c.setInstanceFollowRedirects(false);
+                        c.setRequestProperty("User-Agent", ua);
+                        c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+                        int status = c.getResponseCode();
+                        if (status >= 300 && status < 400 && c.getHeaderField("Location") != null) {
+                            String next = url.resolve(c.getHeaderField("Location")).toString();
+                            url = URI.create(next.regionMatches(true, 0, "http://", 0, 7) ? "https://" + next.substring(7) : next);
+                            continue;
+                        }
+                        if (status != 200) break;
+                        try (InputStream in = c.getInputStream()) {
+                            PlatformMedia.Result r = DouyinGuestSession.share(page, id, MediaResolver.text(in, 4 * 1024 * 1024));
+                            if (r != null && !r.formats.isEmpty()) {
+                                return r;
+                            }
+                        }
+                        break;
+                    } finally {
+                        c.disconnect();
+                        active = null;
                     }
-                    break;
-                } finally {c.disconnect();active=null;}
+                }
+            } catch (SecurityException policy) {
+                fail(policy.getMessage());
+                return null;
+            } catch (Exception ignored) {
+                // Fall back to the next share endpoint or the WebView player.
             }
-        } catch(SecurityException policy) {fail(policy.getMessage());return;}
-          catch(Exception e){ /* The official public player can still provide the same work. */ }
+        }
+        return null;
+    }
+
+    private void legacyPlayer(String page,String id,boolean gallery) {
+        PlatformMedia.Result r = fetchGuestShare(page, id, gallery);
+        if (done) return;
+        if (r != null && !r.formats.isEmpty()) {
+            success(r);
+            return;
+        }
         activity.runOnUiThread(()->startIsolatedPlayer(page,id,gallery));
     }
     private void startIsolatedPlayer(String page,String id,boolean gallery) {

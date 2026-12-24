@@ -66,9 +66,9 @@ pub(super) async fn prefix(
     let mut response = client
         .get(url)
         .header(header::RANGE, format!("bytes=0-{}", limit.checked_sub(1)?))
-        .header(header::REFERER, "https://open.douyin.com/")
+        .header(header::REFERER, "https://www.douyin.com/")
         .header(header::ACCEPT_ENCODING, "identity")
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
         .send()
         .await
         .ok()?;

@@ -70,11 +70,11 @@ pub(super) fn response_plan(task: &DownloadTask, response: &Response, requested_
     if !response.status().is_success() {
         return Err(friendly_http_status_error(response.status()));
     }
-    if requested_start > 0 && remote_resource_changed(
+    if remote_resource_changed(
         task.etag.as_deref(), header_string(response, ETAG).as_deref(),
         task.last_modified.as_deref(), header_string(response, LAST_MODIFIED).as_deref(),
     ) {
-        return Err("REMOTE_CHANGED:实际下载响应的资源验证器已变化，已保留旧分片，请确认后重新下载".into());
+        return Err("REMOTE_CHANGED:实际下载响应与已记录的资源验证器不符，已保留已有数据，请确认后重新下载".into());
     }
     if response.status() == StatusCode::PARTIAL_CONTENT {
         let (start, end, total) = parse_content_range(response)
@@ -98,7 +98,7 @@ pub(super) fn response_plan(task: &DownloadTask, response: &Response, requested_
     }
     // 服务器忽略 Range 时只允许从零重写完整实体，绝不追加 200 body。
     Ok(ResponsePlan { append: false, initial_bytes: 0,
-        response_bytes: response.content_length(), total_bytes: total })
+        response_bytes: response.content_length().or((total > 0).then_some(total)), total_bytes: total })
 }
 
 #[cfg(test)]

@@ -179,7 +179,7 @@ export async function checkWeiboSubmit(page, base, results) {
   await page.waitForSelector(select);
   assert.match(await page.$eval(select, node => node.textContent), /官方高清/);
   assert.equal(await page.$('.media-tools-card'), null);
-  await page.click(select);
+  await page.locator(select).click();
   await page.waitForFunction(() => [...document.querySelectorAll('[role="option"]')].some(node => node.textContent.includes('官方普通')));
   await page.evaluate(() => [...document.querySelectorAll('[role="option"]')].find(node => node.textContent.includes('官方普通'))?.click());
   await page.click('.confirm-btn');

@@ -32,10 +32,32 @@ pub(super) async fn douyin(
                 return Ok(value);
             }
             Err(error)
-                if error.starts_with("DOUYIN_EMPTY:")
-                    && resolve_yt_dlp(session.app, session.settings).is_some() =>
+                if (error.starts_with("DOUYIN_EMPTY:") || error.starts_with("DOUYIN_NETWORK:"))
+                    && !is_douyin_live(effective_url) =>
             {
-                return session.yt_dlp(effective_url).await;
+                if let Some(id) = extract_douyin_aweme_id(effective_url) {
+                    if let Ok(ssr_detail) = crate::media_platforms::fetch_douyin_aweme_detail_with_client(
+                        &id,
+                        None,
+                        session.referer,
+                        session.user_agent,
+                        client,
+                    )
+                    .await
+                    {
+                        let mut value = convert_douyin_aweme_to_yt_dlp_json(&ssr_detail);
+                        if value["formats"].as_array().is_some_and(|f| !f.is_empty()) {
+                            value["webpage_url"] = Value::String(effective_url.to_owned());
+                            return Ok(value);
+                        }
+                    }
+                }
+                if error.starts_with("DOUYIN_EMPTY:")
+                    && resolve_yt_dlp(session.app, session.settings).is_some()
+                {
+                    return session.yt_dlp(effective_url).await;
+                }
+                return Err(error);
             }
             Err(error) => return Err(error),
         }
@@ -118,53 +140,36 @@ pub(super) async fn douyin(
 pub(super) async fn twitter(
     session: &ProbeSession<'_>,
     effective_url: &str,
+    ffmpeg_available: bool,
 ) -> Result<Value, String> {
-    let client = session.client;
     if session.cookie.is_some() {
         return session.yt_dlp(effective_url).await;
     }
-    let cookie = session.cookie;
-    let referer = session.referer;
-    let user_agent = session.user_agent;
-    Ok({
-        if let Some(tweet_id) = crate::media_platforms::extract_twitter_status_id(&effective_url) {
-            match crate::media_platforms::fetch_twitter_tweet_detail_with_client(
-                &tweet_id, cookie, referer, user_agent, client,
-            )
-            .await
-            {
-                Ok(detail) => {
-                    let mut json =
-                        crate::media_platforms::convert_twitter_tweet_to_yt_dlp_json(&detail);
-                    json["webpage_url"] = Value::String(effective_url.to_owned());
-                    // Native-empty results may use valid unknown tool candidates; unknown
-                    // native tracks only yield to confirmed tool audio, never empty metadata.
-                    let tool = if native_probe_fallback::needs_tool(&json)?
-                        && resolve_yt_dlp(session.app, session.settings).is_some()
-                    {
-                        Some(session.yt_dlp(effective_url).await)
-                    } else {
-                        None
-                    };
-                    json = native_probe_fallback::select(json, tool)?;
-                    tracing::info!(
-                        tweet_id = %tweet_id,
-                        "Twitter 媒体元数据解析完成"
-                    );
-                    json
-                }
-                Err(_error) => {
-                    tracing::warn!(
-                        tweet_id = %tweet_id,
-                        "Twitter 直连解析失败，回退到 yt-dlp 流程"
-                    );
-                    session.yt_dlp(&effective_url).await?
-                }
+    let Some(tweet_id) = crate::media_platforms::extract_twitter_status_id(effective_url) else {
+        return session.yt_dlp(effective_url).await;
+    };
+    let client = session.no_redirect_client()?;
+    let tool_available = resolve_yt_dlp(session.app, session.settings).is_some();
+    let mut native = match crate::media_platforms::fetch_twitter_tweet_detail_with_client(
+        &tweet_id, &client,
+    )
+    .await
+    {
+        Ok(detail) => crate::media_platforms::convert_twitter_tweet_to_yt_dlp_json(&detail)?,
+        Err(error) => {
+            if !tool_available || guest::is_drm(&error) || guest::permission(&error) {
+                return Err(error);
             }
-        } else {
-            session.yt_dlp(&effective_url).await?
+            return session.yt_dlp(effective_url).await;
         }
-    })
+    };
+    native["webpage_url"] = Value::String(effective_url.to_owned());
+    let tool = if tool_available && native_probe_fallback::needs_tool(&native)? {
+        Some(session.yt_dlp(effective_url).await)
+    } else {
+        None
+    };
+    native_probe_fallback::select(native, tool, ffmpeg_available)
 }
 
 pub(super) async fn pikpak(

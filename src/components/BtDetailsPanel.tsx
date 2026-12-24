@@ -86,13 +86,35 @@ export function BtDetailsPanel({ task, notify }: { task: DownloadTask; notify?: 
     if (metadataReady) void loadFiles();
   }, [task.id, metadataReady, loadFiles]);
 
-  // 任务下载中时每 2 秒静默拉取一次每个文件的最新下载进度
+  // 任务下载中且窗口可见时每 2 秒静默拉取一次每个文件的最新下载进度
   useEffect(() => {
     if (!metadataReady || !isDownloading) return;
-    const timer = setInterval(() => {
-      void loadFiles(true);
-    }, 2000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = setInterval(() => {
+        if (!document.hidden) void loadFiles(true);
+      }, 2000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else {
+        void loadFiles(true);
+        start();
+      }
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [metadataReady, isDownloading, loadFiles]);
 
   const toggleFile = (index: number) => {

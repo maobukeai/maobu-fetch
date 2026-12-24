@@ -28,9 +28,14 @@ export function isDouyinMediaPage(input: string): boolean {
       return /^\/(?:[a-zA-Z0-9_-]+|webcast\/reflow\/[a-zA-Z0-9_-]+)(?:\/|$)/.test(url.pathname);
     }
     if (["douyin.com", "www.douyin.com", "m.douyin.com"].includes(host)) {
-      return /^\/(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname)
+      return /^\/(?:share\/)?(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname)
         || /^\d+$/.test(url.searchParams.get("modal_id") ?? "")
+        || /^\d+$/.test(url.searchParams.get("aweme_id") ?? "")
+        || /^\d+$/.test(url.searchParams.get("item_id") ?? "")
         || /^\d+$/.test(url.searchParams.get("vid") ?? "");
+    }
+    if (host === "open.douyin.com") {
+      return url.pathname === "/player/video" && /^\d+$/.test(url.searchParams.get("vid") ?? "");
     }
     return ["iesdouyin.com", "www.iesdouyin.com"].includes(host)
       && /^\/share\/(?:video|note|slides)\/\d+(?:\/|$)/.test(url.pathname);

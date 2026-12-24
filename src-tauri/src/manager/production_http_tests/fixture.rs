@@ -7,12 +7,12 @@ use axum::{
     Router,
 };
 use std::{
-    convert::Infallible,
+    io,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,9 +29,20 @@ pub enum Mode {
     SilentHeaders,
     SilentBody,
     LateExtra,
+    StreamValidatorDrift,
     NoValidatorBody,
+    InterruptedRange { validator: bool, change: bool },
+    Backpressure(ThrottlePhase, &'static str),
+    NetworkThenBusy,
     QuarkRefresh,
     UnknownProbeTotal,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ThrottlePhase {
+    Probe,
+    Stream,
+    Range,
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +51,8 @@ pub struct RequestedRange {
     pub end: u64,
     pub probe: bool,
     pub status: u16,
+    pub if_range: Option<String>,
+    pub at: Instant,
 }
 
 pub struct FixtureState {
@@ -55,6 +68,8 @@ pub struct FixtureState {
     pub sent: AtomicU64,
     pub link_expired: AtomicBool,
     pub link_requests: AtomicUsize,
+    pub backpressure_at: Mutex<Option<Instant>>,
+    disconnected: AtomicBool,
     cancelled: CancellationToken,
 }
 
@@ -66,10 +81,13 @@ pub struct Fixture {
 }
 impl Fixture {
     pub async fn new(mode: Mode) -> Self {
+        Self::with_length(mode, LENGTH).await
+    }
+    pub async fn with_length(mode: Mode, length: usize) -> Self {
         let state = Arc::new(FixtureState {
             mode,
             data: Arc::new(
-                (0..LENGTH)
+                (0..length)
                     .map(|at| ((at * 31 + (at >> 7) + 17) % 251) as u8)
                     .collect(),
             ),
@@ -86,6 +104,8 @@ impl Fixture {
             sent: AtomicU64::new(0),
             link_expired: AtomicBool::new(false),
             link_requests: AtomicUsize::new(0),
+            backpressure_at: Mutex::new(None),
+            disconnected: AtomicBool::new(false),
             cancelled: CancellationToken::new(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -143,6 +163,29 @@ impl Drop for ActiveBody {
     }
 }
 
+fn throttle_fixture(
+    state: &FixtureState,
+    method: &Method,
+    start: u64,
+    partial: bool,
+    probe: bool,
+    at: Instant,
+) -> Option<(u16, &'static str)> {
+    let response = match state.mode {
+        Mode::Backpressure(ThrottlePhase::Probe, delay) if *method == Method::GET && probe => (429, delay),
+        Mode::Backpressure(ThrottlePhase::Stream, delay) if *method == Method::GET && !partial => (503, delay),
+        Mode::Backpressure(ThrottlePhase::Range, delay) if *method == Method::GET && !probe && partial && start == 0 => (429, delay),
+        Mode::NetworkThenBusy if *method == Method::HEAD => (503, "1"),
+        _ => return None,
+    };
+    let mut since = state.backpressure_at.lock().unwrap();
+    if since.is_some() && !matches!(state.mode, Mode::NetworkThenBusy) {
+        return None;
+    }
+    since.get_or_insert(at);
+    Some(response)
+}
+
 async fn respond(
     State(state): State<Arc<FixtureState>>,
     method: Method,
@@ -172,7 +215,18 @@ async fn respond(
     } else {
         (0, total - 1, false)
     };
-    let status = if start >= total || (!probe && matches!(state.mode, Mode::Range416)) {
+    if matches!(state.mode, Mode::NetworkThenBusy)
+        && method == Method::GET
+        && !state.disconnected.swap(true, Ordering::AcqRel)
+    {
+        state.cancelled.cancelled().await;
+        return Response::new(Body::empty());
+    }
+    let at = Instant::now();
+    let throttle = throttle_fixture(&state, &method, start, partial, probe, at);
+    let status = if let Some((code, _)) = throttle {
+        code
+    } else if start >= total || (!probe && matches!(state.mode, Mode::Range416)) {
         416
     } else if partial {
         206
@@ -185,14 +239,40 @@ async fn respond(
             end,
             probe: probe && status == 206,
             status,
+            if_range: headers
+                .get("if-range")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+            at,
         });
     }
-    let version = state.version.load(Ordering::Acquire);
+    let changed_on_resume = matches!(state.mode, Mode::InterruptedRange { change: true, .. })
+        && headers.contains_key("if-range");
+    let changed_on_full_get = matches!(state.mode, Mode::StreamValidatorDrift)
+        && method == Method::GET && !partial;
+    let version = if changed_on_resume || changed_on_full_get
+    {
+        // Only the reconnect response changes. Other workers can receive their
+        // first headers in either order without preempting this resume check.
+        2
+    } else {
+        state.version.load(Ordering::Acquire)
+    };
     let mut response = Response::builder().status(StatusCode::from_u16(status).unwrap());
+    if let Some((_, delay)) = throttle {
+        return response.header("retry-after", delay).body(Body::empty()).unwrap();
+    }
     if matches!(state.mode, Mode::SuggestedFilename) {
         response = response.header("content-disposition", "attachment; filename=server-filename.bin");
     }
-    if !matches!(state.mode, Mode::NoValidatorBody) {
+    if !matches!(
+        state.mode,
+        Mode::NoValidatorBody
+            | Mode::InterruptedRange {
+                validator: false,
+                ..
+            }
+    ) {
         response = response
             .header("etag", if version == 1 { "\"ABC\"" } else { "\"abc\"" })
             .header("last-modified", "Wed, 21 Oct 2015 07:28:00 GMT");
@@ -224,6 +304,7 @@ async fn respond(
         return response.body(Body::empty()).unwrap();
     }
     let mask = if version == 1 { 0 } else { 0x5a };
+    let cut = !probe && start == 0 && matches!(state.mode, Mode::InterruptedRange { .. });
     let slow = !probe
         && (matches!(state.mode, Mode::SilentBody | Mode::NoValidatorBody)
             || matches!(state.mode, Mode::QuarkRefresh) && uri.path().ends_with("/old"))
@@ -248,11 +329,22 @@ async fn respond(
     let stream = futures_util::stream::unfold(
         (state, start as usize, end as usize, slow, guard),
         move |(state, position, end, slow, guard)| async move {
+            if cut && position > start as usize && position <= end {
+                // Allow the response to deliver its first block before the connection breaks.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                return Some((
+                    Err(io::Error::new(
+                        io::ErrorKind::ConnectionReset,
+                        "fixture interrupted",
+                    )),
+                    (state, end + 1, end, slow, guard),
+                ));
+            }
             if position > end {
                 if !probe && matches!(state.mode, Mode::LateExtra) && position == end + 1 {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                     return Some((
-                        Ok::<_, Infallible>(vec![0xa5; 17]),
+                        Ok(vec![0xa5; 17]),
                         (state, end + 2, end, slow, guard),
                     ));
                 }
@@ -267,7 +359,7 @@ async fn respond(
                 .map(|byte| byte ^ mask)
                 .collect();
             state.sent.fetch_add(bytes.len() as u64, Ordering::AcqRel);
-            Some((Ok::<_, Infallible>(bytes), (state, next, end, slow, guard)))
+            Some((Ok(bytes), (state, next, end, slow, guard)))
         },
     );
     response.body(Body::from_stream(stream)).unwrap()

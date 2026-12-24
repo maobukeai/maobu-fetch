@@ -626,6 +626,7 @@ export function MobilePlayerView({
         subtitleAppearance={subtitleAppearance} activeCue={activeCue}
         onSubtitleAppearanceChange={next => { setSubtitleAppearance(next); saveSubtitleAppearance(next); }}
         skipConfig={skipConfig} resolvedSkip={resolvedSkip}
+        currentTime={shownTime} duration={duration} onToast={showToast}
         onUpdateSkip={next => { clearNotice(); setSkipConfig(next); saveSkipConfig(next); }}
         onCapture={canCaptureFrame ? () => void captureFrame("save") : undefined}
         onCopyFrame={canCaptureFrame ? () => void captureFrame("copy") : undefined}

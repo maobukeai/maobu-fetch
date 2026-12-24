@@ -42,6 +42,7 @@ export function isXSpacePage(input: string, resolved?: string | null): boolean {
 
 export type FxMediaGroup = { index: number; image: boolean; formats: MediaFormat[] };
 export type FxSelection = Record<number, string>;
+export const X_SYNDICATION_EXTRACTOR = "TwitterSyndication";
 
 function mediaUrl(f: MediaFormat) {
   const url = f.image_url || f.url;
@@ -52,12 +53,22 @@ function mediaUrl(f: MediaFormat) {
   return url;
 }
 
+export function xSyndicationVideoUrl(format?: MediaFormat): string | undefined {
+  if (!format?.has_video || format.image_url || format.requires_ffmpeg) return;
+  return mediaUrl(format);
+}
+
+export function usesXAttachmentPicker(media: MediaProbeResult): boolean {
+  return media.extractor === "FxEmbed" || (media.extractor === X_SYNDICATION_EXTRACTOR
+    && (media.media_type === "mixed" || media.formats.some(f => f.id.startsWith("fx-"))));
+}
+
 export function fxGroups(media?: MediaProbeResult): FxMediaGroup[] {
-  if (media?.extractor !== "FxEmbed") return [];
+  if (!media || !usesXAttachmentPicker(media)) return [];
   const groups = new Map<number, FxMediaGroup>();
   for (const f of media.formats) {
     const match = /^fx-([1-9]\d*)-[1-9]\d*$/.exec(f.id);
-    if (!match || !mediaUrl(f)) continue;
+    if (!match || !(f.image_url ? mediaUrl(f) : xSyndicationVideoUrl(f))) continue;
     const index = Number(match[1]);
     const group = groups.get(index) ?? { index, image: !!f.image_url, formats: [] };
     if (group.image !== !!f.image_url || group.formats.some(item => item.id === f.id)) continue;

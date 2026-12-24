@@ -13,10 +13,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
-  padding: 4px 10px 6px;
+  padding: 3px 8px 5px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
   min-width: 0;
 }
 
@@ -127,8 +126,7 @@
   z-index: 0;
   border-radius: 8px;
   background: var(--surface);
-  box-shadow: var(--mb-pill-shadow, 0 1px 3px rgba(15, 23, 42, 0.1), 0 1px 1px rgba(15, 23, 42, 0.05)),
-    inset 0 0 0 1px color-mix(in srgb, var(--blue) 18%, transparent);
+  box-shadow: var(--mb-pill-shadow, 0 1px 3px rgba(15, 23, 42, 0.1), 0 1px 1px rgba(15, 23, 42, 0.05));
   pointer-events: none;
   opacity: 1;
   will-change: transform, width, opacity;
@@ -162,27 +160,25 @@
   transform: scale(0.96);
 }
 .settingsCatPill.active {
-  color: var(--blue);
+  color: var(--ink);
   font-weight: 650;
 }
 :root[data-theme="dark"] .settingsCatStrip {
-  background: color-mix(in srgb, var(--page) 78%, var(--soft));
+  background: color-mix(in srgb, var(--page) 76%, var(--soft));
 }
 :root[data-theme="dark"] .settingsCatSlider {
-  background: var(--card);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
+  background: color-mix(in srgb, var(--card) 82%, #ffffff 18%);
+  box-shadow: var(--mb-pill-shadow, 0 1px 4px rgba(0, 0, 0, 0.45)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .settingsCatStrip {
-    background: color-mix(in srgb, var(--page) 78%, var(--soft));
+    background: color-mix(in srgb, var(--page) 76%, var(--soft));
   }
   :root:not([data-theme="light"]) .settingsCatSlider {
-    background: var(--card);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 rgba(255, 255, 255, 0.06),
-      inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
+    background: color-mix(in srgb, var(--card) 82%, #ffffff 18%);
+    box-shadow: var(--mb-pill-shadow, 0 1px 4px rgba(0, 0, 0, 0.45)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
 

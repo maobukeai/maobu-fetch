@@ -1,27 +1,41 @@
 //! BT 的物理输出归属。显示名不能反推文件位置，删除仅覆盖记录中的实际文件。
 use crate::manager::safe_name;
 use crate::models::{CollisionPolicy, DownloadTask};
-use std::path::{Component, Path, PathBuf};
+use std::{borrow::Cow, collections::HashSet, path::{Path, PathBuf}};
 
 pub(super) fn relative_path(value: &str) -> Result<PathBuf, String> {
-    let path = Path::new(value);
-    if value.is_empty()
-        || value.contains(':')
+    if value.contains(':')
         || value.contains('\\')
-        || path
-            .components()
-            .filter_map(|component| match component {
-                Component::Normal(name) => name.to_str(),
-                _ => None,
-            })
-            .any(|name| unsafe_windows_component(name))
-        || path
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
+        || value.split('/').any(|name| name.is_empty() || unsafe_windows_component(name))
     {
         return Err("种子包含不安全的文件路径，已停止操作".into());
     }
-    Ok(path.to_path_buf())
+    Ok(PathBuf::from(value))
+}
+
+pub(super) fn validate_torrent_paths<'a>(files: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut paths = HashSet::new();
+    for file in files {
+        relative_path(file)?;
+        if !paths.insert(file.to_lowercase()) {
+            return Err("种子文件路径在 Windows 下重名，已停止操作".into());
+        }
+    }
+    if paths.iter().any(|path| {
+        path.match_indices('/').any(|(end, _)| paths.contains(&path[..end]))
+    }) {
+        return Err("种子在同一路径声明文件和文件夹，已停止操作".into());
+    }
+    Ok(())
+}
+
+fn portable_stored_path(value: &str) -> Cow<'_, str> {
+    // 旧 Windows 会话以系统分隔符保存已验证的文件清单。
+    #[cfg(windows)]
+    if value.contains('\\') {
+        return Cow::Owned(value.replace('\\', "/"));
+    }
+    Cow::Borrowed(value)
 }
 
 fn unsafe_windows_component(name: &str) -> bool {
@@ -147,7 +161,7 @@ fn is_redirect(metadata: &std::fs::Metadata) -> bool {
 
 pub(super) async fn validate_file_layout(root: &Path, files: &[String]) -> Result<(), String> {
     for file in files {
-        let relative = relative_path(file)?;
+        let relative = relative_path(&portable_stored_path(file))?;
         let mut candidate = root.to_path_buf();
         for part in relative.components() {
             candidate.push(part);
@@ -174,25 +188,23 @@ pub async fn task_content_path(
 ) -> Result<PathBuf, String> {
     let root = validate_output(task).await?;
     let meta = task.bt_meta.as_ref().ok_or("BT 任务缺少文件清单")?;
-    let requested = match relative {
-        Some(path) if !path.is_empty() && meta.owned_files.iter().any(|owned| owned == path) => {
-            path
-        }
-        Some(path) if !path.trim().is_empty() => {
-            let trimmed = path.trim();
-            if !meta.owned_files.iter().any(|owned| owned == trimmed) {
-                return Err("该文件不属于当前 BT 任务，已拒绝打开".into());
+    let find_owned = |path: &str| meta.owned_files.iter().find(|owned| {
+        *owned == path || portable_stored_path(owned) == path
+    });
+    let requested = if let Some(owned) = relative.filter(|path| !path.is_empty()).and_then(find_owned) {
+        owned
+    } else {
+        match relative.map(str::trim).filter(|path| !path.is_empty()) {
+            Some(path) => find_owned(path).ok_or("该文件不属于当前 BT 任务，已拒绝打开")?,
+            _ if meta.owned_files.len() == 1 => &meta.owned_files[0],
+            _ if meta.owned_files.is_empty() => {
+                return Err("BT_METADATA_PENDING: 文件清单尚待获取".into())
             }
-            trimmed
+            _ => return Ok(root),
         }
-        _ if meta.owned_files.len() == 1 => &meta.owned_files[0],
-        _ if meta.owned_files.is_empty() => {
-            return Err("BT_METADATA_PENDING: 文件清单尚待获取".into())
-        }
-        _ => return Ok(root),
     };
     validate_file_layout(&root, &[requested.to_owned()]).await?;
-    let file = tokio::fs::canonicalize(root.join(relative_path(requested)?))
+    let file = tokio::fs::canonicalize(root.join(relative_path(&portable_stored_path(requested))?))
         .await
         .map_err(|e| format!("BT 文件尚未下载或已被移动，请检查后重试：{e}"))?;
     if file == root || !file.starts_with(&root) || !file.is_file() {
@@ -304,7 +316,7 @@ pub async fn delete_task_files(task: &DownloadTask) -> Result<Vec<String>, Strin
     let mut removed = Vec::new();
     let mut directories = Vec::new();
     for value in &meta.owned_files {
-        let relative = relative_path(value)?;
+        let relative = relative_path(&portable_stored_path(value))?;
         let path = root.join(&relative);
         let canonical = match tokio::fs::canonicalize(&path).await {
             Ok(path) => path,

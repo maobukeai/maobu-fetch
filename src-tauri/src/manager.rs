@@ -56,9 +56,11 @@ pub(crate) use task_publication::record_task_publication;
 mod http_progress;
 pub(crate) mod http_preview;
 mod http_redirect;
+pub(crate) mod http_cooldown;
 pub(crate) mod http_response;
 mod http_segments;
 mod http_stream;
+mod http_stream_checkpoint;
 mod http_transfer;
 pub mod naming_template;
 mod precheck;
@@ -124,6 +126,7 @@ pub(crate) struct RuntimeTaskOptions {
     pub(crate) speed_limit: AtomicU64,
     pub(crate) priority: AtomicI32,
     completion_action: RwLock<CompletionAction>,
+    pub(crate) http_cooldown: Arc<http_cooldown::Cooldown>,
 }
 
 const POWER_ACTION_COUNTDOWN_MILLIS: u64 = 60_000;
@@ -141,6 +144,7 @@ impl RuntimeTaskOptions {
             speed_limit: AtomicU64::new(task.per_task_speed_limit),
             priority: AtomicI32::new(task.priority),
             completion_action: RwLock::new(task.completion_action.clone()),
+            http_cooldown: Arc::default(),
         }
     }
 
@@ -163,12 +167,16 @@ pub struct DownloadManager {
     path_reservation: Mutex<()>,
     power_action: Mutex<PowerActionRuntime>,
     dispatcher: Notify,
+    limit_schedule_notify: Notify,
+    metered_wake: Notify,
     shutting_down: AtomicBool,
     bandwidth_allocation: Mutex<Option<u64>>,
     pub(crate) app: AppHandle,
     pub(crate) bandwidth_scheduler: BandwidthScheduler,
     #[cfg(test)]
     pub(super) quark_refresh_fixture: RwLock<Option<String>>,
+    #[cfg(all(test, windows))]
+    mtproto_transfer_gate: RwLock<()>,
     /// 进程内纯 Rust librqbit 会话与稳定任务绑定。
     pub bt: crate::bt::BtEngine,
 }
@@ -179,7 +187,10 @@ impl DownloadManager {
         let bandwidth_limit = settings.speed_limit_kbps.saturating_mul(1024);
         let client = build_client(&settings)?;
         let auto_start = settings.auto_start;
-        let bt_data_dir = store.data_dir().join("session");
+        let bt = crate::bt::BtEngine::with_data_dir_and_settings(
+            store.data_dir().join("session"),
+            settings.clone(),
+        );
         let manager = Arc::new(Self {
             store,
             settings: RwLock::new(settings),
@@ -192,13 +203,17 @@ impl DownloadManager {
             path_reservation: Mutex::new(()),
             power_action: Mutex::new(PowerActionRuntime::default()),
             dispatcher: Notify::new(),
+            limit_schedule_notify: Notify::new(),
+            metered_wake: Notify::new(),
             shutting_down: AtomicBool::new(false),
             bandwidth_allocation: Mutex::new(None),
             app,
             bandwidth_scheduler: BandwidthScheduler::new(bandwidth_limit),
             #[cfg(test)]
             quark_refresh_fixture: RwLock::new(None),
-            bt: crate::bt::BtEngine::with_data_dir(bt_data_dir),
+            #[cfg(all(test, windows))]
+            mtproto_transfer_gate: RwLock::new(()),
+            bt,
         });
         // Mark every Downloading task as Interrupted and validate shard files
         // before the scheduler starts. recover_interrupted still handles the
@@ -291,23 +306,61 @@ impl DownloadManager {
         // 保存时立即按设备本地时间为 HTTP 和 BT 重新分配带宽。
         self.bt.apply_settings(&settings).await?;
         self.rebalance_bandwidth().await?;
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
+        self.limit_schedule_notify.notify_one();
+        self.metered_wake.notify_one();
         let _ = self.app.emit("settings-changed", settings.clone());
         let _ = self.app.emit("settings-updated", settings);
         self.schedule_seeding_sync();
         Ok(())
     }
 
-    /// 分时段限速轮询：每 30 秒按本地时间重算生效限速，窗口切换时
-    /// 同步 HTTP 和 BT 内核的带宽预算。
-    ///
-    /// 生效值未变化时沿用当前预算。系统时钟不可用时使用基础限速。
+    /// 唤醒队列调度器。使用 `notify_one()` 保留单次待消费许可，
+    /// 即使在调度器执行期间触发也不会丢失唤醒信号。
+    pub(crate) fn wake_dispatcher(&self) {
+        self.dispatcher.notify_one();
+    }
+
+    /// 当前是否存在活动中的下载 worker。
+    pub async fn has_active_downloads(&self) -> bool {
+        !self.controls.lock().await.is_empty()
+    }
+
+    /// 供后台计量网络监测循环挂起等待唤醒（开启下载、变更设置或退出时唤醒）。
+    pub async fn wait_metered_wake(&self) {
+        self.metered_wake.notified().await;
+    }
+
+    /// 是否已进入退出流程。
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
+    /// 分时段限速事件循环：仅在启用分时段规则时每 30 秒检查一次窗口切换；
+    /// 未启用时静默挂起等待设置变更通知，空闲后台零唤醒。
     async fn scheduled_limit_loop(self: Arc<Self>) {
         loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
             if let Err(error) = self.rebalance_bandwidth_if_limit_changed().await {
                 tracing::error!(error = %redact_sensitive(&error), "同步分时段全局限速失败，下轮重试");
             }
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            let schedule_enabled = self
+                .settings
+                .read()
+                .await
+                .scheduled_limit
+                .as_ref()
+                .is_some_and(|rule| rule.enabled);
+            if schedule_enabled {
+                tokio::select! {
+                    _ = self.limit_schedule_notify.notified() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                }
+            } else {
+                self.limit_schedule_notify.notified().await;
+            }
         }
     }
 
@@ -343,7 +396,7 @@ impl DownloadManager {
         runtime.countdown_deadline = None;
         drop(runtime);
         self.emit_power_action_state(&state);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(state)
     }
 
@@ -549,7 +602,7 @@ impl DownloadManager {
             .await?;
         self.register_power_action_target(&task.id).await;
         self.emit_task("created", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -689,7 +742,11 @@ impl DownloadManager {
         if task.source == telegram_import::MTPROTO_SOURCE
             && matches!(action, "resume" | "retry" | "redownload" | "clear-shards")
         {
-            return self.recover_telegram_mtproto(&task, action).await;
+            self.recover_telegram_mtproto(&task, action).await?;
+            if matches!(action, "resume" | "retry") && task.status == TaskStatus::PausedByMetered {
+                self.mark_metered_resume().await;
+            }
+            return Ok(());
         }
         if task.status == TaskStatus::Verifying
             && matches!(action, "pause" | "resume" | "cancel" | "retry")
@@ -779,14 +836,7 @@ impl DownloadManager {
                     }
                 }
                 if was_paused_by_metered {
-                    let mut settings = self.settings().await;
-                    if !settings.user_resumed_after_metered {
-                        settings.user_resumed_after_metered = true;
-                        // 该标记不是恢复任务的前置条件；持久化失败不应阻塞恢复动作
-                        if let Err(e) = self.save_settings(settings).await {
-                            tracing::warn!(error = %e, "计量网络恢复标记持久化失败，已忽略");
-                        }
-                    }
+                    self.mark_metered_resume().await;
                 }
             }
             "cancel" => {
@@ -794,9 +844,13 @@ impl DownloadManager {
                 task.speed = 0;
                 task.eta_seconds = None;
                 task.active_connections = 0;
-                for segment in &mut task.segments {
-                    if segment.status == "downloading" {
-                        segment.status = "cancelled".into();
+                if task.segments.len() > 64 {
+                    task.segments.clear();
+                } else {
+                    for segment in &mut task.segments {
+                        if segment.status == "downloading" {
+                            segment.status = "cancelled".into();
+                        }
                     }
                 }
             }
@@ -847,7 +901,7 @@ impl DownloadManager {
             self.schedule_seeding_sync();
         }
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(())
     }
 
@@ -865,6 +919,9 @@ impl DownloadManager {
     /// 退出前停止所有下载与 BT 会话，等待连接退出、分片落盘和持久化完成。
     pub async fn shutdown_bt(&self) -> Result<(), String> {
         self.shutting_down.store(true, Ordering::Release);
+        self.wake_dispatcher();
+        self.limit_schedule_notify.notify_one();
+        self.metered_wake.notify_one();
         let ids: Vec<_> = {
             let controls = self.controls.lock().await;
             for control in controls.values() {
@@ -988,9 +1045,12 @@ impl DownloadManager {
             task.speed = 0;
             task.eta_seconds = None;
             task.active_connections = 0;
+            if task.segments.len() > 64 {
+                task.segments.clear();
+            }
             self.store.save_archive(&task, retain_output).await?;
             self.emit_task("updated", &task);
-            self.dispatcher.notify_waiters();
+            self.wake_dispatcher();
         }
         let seed_changed = bt_removal.is_some();
         drop(bt_removal);
@@ -1003,7 +1063,7 @@ impl DownloadManager {
     pub async fn reorder(&self, ids: &[String]) -> Result<(), String> {
         self.store.reorder(ids).await?;
         let _ = self.app.emit("queue-updated", ids);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(())
     }
 
@@ -1036,7 +1096,7 @@ impl DownloadManager {
         }
         self.bandwidth_scheduler.set_priority(id, task.priority);
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -1058,7 +1118,7 @@ impl DownloadManager {
         }
         let task = self.store.update_retry_policy(id, policy).await?;
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -1112,7 +1172,7 @@ impl DownloadManager {
             .update_proxy(id, normalized_override, encrypted_auth)
             .await?;
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -1172,7 +1232,7 @@ impl DownloadManager {
         }
         let task = self.store.rename_task_output(id, name, &category(name)).await?;
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -1252,7 +1312,7 @@ impl DownloadManager {
 
         self.store.upsert_task(&task).await?;
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -1495,9 +1555,19 @@ impl DownloadManager {
             paused_count += 1;
         }
         if paused_count > 0 {
-            self.dispatcher.notify_waiters();
+            self.wake_dispatcher();
         }
         Ok(paused_count)
+    }
+
+    async fn mark_metered_resume(self: &SharedManager) {
+        let mut settings = self.settings().await;
+        if !settings.user_resumed_after_metered {
+            settings.user_resumed_after_metered = true;
+            if let Err(error) = self.save_settings(settings).await {
+                tracing::warn!(error = %redact_sensitive(&error), "计量网络恢复标记保存失败");
+            }
+        }
     }
 
     /// Task 32.2：网络从计量变为非计量时清零 `user_resumed_after_metered` 标记。
@@ -1521,6 +1591,10 @@ impl DownloadManager {
                 task.status,
                 TaskStatus::Downloading | TaskStatus::Verifying | TaskStatus::WaitingNetwork
             ) {
+                if task.source == telegram_import::MTPROTO_SOURCE {
+                    self.pause_queued_mtproto(task).await?;
+                    continue;
+                }
                 task.status = TaskStatus::Queued;
                 task.speed = 0;
                 task.eta_seconds = None;
@@ -1598,19 +1672,43 @@ impl DownloadManager {
 
     async fn scheduler_loop(self: SharedManager) {
         loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
             let _ = self.dispatch_once().await;
-            let _ = self.evaluate_power_action().await;
-            tokio::select! {
-                _ = self.dispatcher.notified() => {},
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+            let countdown_active = self.evaluate_power_action().await.unwrap_or(false);
+            let next_wakeup = self.next_scheduler_wakeup(countdown_active).await;
+            match next_wakeup {
+                Some(delay) => {
+                    tokio::select! {
+                        _ = self.dispatcher.notified() => {},
+                        _ = tokio::time::sleep(delay) => {},
+                    }
+                }
+                None => self.dispatcher.notified().await,
             }
         }
     }
 
-    async fn evaluate_power_action(&self) -> Result<(), String> {
+    async fn next_scheduler_wakeup(&self, countdown_active: bool) -> Option<Duration> {
+        if countdown_active {
+            return Some(Duration::from_millis(500));
+        }
+        match self.store.next_scheduled_at().await {
+            Ok(Some(ts)) => {
+                // 有定时任务时按精确截止时间休眠（上限 60 秒以防系统时钟跳变）。
+                let wait_ms = ts.saturating_sub(now()).clamp(50, 60_000);
+                Some(Duration::from_millis(wait_ms))
+            }
+            Ok(None) => None,
+            Err(_) => Some(Duration::from_secs(5)),
+        }
+    }
+
+    async fn evaluate_power_action(&self) -> Result<bool, String> {
         let mut runtime = self.power_action.lock().await;
         if runtime.state.phase == PowerActionPhase::Idle || runtime.target_ids.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let tasks = self.store.list_tasks().await?;
         let statuses: HashMap<_, _> = tasks
@@ -1670,7 +1768,7 @@ impl DownloadManager {
                 self.emit_power_action_state(&failed);
             }
         }
-        Ok(())
+        Ok(state.phase == PowerActionPhase::Countdown)
     }
 
     async fn dispatch_once(self: &SharedManager) -> Result<(), String> {
@@ -1728,8 +1826,9 @@ impl DownloadManager {
             return;
         }
 
+        let slots = effective_concurrent_downloads(&*self.settings.read().await);
         let mut controls = self.controls.lock().await;
-        if self.shutting_down.load(Ordering::Acquire) {
+        if self.shutting_down.load(Ordering::Acquire) || controls.len() >= slots {
             return;
         }
         if controls.contains_key(&task.id) {
@@ -1772,6 +1871,7 @@ impl DownloadManager {
             return;
         }
         self.spawn_guarded_worker(task, control);
+        self.metered_wake.notify_one();
     }
 
     async fn run_worker_loop(
@@ -1779,6 +1879,14 @@ impl DownloadManager {
         mut task: DownloadTask,
         token: CancellationToken,
     ) {
+        // MTProto uses the same queue, worker lifetime and bandwidth budget, but
+        // its message URL must never enter HTTP resolution or retry handling.
+        if task.source == telegram_import::MTPROTO_SOURCE {
+            if let Err(error) = Box::pin(manager.run_mtproto_worker(&task, &token)).await {
+                manager.fail_mtproto_task(&task.id, &error, &token).await;
+            }
+            return;
+        }
         let id = task.id.clone();
         let mut attempt = task.retry_count;
         // 云盘直链自动刷新计数：链接失效哨兵触发时刷新直链并续传，
@@ -1932,9 +2040,13 @@ impl DownloadManager {
                     }
                     break;
                 }
-                Err(error) if error.starts_with("MEDIA_PROBE_ERROR:") => {
+                Err(error)
+                    if error.starts_with("MEDIA_PROBE_ERROR:")
+                        || http_cooldown::deferred_message(&error).is_some() =>
+                {
                     let clean_err = error
                         .strip_prefix("MEDIA_PROBE_ERROR:")
+                        .or_else(|| http_cooldown::deferred_message(&error))
                         .unwrap_or(&error)
                         .to_string();
                     if let Ok(Some(current)) = manager.store.get_task(&id).await {
@@ -2141,15 +2253,16 @@ impl DownloadManager {
                         worker_lifecycle::remaining_budget(&policy, worker_start),
                     )
                     .await
+                    .and_then(|result| result)
                     {
-                        Ok(true) => {}
-                        Ok(false) => break,
+                        Ok(()) => {}
                         Err(error) => {
-                            if error.starts_with("TASK_TIMEOUT:") {
+                            if !token.is_cancelled() {
+                                let message = http_cooldown::deferred_message(&error).unwrap_or(&error);
                                 if let Err(error) =
-                                    manager.fail_worker_task(&id, &error, attempt).await
+                                    manager.fail_worker_task(&id, message, attempt).await
                                 {
-                                    tracing::error!(error = %redact_sensitive(&error), "保存网络等待超时状态失败");
+                                    tracing::error!(error = %redact_sensitive(&error), "保存网络等待失败状态时出错");
                                 }
                             }
                             break;
@@ -2170,10 +2283,14 @@ impl DownloadManager {
                     task.retry_count = attempt;
                     task.active_connections = 0;
                     task.status = TaskStatus::Downloading;
-                    if let Some(selection) = task.media.as_mut().filter(|s| !cfg!(target_os="android") || s.extractor.as_deref() != Some("native-track-pair")) {
+                    let backpressure = http_cooldown::backpressure_message(&error);
+                    let preserve_manifest = live_recording::is_native_manifest(&task);
+                    if let Some(selection) = task.media.as_mut().filter(|_| {
+                        backpressure.is_none() && !preserve_manifest
+                    }) {
                         selection.url = None;
                     }
-                    task.error = Some(format!("{}，将在稍后重试", error));
+                    task.error = Some(format!("{}，将在稍后重试", backpressure.unwrap_or(&error)));
                     if !manager.save_worker_state(&mut task).await {
                         break;
                     }
@@ -2203,7 +2320,11 @@ impl DownloadManager {
                         task = current;
                     }
                     task.status = TaskStatus::Failed;
-                    task.error = Some(error);
+                    task.error = Some(
+                        http_cooldown::backpressure_message(&error)
+                            .map(str::to_owned)
+                            .unwrap_or(error),
+                    );
                     task.speed = 0;
                     task.eta_seconds = None;
                     task.retry_count = attempt;
@@ -2234,6 +2355,8 @@ impl DownloadManager {
         if let Some(completed) = task_publication::recover(&task, &token).await? {
             return Ok(completed);
         }
+        let runtime = self.runtime_task_options(&task).await;
+        runtime.http_cooldown.wait(&token, Duration::ZERO).await?;
         self.resolve_cloud_share_task(&mut task, &token).await?;
 
         let name_intent = self.store.get_task_name_intent(&task.id).await?;
@@ -2293,6 +2416,7 @@ impl DownloadManager {
                     if media.media_type == crate::models::MediaType::Gallery {
                         return Err("MEDIA_PROBE_ERROR:此链接包含图集，请先点击‘分析媒体’并选择要下载的图片，再创建任务".into());
                     } else if !media.formats.is_empty() {
+                        media_source::ensure_x_attachment(&media, None)?;
                         let has_ffmpeg =
                             crate::media_tools::resolve_ffmpeg(&self.app, &settings).is_some();
                         let selected_format = if media
@@ -2303,9 +2427,6 @@ impl DownloadManager {
                             crate::media::select_original_file_format(&media)
                                 .map_err(|error| format!("MEDIA_PROBE_ERROR:{error}"))?
                         } else if matches!(media.extractor.as_deref(),Some("FxEmbed"|"TikTokPublic"|"KuaishouPublic"|"XiguaPublic"|"WeiboPublic"|"TelegramPublic")) {
-                            if media.extractor.as_deref()==Some("FxEmbed") && media.formats.iter().any(|f| !f.id.starts_with("fx-1-")) {
-                                return Err("此 X 帖包含多个媒体，请先分析并选择要下载的文件".into());
-                            }
                             let missing = if media.extractor.as_deref() == Some("TelegramPublic") {
                                 "这条 Telegram 消息没有可下载的公开视频"
                             } else {
@@ -2443,6 +2564,7 @@ impl DownloadManager {
                     )
                     .await
                     {
+                        media_source::ensure_x_attachment(&probe_res, Some(&media_sel))?;
                         self.observe_live_runtime(&task.id,probe_res.is_live).await;
                         if let Some(media)=task.media.as_mut() {media.is_live=probe_res.is_live;}
                         if automatic_name
@@ -2493,24 +2615,8 @@ impl DownloadManager {
                     {
                         task.final_url = Some(task.url.clone());
                     }
-                    let is_douyin_cdn = purl.contains("douyinvod.com")
-                        || purl.contains("byteplusvod.com")
-                        || purl.contains("ibytedtos.com");
-                    if is_douyin_cdn {
-                        // 抖音 CDN 直链仅校验 Referer 与 User-Agent，移除冗长的站点 Cookie 头避免 CDN 400/403
-                        task.headers
-                            .retain(|k, _| !k.eq_ignore_ascii_case("cookie"));
-                        if !task
-                            .headers
-                            .keys()
-                            .any(|k| k.eq_ignore_ascii_case("Referer"))
-                        {
-                            task.headers.insert(
-                                "Referer".to_string(),
-                                "https://www.douyin.com/".to_string(),
-                            );
-                        }
-                    }
+                    let is_douyin_cdn = media_source::is_douyin_cdn(&purl);
+                    strip_douyin_cdn_cookies(&mut task, Some(&purl));
                     if crate::proxy::is_private_or_tailscale_url(&purl) && task.final_url.is_none()
                     {
                         task.final_url = Some(purl.clone());
@@ -2552,6 +2658,9 @@ impl DownloadManager {
                         http_redirect::send(&temp_client, req, &task.headers, &task.url, &token)
                             .await
                     {
+                        if let Some(error) = runtime.http_cooldown.observe(&resp).await {
+                            return Err(error);
+                        }
                         if resp.status().is_success() || resp.status() == 206 {
                             let total_size = resp
                                 .headers()
@@ -2664,6 +2773,7 @@ impl DownloadManager {
             return self.publish_native_media(completed, &temp, &token, verified).await;
         }
         inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
+        strip_douyin_cdn_cookies(&mut task, None);
 
         if crate::landisk_zip::is_landisk_batch_task(&task) {
             return self
@@ -2705,15 +2815,15 @@ impl DownloadManager {
             let initial_probe =
                 http_redirect::send(&client, probe_req, &task.headers, &task.url, &token).await?;
 
-            // 对 Range 头部返回非成功状态（如 400/403/405/416/501 等）：回退为标准 GET 探测
+            // Some servers refuse Range requests while supporting an ordinary GET.
             if !initial_probe.status().is_success()
-                && initial_probe.status() != reqwest::StatusCode::PARTIAL_CONTENT
+                && !http_cooldown::is_backpressure(initial_probe.status())
             {
                 let fallback_req = client.get(&task.url).header(ACCEPT_ENCODING, "identity");
                 match http_redirect::send(&client, fallback_req, &task.headers, &task.url, &token)
                     .await
                 {
-                    Ok(resp) if resp.status().is_success() => resp,
+                    Ok(resp) if resp.status().is_success() || http_cooldown::is_backpressure(resp.status()) => resp,
                     Err(error) if token.is_cancelled() => return Err(error),
                     _ => initial_probe,
                 }
@@ -2777,7 +2887,7 @@ impl DownloadManager {
 
                         tracing::info!(
                             task_id = %task.id,
-                            new_url = %task.url,
+                            new_url = %diagnostic_url(&batch_url),
                             "局域网互联目录打包自适应：400 目录下载已升级为分桶并发断点续传 ZIP 任务"
                         );
                         return self
@@ -2823,6 +2933,9 @@ impl DownloadManager {
         };
         self.store.upsert_task(&task).await?;
         self.emit_task("updated", &task);
+        if let Some(error) = runtime.http_cooldown.observe(&probe).await {
+            return Err(error);
+        }
         cloud_content::validate_response(&task, &probe)?;
         if !probe_status.is_success() && !probe_is_partial {
             return Err(format!("服务器返回 HTTP {}", probe_status));
@@ -2848,6 +2961,7 @@ impl DownloadManager {
             }
 
             inject_media_credentials(&mut task, &self.store, access == MediaAccess::Standard).await;
+            strip_douyin_cdn_cookies(&mut task, None);
             self.reserve_output_path(&mut task).await?;
             let temp = temp_layout::ensure_owned(&task, &self.store).await?;
             let task_limiter = Arc::new(crate::manager::RateLimiter::new());
@@ -2969,15 +3083,8 @@ impl DownloadManager {
         //    无需发起冗余二次 Range 请求（彻底避免二次请求作废一次性签名/直链）。
         // 2. 若服务端返回 200 OK：服务端忽略 Range 请求并返回了自字节 0 起的完整响应流，
         //    此时不支持 Range，且该 probe 响应流可直接用于单连接流式下载！
-        let initial_stream_response = if !supports_range
-            && probe_status == reqwest::StatusCode::OK
-            && task.downloaded_bytes == 0
-            && task.segments.is_empty()
-        {
-            Some(probe)
-        } else {
-            None
-        };
+        let initial_stream_response =
+            (!supports_range && probe_status == reqwest::StatusCode::OK).then_some(probe);
         task.accepts_ranges = Some(supports_range);
 
         let settings = self.settings().await;
@@ -2993,16 +3100,16 @@ impl DownloadManager {
         self.emit_task("updated", &task);
         let task_limiter = Arc::new(RateLimiter::new());
         let complete_temp = verified_resume
-            && total > 0
-            && fs::metadata(&temp)
-                .await
-                .is_ok_and(|meta| meta.is_file() && meta.len() == total);
+            && http_stream_checkpoint::recover_complete(&task, &temp, total).await?;
         let mut preview = None;
         if complete_temp {
             // 上一轮已落盘但发布失败/崩溃：探针已核验资源身份，无需请求 bytes=total- 导致416。
             task.downloaded_bytes = total;
             task.active_connections = 0;
-        } else if supports_range && total >= 4 * 1024 * 1024 && connections > 1 {
+        } else if supports_range
+            && total >= min_segment_bytes(&task.url, task.final_url.as_deref())
+            && connections > 1
+        {
             let resolved_url = (probe_resolved_url != task.url).then_some(probe_resolved_url.as_str());
             preview = self.http_previews.begin(&task, &temp, total, &token, Some(&self.app)).await;
             task = self
@@ -3183,7 +3290,7 @@ impl DownloadManager {
     ///
     /// 在限速器 sleep 步进之间检查 `cancel` 信号，保证 50ms 内响应暂停/取消。
     /// 这是 AGENTS.md §3"暂停、取消、重试和程序退出必须停止所有活动连接"的实现。
-    async fn limit_with_cancel(
+    pub(crate) async fn limit_with_cancel(
         &self,
         task_id: &str,
         bytes: u64,
@@ -3231,6 +3338,21 @@ impl DownloadManager {
         edited: Option<bool>,
     ) -> Result<PathBuf, String> {
         let _reservation = self.path_reservation.lock().await;
+        let output = self.select_output_path_locked(task).await?;
+        if let Some(edited) = edited {
+            self.store
+                .create_task_with_name_intent(task, edited)
+                .await?;
+        } else {
+            self.store
+                .update_task_output_name(&task.id, &task.file_name, &task.category)
+                .await?;
+        }
+        Ok(output)
+    }
+
+    // Caller holds path_reservation until the row reserves the selected name.
+    async fn select_output_path_locked(&self, task: &mut DownloadTask) -> Result<PathBuf, String> {
         let reserved = self
             .store
             .list_tasks()
@@ -3248,33 +3370,23 @@ impl DownloadManager {
         };
         task.file_name = file_name.to_owned();
         task.category = category(&task.file_name);
-        if let Some(edited) = edited {
-            self.store
-                .create_task_with_name_intent(task, edited)
-                .await?;
-        } else {
-            self.store
-                .update_task_output_name(&task.id, &task.file_name, &task.category)
-                .await?;
-        }
         Ok(output)
     }
 
-    async fn wait_for_network(&self, task: &DownloadTask, token: CancellationToken) -> bool {
+    async fn wait_for_network(&self, task: &DownloadTask, token: CancellationToken) -> Result<(), String> {
+        let runtime = self.runtime_task_options(task).await;
         loop {
             tokio::select! {
-                _ = token.cancelled() => return false,
+                _ = token.cancelled() => return Err("任务已暂停".into()),
                 _ = tokio::time::sleep(Duration::from_secs(3)) => {}
             }
+            runtime.http_cooldown.wait(&token, Duration::ZERO).await?;
             let settings = self.settings().await;
-            let client = match build_task_client_with_redirect_policy(
+            let client = build_task_client_with_redirect_policy(
                 &settings,
                 task,
                 reqwest::redirect::Policy::none(),
-            ) {
-                Ok(client) => client,
-                Err(_) => return false,
-            };
+            )?;
             let request = client.head(&task.url).header(ACCEPT_ENCODING, "identity");
             let result = tokio::time::timeout(
                 Duration::from_secs(10),
@@ -3283,10 +3395,10 @@ impl DownloadManager {
             .await;
             match &result {
                 Ok(Ok(response)) => {
-                    if response.status().is_success() || response.status().as_u16() < 500 {
-                        return true;
-                    }
-                    tracing::warn!(task_id = %task.id, status = %response.status(), "wait_for_network 探测返回非成功状态");
+                    // A complete HTTP response confirms transport recovery. The normal download
+                    // path can interpret server errors without polling a reachable host forever.
+                    let _ = runtime.http_cooldown.observe(response).await;
+                    return Ok(());
                 }
                 Ok(Err(e)) => {
                     tracing::error!(task_id = %task.id, error = %redact_sensitive(&e.to_string()), "wait_for_network 探测请求出错");
@@ -3435,7 +3547,7 @@ impl DownloadManager {
         }
         self.store.upsert_task(&task).await?;
         self.emit_task("updated", &task);
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
         Ok(task)
     }
 
@@ -3601,7 +3713,7 @@ impl DownloadManager {
         for task in &restored_tasks {
             self.emit_task("created", task);
         }
-        self.dispatcher.notify_waiters();
+        self.wake_dispatcher();
 
         Ok(stats)
     }
@@ -4046,18 +4158,13 @@ const SEGMENT_COMPLETED: u8 = 2;
 const SEGMENT_FAILED: u8 = 3;
 const ADAPTIVE_YIELD: &str = "__maobu_adaptive_yield__";
 const REMOTE_CHANGED_PREFIX: &str = "REMOTE_CHANGED:";
-/// 云盘直链失效哨兵前缀。分段连接判定"链接已死"（连续空响应 / 长时间无
-/// 实质进展）时携带此前缀上抛；`spawn_worker` 据此触发自动刷新直链。
+/// 分片连续收到空响应或有效范围被拒绝时，任务可据此尝试刷新云盘直链。
 const CLOUD_LINK_DEAD_PREFIX: &str = "CLOUD_LINK_DEAD:";
 /// 空响应熔断阈值：连接成功返回 206 但 body 为 0 字节，重连后依然为空，
 /// 连续达到该次数即判定直链失效（PikPak CDN 死链的典型表现）。
 const MAX_EMPTY_STEPS: u32 = 3;
-/// 停滞熔断窗口：该时长内窗口下载字节数不足 `STALL_RECOVERY_BYTES`
-/// 且剩余仍很多时，判定直链失效（覆盖"慢速滴流"型死链）。
-/// 正常慢速单连接（200KB/s）45 秒可下载约 9MB，远超 1MB，不会误熔断。
-const STALL_TIMEOUT: Duration = Duration::from_secs(45);
-/// 停滞恢复阈值：停滞判定窗口内至少要完成的字节数。
-const STALL_RECOVERY_BYTES: u64 = 1024 * 1024;
+/// 分片累计取得实质进展后重置连续重试额度。
+const RETRY_RESET_BYTES: u64 = 1024 * 1024;
 /// 单任务直链自动刷新上限：防止分享本身失效时无限刷新。
 const MAX_LINK_REFRESHES: u32 = 5;
 /// 磁盘空间不足错误前缀。`spawn_worker` 据此识别"已由下载循环将任务置为
@@ -4151,9 +4258,8 @@ fn check_disk_space_once(
 /// ETag values are opaque and case-sensitive (RFC 9110 §8.8.3.2).
 /// When both sides have an ETag, only the ETag is
 /// compared. When either side lacks an ETag, the function falls back to
-/// Last-Modified. If neither validator can be compared (missing on one side),
-/// it returns `false` so the user can still attempt resume — we never block
-/// resumption merely because the server omitted a validator.
+/// Last-Modified. If the old response supplied a validator and neither can
+/// be compared, the new response cannot establish the same resource identity.
 fn remote_resource_changed(
     old_etag: Option<&str>,
     new_etag: Option<&str>,
@@ -4891,6 +4997,33 @@ fn effective_connection_count(_settings: &AppSettings, requested: u8) -> u8 {
     normalize_connection_count(requested as u32) as u8
 }
 
+fn min_segment_bytes(url: &str, final_url: Option<&str>) -> u64 {
+    if media_source::is_twitter_cdn(url) || final_url.is_some_and(media_source::is_twitter_cdn) {
+        // video.twimg.com 强制 HTTP/1.1 防止复用流控卡死，1 MiB 以上即启用多连接以抵消单路代理延迟
+        1024 * 1024
+    } else {
+        4 * 1024 * 1024
+    }
+}
+
+fn strip_douyin_cdn_cookies(task: &mut DownloadTask, override_url: Option<&str>) {
+    let url = override_url.unwrap_or(&task.url);
+    if !media_source::is_douyin_cdn(url) {
+        return;
+    }
+    // 抖音 CDN 直链仅校验 Referer 与 User-Agent，移除冗长的站点 Cookie 头避免 CDN 400/403
+    task.headers
+        .retain(|k, _| !k.eq_ignore_ascii_case("cookie"));
+    if !task
+        .headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("Referer"))
+    {
+        task.headers
+            .insert("Referer".to_string(), "https://www.douyin.com/".to_string());
+    }
+}
+
 /// 计算任务实际生效的重试策略（Task 14）。
 ///
 /// 任务级 `retry_policy_override` 优先于全局 `default_retry_policy`。
@@ -5025,7 +5158,11 @@ fn task_client_builder(
         .user_agent(&s.user_agent)
         .connect_timeout(Duration::from_secs(connection_timeout_secs))
         .read_timeout(Duration::from_secs(connection_timeout_secs))
-        .pool_max_idle_per_host(if s.low_memory_mode { 1 } else { 32 })
+        .pool_max_idle_per_host(if s.low_memory_mode {
+            task.connection_count.clamp(1, 8) as usize
+        } else {
+            32
+        })
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_adaptive_window(true);
@@ -5040,8 +5177,13 @@ fn task_client_builder(
             .final_url
             .as_deref()
             .is_some_and(media_source::is_twitter_cdn)
+        || media_source::is_douyin_cdn(&task.url)
+        || task
+            .final_url
+            .as_deref()
+            .is_some_and(media_source::is_douyin_cdn)
     {
-        // video.twimg.com / pbs.twimg.com 经 Cloudflare/Fastly 复用单条 HTTP/2 连接时，
+        // video.twimg.com / pbs.twimg.com 与抖音 CDN 经边缘节点复用单条 HTTP/2 连接时，
         // 在代理与移动端 VPN 下并发 Range 易触发流控卡死或 GOAWAY 级联断流；
         // 强制使用独立 HTTP/1.1 连接，保证各分片互不干扰。
         builder = builder.http1_only();
@@ -5295,6 +5437,7 @@ pub(crate) fn canonicalize_headers(headers: &mut HashMap<String, String>) {
     *headers = normalized;
 }
 pub(crate) fn friendly_reqwest(error: reqwest::Error) -> String {
+    let error = error.without_url();
     if error.is_timeout() {
         "NETWORK: 连接超时".into()
     } else if error.is_connect() {

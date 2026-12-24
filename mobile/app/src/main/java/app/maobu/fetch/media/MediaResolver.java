@@ -68,6 +68,15 @@ public final class MediaResolver {
         Thread reader = new Thread(() -> {
             List<MediaChoice> choices;
             try { choices = TweetMedia.parse(fetchTweet(id, userAgent), id); }
+            catch (XMediaAccess.Drm drm) {
+                activity.runOnUiThread(() -> {
+                    if (closed.get() || activity.isFinishing() || activity.isDestroyed()) return;
+                    dialog.dismiss();
+                    Toast.makeText(activity, drm.getMessage(), Toast.LENGTH_SHORT).show();
+                    listener.onCancel();
+                });
+                return;
+            }
             catch (Exception unavailable) { choices = java.util.Collections.emptyList(); }
             final List<MediaChoice> result = choices;
             activity.runOnUiThread(() -> {
@@ -122,7 +131,8 @@ public final class MediaResolver {
 
     static String fetchTweet(String id, String ua) throws IOException {
         if (!id.matches("[0-9]{1,24}")) throw new IOException("帖子编号无效");
-        URL url = new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + id + "&token=5");
+        URL url = new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + id
+                + "&lang=en&token=" + XDirect.syndicationToken(id));
         HttpURLConnection request = (HttpURLConnection) url.openConnection();
         try {
             request.setConnectTimeout(8000);

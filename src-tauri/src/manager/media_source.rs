@@ -1,6 +1,45 @@
 //! A request Referer must not replace the user's selected media source page.
+use crate::media_platforms::TWITTER_SYNDICATION_EXTRACTOR;
+use crate::models::{MediaProbeResult, MediaSelection, MediaType};
 use std::collections::HashMap;
 use url::Url;
+
+/// 分组序号仅在同一解析器内有效。重试时不能把原来的序号套用到另一份附件列表。
+pub(super) fn ensure_x_attachment(
+    probe: &MediaProbeResult,
+    selection: Option<&MediaSelection>,
+) -> Result<(), &'static str> {
+    if !matches!(
+        probe.extractor.as_deref(),
+        Some("FxEmbed" | TWITTER_SYNDICATION_EXTRACTOR)
+    ) {
+        return Ok(());
+    }
+    let mut groups = probe.formats.iter().map(|format| x_group(&format.id));
+    let first = groups.next().flatten();
+    let multiple = matches!(probe.media_type, MediaType::Mixed | MediaType::Gallery)
+        || groups.any(|group| group != first);
+    let previous_group = selection
+        .and_then(|selection| selection.format_id.as_deref())
+        .and_then(x_group)
+        .is_some();
+    if !multiple && !previous_group {
+        return Ok(());
+    }
+    let selected = selection
+        .filter(|selection| selection.extractor == probe.extractor)
+        .and_then(|selection| selection.format_id.as_deref());
+    if selected.is_some_and(|id| probe.formats.iter().any(|format| format.id == id)) {
+        return Ok(());
+    }
+    Err("MEDIA_PROBE_ERROR:请先分析 X 原帖并选择要下载的附件")
+}
+
+fn x_group(id: &str) -> Option<&str> {
+    id.strip_prefix("fx-")?
+        .split_once('-')
+        .map(|(group, _)| group)
+}
 
 pub(super) fn verified_public_headers(
     extractor: Option<&str>,
@@ -78,6 +117,14 @@ pub(super) fn is_twitter_cdn(url: &str) -> bool {
         == Some(Site::Twitter)
 }
 
+/// Returns true if `url` targets Douyin/ByteDance media CDNs.
+pub(super) fn is_douyin_cdn(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().and_then(cdn_site))
+        == Some(Site::Douyin)
+}
+
 /// Original source URLs always win. Only a known media CDN can restore a specific
 /// source page, preferring the stored original page over a possibly unrelated Referer.
 pub(super) fn probe_source<'a>(
@@ -115,9 +162,18 @@ fn domain(host: &str, suffix: &str) -> bool {
 fn cdn_site(host: &str) -> Option<Site> {
     if [
         "douyinvod.com",
+        "idouyinvod.com",
+        "douyincdn.com",
+        "douyinpic.com",
+        "byteimg.com",
         "byteplusvod.com",
         "ibytedtos.com",
         "zjcdn.com",
+        "bytecdn.cn",
+        "bytecdn.com",
+        "snssdk.com",
+        "pstatp.com",
+        "amemv.com",
     ]
     .iter()
     .any(|suffix| domain(host, suffix))

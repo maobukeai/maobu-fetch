@@ -3,9 +3,53 @@ use super::{
     media, video_mime, REFERER, USER_AGENT,
 };
 use crate::manager::safe_name;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client, Response, StatusCode};
 use serde::Serialize;
 use std::time::Duration;
+use url::Url;
+
+#[cfg(test)]
+mod tests;
+
+const PREFIX_LIMIT: u64 = 32;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const RETRY_DELAY: Duration = Duration::from_millis(300);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ProbeFailure {
+    Temporary,
+    RetryLater,
+    Rejected,
+}
+
+#[derive(Clone, Copy)]
+enum ProbeKind {
+    Attachment(Kind),
+    PublicVideo,
+}
+
+impl ProbeKind {
+    fn accepts_mime(self, mime: &str) -> bool {
+        match self {
+            Self::Attachment(_) => download_mime(mime),
+            Self::PublicVideo => video_mime(mime),
+        }
+    }
+
+    fn extension(self, mime: &str, bytes: &[u8], named: Option<&str>) -> Option<&'static str> {
+        match self {
+            Self::Attachment(kind) => real_extension(kind, mime, bytes, named),
+            Self::PublicVideo => public_video_extension(mime, bytes),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct VerifiedPrefix {
+    extension: &'static str,
+    preferred_name: Option<String>,
+    size: Option<u64>,
+}
 
 #[derive(Serialize)]
 pub(super) struct Attachment {
@@ -104,6 +148,23 @@ fn real_extension(
     }
 }
 
+fn public_video_extension(mime: &str, bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() != PREFIX_LIMIT as usize {
+        return None;
+    }
+    if bytes.get(4..8) == Some(b"ftyp") {
+        Some("mp4")
+    } else if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some(if mime == "video/x-matroska" {
+            "mkv"
+        } else {
+            "webm"
+        })
+    } else {
+        None
+    }
+}
+
 fn audio_extension(mime: &str, bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"OggS") {
         Some("ogg")
@@ -166,42 +227,69 @@ fn header_filename(response: &Response) -> Option<String> {
     None
 }
 
-async fn read_prefix(mut response: Response) -> Option<(Vec<u8>, Option<u64>)> {
-    let status = response.status().as_u16();
-    let total = match status {
-        206 => {
+fn prefix_length(response: &Response) -> Option<(u64, Option<u64>)> {
+    let length = response.content_length();
+    match response.status() {
+        StatusCode::PARTIAL_CONTENT => {
             let range = response
                 .headers()
                 .get(header::CONTENT_RANGE)?
                 .to_str()
                 .ok()?;
-            let (span, size) = range.strip_prefix("bytes ")?.split_once('/')?;
-            let (start, end) = span.split_once('-')?;
-            if start != "0" {
-                return None;
-            }
+            let (end, size) = range.strip_prefix("bytes 0-")?.split_once('/')?;
             let end = end.parse::<u64>().ok()?;
             let total = size.parse::<u64>().ok()?;
-            if end >= total || end > 31 {
-                return None;
-            }
-            Some(total)
+            let promised = end.checked_add(1)?;
+            (end < total
+                && promised <= PREFIX_LIMIT
+                && length.is_none_or(|length| length == promised))
+            .then_some((promised, Some(total)))
         }
-        200 => response.content_length(),
-        _ => return None,
-    };
-    let target = total.map_or(32usize, |n| n.min(32) as usize);
-    if target < 4 {
-        return None;
+        StatusCode::OK if !response.headers().contains_key(header::CONTENT_RANGE) => {
+            Some((length.unwrap_or(PREFIX_LIMIT).min(PREFIX_LIMIT), length))
+        }
+        _ => None,
     }
+}
+
+async fn read_prefix(mut response: Response) -> Result<(Vec<u8>, Option<u64>), ProbeFailure> {
+    let (target, total) = prefix_length(&response).ok_or(ProbeFailure::Rejected)?;
+    if target < 4 {
+        return Err(ProbeFailure::Rejected);
+    }
+    let target = target as usize;
+    let partial = response.status() == StatusCode::PARTIAL_CONTENT;
+    let check_end = partial && response.content_length().is_none();
     let mut bytes = Vec::with_capacity(target);
     while bytes.len() < target {
-        let Some(chunk) = response.chunk().await.ok()? else {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| ProbeFailure::Temporary)?
+        else {
             break;
         };
+        if partial && chunk.len() > target - bytes.len() {
+            return Err(ProbeFailure::Rejected);
+        }
         bytes.extend(chunk.iter().take(target - bytes.len()));
     }
-    (bytes.len() >= 4).then_some((bytes, total))
+    if total.is_some() && bytes.len() != target {
+        return Err(ProbeFailure::Temporary);
+    }
+    if bytes.len() < 4 {
+        return Err(ProbeFailure::Rejected);
+    }
+    if check_end
+        && response
+            .chunk()
+            .await
+            .map_err(|_| ProbeFailure::Temporary)?
+            .is_some()
+    {
+        return Err(ProbeFailure::Rejected);
+    }
+    Ok((bytes, total))
 }
 
 fn resolve_filename(named: Option<String>, fallback_base: &str, index: usize, ext: &str) -> String {
@@ -223,39 +311,125 @@ pub(super) async fn confirm(
     name: &str,
     peer: &str,
     index: usize,
-) -> Option<Attachment> {
-    let response = client
-        .get(item.url.clone())
-        .header(header::USER_AGENT, USER_AGENT)
-        .header(header::REFERER, REFERER)
-        .header(header::RANGE, "bytes=0-31")
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .ok()?;
-    if !media(response.url()) {
-        return None;
-    }
-    let mime = normalized(
-        response
-            .headers()
-            .get(header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?,
+) -> Result<Attachment, ProbeFailure> {
+    let verified = probe_prefix(
+        client,
+        &item.url,
+        ProbeKind::Attachment(item.kind),
+        item.name.as_deref(),
+        media,
     )
-    .to_ascii_lowercase();
-    if !download_mime(&mime) {
-        return None;
-    }
-    let preferred_name = item.name.or_else(|| header_filename(&response));
-    let (bytes, size) = read_prefix(response).await?;
-    let ext = real_extension(item.kind, &mime, &bytes, preferred_name.as_deref())?;
-    let filename = resolve_filename(preferred_name, name, index, ext);
-    Some(Attachment {
+    .await?;
+    let filename = resolve_filename(verified.preferred_name, name, index, verified.extension);
+    Ok(Attachment {
         url: item.url.to_string(),
         kind: item.kind,
         filename,
-        bytes: size,
+        bytes: verified.size,
         identity: (peer.to_ascii_lowercase(), item.message),
+    })
+}
+
+pub(super) async fn public_video(
+    client: &Client,
+    url: &Url,
+    allowed_origin: fn(&Url) -> bool,
+) -> Result<(Option<u64>, &'static str), ProbeFailure> {
+    let verified = probe_prefix(client, url, ProbeKind::PublicVideo, None, allowed_origin).await?;
+    Ok((verified.size, verified.extension))
+}
+
+async fn probe_prefix(
+    client: &Client,
+    url: &Url,
+    kind: ProbeKind,
+    named: Option<&str>,
+    allowed_origin: fn(&Url) -> bool,
+) -> Result<VerifiedPrefix, ProbeFailure> {
+    if !allowed_origin(url) {
+        return Err(ProbeFailure::Rejected);
+    }
+    let attempt = || probe_once(client, url, kind, named, allowed_origin);
+    match attempt().await {
+        Err(ProbeFailure::Temporary) => {
+            tokio::time::sleep(RETRY_DELAY).await;
+            attempt().await
+        }
+        result => result,
+    }
+}
+
+async fn probe_once(
+    client: &Client,
+    url: &Url,
+    kind: ProbeKind,
+    named: Option<&str>,
+    allowed_origin: fn(&Url) -> bool,
+) -> Result<VerifiedPrefix, ProbeFailure> {
+    let response = client
+        .get(url.clone())
+        .header(header::USER_AGENT, USER_AGENT)
+        .header(header::REFERER, REFERER)
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::RANGE, "bytes=0-31")
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_timeout() || error.is_connect() || error.is_body() {
+                ProbeFailure::Temporary
+            } else {
+                ProbeFailure::Rejected
+            }
+        })?;
+    if !allowed_origin(response.url()) {
+        return Err(ProbeFailure::Rejected);
+    }
+    check_status(&response)?;
+    let mime = normalized(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(ProbeFailure::Rejected)?,
+    )
+    .to_ascii_lowercase();
+    if !kind.accepts_mime(&mime) {
+        return Err(ProbeFailure::Rejected);
+    }
+    let preferred_name = named
+        .map(str::to_owned)
+        .or_else(|| header_filename(&response));
+    let (bytes, size) = read_prefix(response).await?;
+    let extension = kind
+        .extension(&mime, &bytes, preferred_name.as_deref())
+        .ok_or(ProbeFailure::Rejected)?;
+    Ok(VerifiedPrefix {
+        extension,
+        preferred_name,
+        size,
+    })
+}
+
+fn check_status(response: &Response) -> Result<(), ProbeFailure> {
+    if matches!(
+        response.status(),
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT
+    ) {
+        return Ok(());
+    }
+    Err(match response.status() {
+        StatusCode::TOO_MANY_REQUESTS => ProbeFailure::RetryLater,
+        StatusCode::REQUEST_TIMEOUT
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => {
+            if response.headers().contains_key(header::RETRY_AFTER) {
+                ProbeFailure::RetryLater
+            } else {
+                ProbeFailure::Temporary
+            }
+        }
+        _ => ProbeFailure::Rejected,
     })
 }

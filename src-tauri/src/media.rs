@@ -154,12 +154,21 @@ fn determine_media_type(url: &str) -> MediaType {
 /// 图片项填充 `image_url` 字段；视频/音频项的 `image_url` 始终为 `None`。
 /// 提取为纯函数便于单元测试，不依赖网络或子进程。
 fn parse_formats(value: &Value) -> Vec<MediaFormat> {
+    let official_x = value["extractor_key"] == crate::media_platforms::TWITTER_SYNDICATION_EXTRACTOR;
     value
         .get("formats")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(parse_single_format)
+        .filter_map(|item| {
+            let mut format = parse_single_format(item)?;
+            // X declares video/mp4 for animated GIFs even without dimensions.
+            // Use that evidence in both fallback selection and the final format list.
+            if official_x && item["ext"] == "mp4" && item["vcodec"].is_null() {
+                format.has_video = true;
+            }
+            Some(format)
+        })
         .collect()
 }
 

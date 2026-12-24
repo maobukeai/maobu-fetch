@@ -23,23 +23,29 @@ final class ComposerAndTagsBridgeChecks {
     static void run(Instrumentation test, LoopbackMedia http, Bundle report) throws Exception {
         Context context = test.getTargetContext();
         check(context.getPackageName().endsWith(".debug"), "该测试只能在调试应用中运行");
+        Timeline timeline = new Timeline(test, report);
+        timeline.mark("runtime_start");
         TransferRuntime.init(context);
+        timeline.mark("runtime_ready");
         String leaf = "composer-bridge-" + UUID.randomUUID() + ".bin";
         String tagName = "Bridge fixture " + UUID.randomUUID().toString().substring(0, 8);
         http.serve("/" + leaf, "Maobu Composer bridge fixture\n".getBytes(StandardCharsets.UTF_8));
         MainActivity activity = (MainActivity) test.startActivitySync(new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        timeline.mark("activity_started");
         try {
             WebView web = activity.primaryWebView();
             check(web != null, "此测试需要实际 Android WebView");
             BridgeUi ui = new BridgeUi(test, web);
-            submitComposer(ui, http.url("/" + leaf), leaf);
+            submitComposer(ui, http.url("/" + leaf), leaf, timeline);
             JSONObject task = find((JSONArray) call("tasks_list"), "file_name", leaf);
             check(task != null, "普通链接通过下载弹窗提交后，应实际创建任务");
             verifyTags(ui, task.getString("id"), tagName);
+            timeline.mark("tags_verified");
             report.putString("result", "Real Android Composer created an HTTP task and the WebView bridge created and attached its tag");
         } finally {
             try {
+                timeline.mark("cleanup_started");
                 JSONObject task = find((JSONArray) call("tasks_list"), "file_name", leaf);
                 if (task != null) call("task_remove", "id", task.getString("id"), "deleteFiles", true);
                 JSONObject tag = find((JSONArray) call("tags_list"), "name", tagName);
@@ -47,24 +53,29 @@ final class ComposerAndTagsBridgeChecks {
             } finally {
                 test.runOnMainSync(activity::finish);
                 test.waitForIdleSync();
+                timeline.mark("cleanup_finished");
             }
         }
     }
 
-    private static void submitComposer(BridgeUi ui, String url, String leaf) throws Exception {
+    private static void submitComposer(BridgeUi ui, String url, String leaf, Timeline timeline) throws Exception {
         String composerButton = "document.querySelector('button[aria-label=\"新建下载\"]')";
         ui.await("!!(" + composerButton + ") && typeof window.maobuReply === 'function'", "新建下载入口未出现");
+        timeline.mark("composer_button_ready");
         ui.eval(composerButton + ".click()");
         ui.await("!!document.querySelector('textarea')", "下载弹窗未显示链接输入框");
+        timeline.mark("composer_open");
         ui.eval("(function() { var input = document.querySelector('textarea');"
                 + " Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, "
                 + JSONObject.quote(url) + "); input.dispatchEvent(new Event('input', {bubbles: true})); })()");
         String submit = "Array.prototype.find.call(document.querySelectorAll('button'), function(button) {"
                 + " return !button.disabled && button.textContent.trim() === '开始下载'; })";
         ui.await("!!(" + submit + ")", "合法 HTTP 链接未启用开始下载按钮");
+        timeline.mark("composer_submit_ready");
         ui.eval("(" + submit + ").click()");
         ui.await("!document.querySelector('textarea') && document.body.innerText.includes(" + JSONObject.quote(leaf) + ")",
                 "通过原生桥提交普通 HTTP 任务失败");
+        timeline.mark("task_visible");
     }
 
     private static void verifyTags(BridgeUi ui, String taskId, String tagName) throws Exception {
@@ -86,6 +97,26 @@ final class ComposerAndTagsBridgeChecks {
             if (entry != null && expected.equals(entry.optString(key))) return entry;
         }
         return null;
+    }
+
+    private static final class Timeline {
+        private final Instrumentation test;
+        private final Bundle report;
+        private final long started = SystemClock.elapsedRealtime();
+
+        Timeline(Instrumentation test, Bundle report) {
+            this.test = test;
+            this.report = report;
+        }
+
+        void mark(String stage) {
+            long elapsed = SystemClock.elapsedRealtime() - started;
+            report.putLong(stage + "_ms", elapsed);
+            Bundle current = new Bundle();
+            current.putString("composer_stage", stage);
+            current.putLong("elapsed_ms", elapsed);
+            test.sendStatus(1, current);
+        }
     }
 
     private static final class BridgeUi {

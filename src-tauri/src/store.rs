@@ -18,6 +18,7 @@ mod media_live;
 pub(crate) mod mobile_queue;
 pub(crate) mod platform_compatibility;
 mod dispatch_queue;
+pub(crate) use dispatch_queue::TrayTaskRow;
 #[cfg(test)]
 mod settings_compatibility;
 mod task_name;
@@ -86,7 +87,11 @@ impl Store {
         // 此处仅插入内置 6 条默认记录（INSERT OR IGNORE 不覆盖用户改动）。
         platform_compatibility::migrate_and_seed(&migration)?;
         error_redaction::redact_persisted_errors(&migration)?;
+        let pruned_segments = prune_bloated_terminal_segments(&migration)?;
         migration.commit().map_err(|e| e.to_string())?;
+        if pruned_segments > 0 {
+            let _ = connection.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+        }
         let store = Self {
             connection: Mutex::new(connection),
             data_dir,
@@ -2100,6 +2105,22 @@ INSERT INTO tasks(id,url,file_name,destination,total_bytes,downloaded_bytes,spee
 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,?42)
 ON CONFLICT(id) DO UPDATE SET url=excluded.url,file_name=excluded.file_name,destination=excluded.destination,total_bytes=excluded.total_bytes,downloaded_bytes=excluded.downloaded_bytes,speed=excluded.speed,eta_seconds=excluded.eta_seconds,status=excluded.status,error=excluded.error,completed_at=excluded.completed_at,scheduled_at=excluded.scheduled_at,category=excluded.category,queue_position=excluded.queue_position,priority=excluded.priority,retry_count=excluded.retry_count,max_retries=excluded.max_retries,checksum_sha256=excluded.checksum_sha256,expected_checksum=excluded.expected_checksum,source=excluded.source,etag=excluded.etag,last_modified=excluded.last_modified,final_url=excluded.final_url,response_status=excluded.response_status,content_type=excluded.content_type,accepts_ranges=excluded.accepts_ranges,headers_json=excluded.headers_json,media_json=excluded.media_json,per_task_speed_limit=excluded.per_task_speed_limit,collision_policy=excluded.collision_policy,connection_count=excluded.connection_count,segments_json=excluded.segments_json,completion_action=excluded.completion_action,retry_policy_override=excluded.retry_policy_override,proxy_override=excluded.proxy_override,proxy_auth_json=excluded.proxy_auth_json,task_kind=excluded.task_kind,bt_meta_json=excluded.bt_meta_json,cloud_refresh_json=excluded.cloud_refresh_json,method=excluded.method,body=excluded.body
 "#;
+
+/// 增量清理已完成/已取消历史任务中体积异常膨胀的 `segments_json`（> 16 KiB）。
+///
+/// 正常 1~32 并发 HTTP 任务的分片 JSON 仅约 100 B ~ 3.5 KiB，不受影响；
+/// 历史局域网分桶等任务若残留数万条分片，清空可避免启动与刷新时反复反序列化与前端内存暴涨。
+/// 严禁触碰 `paused`/`interrupted`/`downloading`/`failed` 等可能续传的任务。
+fn prune_bloated_terminal_segments(connection: &Connection) -> Result<usize, String> {
+    connection
+        .execute(
+            "UPDATE tasks SET segments_json = '[]'
+             WHERE status IN ('completed', 'cancelled')
+               AND length(segments_json) > 16384",
+            [],
+        )
+        .map_err(|e| format!("清理历史冗余分片数据失败：{e}"))
+}
 
 fn ensure_task_column(connection: &Connection, name: &str, definition: &str) -> Result<(), String> {
     let mut statement = connection

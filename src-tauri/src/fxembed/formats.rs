@@ -29,9 +29,10 @@ fn dimension(n: u64) -> Option<u64> {
 }
 
 fn declared_size(data: &Value) -> Option<(u64, u64)> {
+    let source = data.get("size").filter(|v| v.is_object()).unwrap_or(data);
     Some((
-        dimension(data["width"].as_u64()?)?,
-        dimension(data["height"].as_u64()?)?,
+        dimension(source["width"].as_u64()?)?,
+        dimension(source["height"].as_u64()?)?,
     ))
 }
 
@@ -86,6 +87,20 @@ fn photo(item: &Value, group: usize) -> Option<MediaFormat> {
     Some(f)
 }
 
+fn item_numeric_id(item: &Value) -> Option<String> {
+    if let Some(raw) = item["id"]
+        .as_str()
+        .or_else(|| item["id_str"].as_str())
+    {
+        let trimmed = raw.trim();
+        let tail = trimmed.rsplit_once('_').map(|(_, id)| id).unwrap_or(trimmed);
+        if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(tail.to_owned());
+        }
+    }
+    item["id"].as_u64().map(|n| n.to_string())
+}
+
 fn video_url(raw: &str, item: &Value) -> Option<Url> {
     let url = cdn(raw, "video.twimg.com")?;
     let mut path = url.path_segments()?;
@@ -94,7 +109,7 @@ fn video_url(raw: &str, item: &Value) -> Option<Url> {
             let key = path.next()?;
             if !key.bytes().all(|b| b.is_ascii_digit())
                 || key.is_empty()
-                || item["id"].as_str()? != key
+                || item_numeric_id(item).as_deref() != Some(key)
             {
                 return None;
             }
@@ -151,7 +166,7 @@ fn video(variant: &Value, item: &Value, group: usize) -> Option<MediaFormat> {
 pub(super) fn for_item(item: &Value, group: usize) -> Result<Vec<MediaFormat>, String> {
     check_drm(item)?;
     match item["type"].as_str() {
-        Some("photo") => return Ok(photo(item, group).into_iter().collect()),
+        Some("photo" | "image") => return Ok(photo(item, group).into_iter().collect()),
         Some("video" | "gif" | "animated_gif") => {}
         _ => return Ok(vec![]),
     }

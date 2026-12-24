@@ -77,7 +77,9 @@ pub(super) async fn execute_selfcheck(store: &Store) -> Result<SelfcheckReport, 
         task.speed = 0;
         task.eta_seconds = None;
         task.active_connections = 0;
-        if let Err(error) = reconcile_http_bytes(&mut task, store).await {
+        if task.source == telegram_import::MTPROTO_SOURCE {
+            task.error = Some(telegram_import::MTPROTO_RESUME_REQUIRED.into());
+        } else if let Err(error) = reconcile_http_bytes(&mut task, store).await {
             task.status = TaskStatus::Failed;
             task.error = Some(format!(
                 "启动恢复检查失败，原分片已全部保留，请检查保存位置或明确重新下载：{error}"

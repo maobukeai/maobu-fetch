@@ -14,6 +14,7 @@ import java.net.URI;
 import java.net.URL;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -96,30 +97,41 @@ public final class XDirect implements PlatformMedia.Cancel {
         return new URL("https://api.fxtwitter.com/status/"+id(page));
     }
 
-    private PlatformMedia.Result readFxEmbed(URI official) throws IOException,org.json.JSONException {
-        IOException lastError = null;
-        for (int attempt = 0; attempt < 2 && !closed; attempt++) {
-            HttpURLConnection http = open(fxEndpoint(official));
-            try {
-                http.setRequestProperty("User-Agent", "MaobuFetch/Android");
-                http.setRequestProperty("Accept", "application/json");
-                int code = http.getResponseCode();
-                if (code == 200) {
-                    try (InputStream in = http.getInputStream()) {
-                        return FxEmbedPost.parse(new JSONObject(MediaResolver.text(in, 2 * 1024 * 1024)), id(official), official.toString());
-                    }
-                }
-                lastError = new IOException(FxEmbedPost.status(code));
-                if (code != 429 && code < 500) throw lastError;
-            } catch (IOException error) {
-                lastError = error;
-            } finally {
-                http.disconnect();
-                connection = null;
+    static URL vxEndpoint(URI official) throws IOException {
+        URI page=canonical(official);
+        if(page==null) throw new IOException("X 原帖链接无效");
+        return new URL("https://api.vxtwitter.com/Twitter/status/"+id(page));
+    }
+
+    static String syndicationToken(String statusId) {
+        try {
+            double num=Double.parseDouble(statusId);
+            if(!Double.isFinite(num) || num<=0d) return "5";
+            double scaled=(num/1e15d)*Math.PI;
+            long intPart=(long)Math.floor(scaled);
+            double frac=scaled-intPart;
+            StringBuilder raw=new StringBuilder(Long.toString(intPart,36));
+            for(int i=0;i<10 && frac>1e-12d;i++) {
+                frac*=36d;
+                int d=Math.min(35,(int)Math.floor(frac));
+                raw.append(Character.forDigit(d,36));
+                frac-=d;
             }
-            if (attempt == 0 && !closed) sleepQuietly(400);
+            String cleaned=raw.toString().replace("0","");
+            return cleaned.isEmpty()?"5":cleaned;
+        } catch(NumberFormatException ignored) {
+            return "5";
         }
-        throw lastError != null ? lastError : new IOException("FxEmbed 暂时无法读取这条帖子，请重试或打开 X 原帖");
+    }
+
+    private PlatformMedia.Result readFxEmbed(URI official) throws IOException,org.json.JSONException {
+        String json = readPublicJson(fxEndpoint(official), "MaobuFetch/Android", FxEmbedPost::status);
+        return FxEmbedPost.parse(new JSONObject(json), id(official), official.toString());
+    }
+
+    private PlatformMedia.Result readVxTwitter(URI official) throws IOException,org.json.JSONException {
+        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status);
+        return VxTwitterPost.parse(new JSONObject(json), id(official), official.toString());
     }
 
     public static PlatformMedia.Cancel resolve(Activity activity,String page,String episodeId,PlatformMedia.Callback cb) {
@@ -164,17 +176,32 @@ public final class XDirect implements PlatformMedia.Cancel {
             PlatformMedia.Result result=readFxEmbed(target);
             main.post(()->success(result));
             return;
-        } catch(FxEmbedPost.Drm drm) {
+        } catch(XMediaAccess.Drm drm) {
             send(()->cb.failure(drm.getMessage()));return;
         } catch(IOException | IllegalArgumentException | org.json.JSONException unavailable) {
             // A missing or unavailable embed may still be visible directly on X.
             if(closed) return;
         }
+        boolean officialRequiresAccount = false;
         try {
             JSONObject tweet=new JSONObject(publicJson(statusId));
+            if(TweetMedia.requiresAccount(tweet)) officialRequiresAccount = true;
             PlatformMedia.Result result=TweetMedia.publicPost(tweet,statusId,target.toString());
             if(!result.formats.isEmpty()) { main.post(()->success(result.asAnonymous()));return; }
+        } catch(XMediaAccess.Drm drm) {
+            send(()->cb.failure(drm.getMessage()));return;
         } catch(Exception unavailable) { /* The authenticated official page is an independent source. */ }
+        if(!officialRequiresAccount && !closed) {
+            try {
+                PlatformMedia.Result result=readVxTwitter(target);
+                main.post(()->success(result));
+                return;
+            } catch(XMediaAccess.Drm drm) {
+                send(()->cb.failure(drm.getMessage()));return;
+            } catch(IOException | IllegalArgumentException | org.json.JSONException unavailable) {
+                if(closed) return;
+            }
+        }
         main.post(()->{
             if (!available()) return;
             session=new XPostView(activity,target,false,new XPostView.Listener() {
@@ -189,23 +216,33 @@ public final class XDirect implements PlatformMedia.Cancel {
     private URI shortLink(URI url) throws IOException {
         URI current=URI.create("https://t.co"+url.getRawPath());
         for(int i=0;i<4 && !closed;i++) {
-            HttpURLConnection http=open(current.toURL());
-            try {
-                int status=http.getResponseCode();
-                String location=null;
-                if(status>=300 && status<400) location=http.getHeaderField("Location");
-                else if(status==200 && http.getContentType()!=null && http.getContentType().toLowerCase(java.util.Locale.ROOT).startsWith("text/html")) {
-                    // t.co also serves a plain meta refresh to mobile browsers.
-                    try(InputStream in=http.getInputStream()) { location=shortRefresh(MediaResolver.text(in,32768)); }
-                }
-                if(location==null) return null;
-                URI next=current.resolve(location);
-                URI target=canonical(next);
-                if(target==null) target=canonicalSpace(next);
-                if(target!=null) return target;
-                if(!"https".equalsIgnoreCase(next.getScheme()) || !"t.co".equalsIgnoreCase(next.getHost()) || next.getUserInfo()!=null || next.getPort()!=-1) return null;
-                current=next;
-            } finally { http.disconnect();connection=null; }
+            String location=null;
+            IOException hopError=null;
+            for(int attempt=0;attempt<2 && !closed;attempt++) {
+                HttpURLConnection http=open(current.toURL());
+                try {
+                    int status=http.getResponseCode();
+                    if(status>=300 && status<400) location=http.getHeaderField("Location");
+                    else if(status==200 && http.getContentType()!=null && http.getContentType().toLowerCase(java.util.Locale.ROOT).startsWith("text/html")) {
+                        // t.co also serves a plain meta refresh to mobile browsers.
+                        try(InputStream in=http.getInputStream()) { location=shortRefresh(MediaResolver.text(in,32768)); }
+                    }
+                    hopError=null;
+                    break;
+                } catch(IOException networkError) {
+                    hopError=networkError;
+                    if(attempt==0 && !closed) sleepQuietly(400);
+                } finally { http.disconnect();connection=null; }
+            }
+            if(hopError!=null) throw hopError;
+            if(location==null) return null;
+            URI next=current.resolve(location);
+            URI target=canonical(next);
+            if(target==null) target=canonicalSpace(next);
+            if(target!=null) return target;
+            if(!("https".equalsIgnoreCase(next.getScheme()) || "http".equalsIgnoreCase(next.getScheme()))
+                    || !"t.co".equalsIgnoreCase(next.getHost()) || next.getUserInfo()!=null || next.getPort()!=-1) return null;
+            current="http".equalsIgnoreCase(next.getScheme()) ? URI.create("https://t.co"+next.getRawPath()) : next;
         }
         return null;
     }
@@ -216,7 +253,13 @@ public final class XDirect implements PlatformMedia.Cancel {
             String tag=tags.group();
             if(!REFRESH.matcher(tag).find()) continue;
             Matcher target=TARGET.matcher(tag);
-            if(target.find()) return target.group(1).trim().replace("&amp;","&");
+            if(target.find()) {
+                String raw=target.group(1).trim().replace("&amp;","&");
+                if(raw.length()>=2 && ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")))) {
+                    raw=raw.substring(1,raw.length()-1).trim();
+                }
+                return raw;
+            }
         }
         return null;
     }
@@ -225,35 +268,52 @@ public final class XDirect implements PlatformMedia.Cancel {
         HttpURLConnection http=connections.open(url);
         connection=http;
         if(closed) { http.disconnect();throw new IOException("已取消"); }
-        http.setConnectTimeout(12000);http.setReadTimeout(15000);
+        http.setConnectTimeout(8000);http.setReadTimeout(10000);
         http.setInstanceFollowRedirects(false);http.setUseCaches(false);
         http.setRequestProperty("User-Agent",userAgent);
         return http;
     }
 
     private String publicJson(String statusId) throws IOException {
-        IOException lastError = null;
+        URL endpoint = new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + statusId
+                + "&lang=en&token=" + syndicationToken(statusId));
+        return readPublicJson(endpoint, userAgent, code -> "X 公开接口返回 HTTP " + code);
+    }
+
+    private String readPublicJson(URL endpoint, String agent, IntFunction<String> statusMessage) throws IOException {
+        IOException lastError = new IOException("已取消 X 帖子解析");
         for (int attempt = 0; attempt < 2 && !closed; attempt++) {
-            HttpURLConnection http = open(new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + statusId + "&token=5"));
+            HttpURLConnection http = null;
+            int code = 0;
+            String retryAfter = null;
             try {
+                http = open(endpoint);
+                http.setRequestProperty("User-Agent", agent);
                 http.setRequestProperty("Accept", "application/json");
-                int code = http.getResponseCode();
+                code = http.getResponseCode();
                 if (code == 200) {
                     try (InputStream in = http.getInputStream()) {
                         return MediaResolver.text(in, 2 * 1024 * 1024);
                     }
                 }
-                lastError = new IOException("未取得公开帖子");
-                if (code != 429 && code < 500) throw lastError;
+                lastError = new IOException(statusMessage.apply(code));
+                if (code == 429 || code == 503) {
+                    retryAfter = http.getHeaderField("Retry-After");
+                }
             } catch (IOException error) {
                 lastError = error;
             } finally {
-                http.disconnect();
+                if (http != null) http.disconnect();
                 connection = null;
             }
+            // Give the next source a chance without sending another request to a
+            // service that has explicitly asked us to wait.
+            if (retryAfter != null && !retryAfter.trim().isEmpty()) throw lastError;
+            // A network interruption (including an incomplete 200) can be retried once.
+            if (code >= 300 && code < 500 && code != 429) throw lastError;
             if (attempt == 0 && !closed) sleepQuietly(400);
         }
-        throw lastError != null ? lastError : new IOException("未取得公开帖子");
+        throw lastError;
     }
 
     private static void sleepQuietly(long millis) {

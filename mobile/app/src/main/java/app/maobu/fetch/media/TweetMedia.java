@@ -6,7 +6,6 @@ import org.json.JSONObject;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -14,6 +13,7 @@ import java.util.regex.Pattern;
 
 final class TweetMedia {
     private static final Pattern SIZE = Pattern.compile("/([1-9][0-9]{1,4})x([1-9][0-9]{1,4})/");
+    private static final int MEDIA_LIMIT = 16;
 
     static List<MediaChoice> parse(String body, String statusId) throws JSONException {
         List<MediaChoice> choices = new ArrayList<>();
@@ -25,58 +25,72 @@ final class TweetMedia {
     static PlatformMedia.Result publicPost(JSONObject tweet, String id, String page) {
         List<PlatformMedia.Format> formats = new ArrayList<>();
         String title = "X 帖子 " + id;
-        if (id.equals(tweet.optString("id_str")) && !requiresAccount(tweet)) {
+        if (id.equals(tweet.optString("id_str"))) {
+            XMediaAccess.requireNoDrm(tweet);
             title = title(tweet.optString("text"), id);
-            JSONArray media = tweet.optJSONArray("mediaDetails");
-            if (media != null) for (int i=0; i<media.length(); i++) item(formats, media.optJSONObject(i), title, i+1);
-            if (formats.isEmpty()) {
-                JSONObject card = tweet.optJSONObject("card");
-                JSONObject values = card == null ? null : card.optJSONObject("binding_values");
-                JSONObject unified = values == null ? null : values.optJSONObject("unified_card");
-                if (unified != null) {
-                    try {
-                        JSONObject entities = new JSONObject(unified.optString("string_value")).optJSONObject("media_entities");
-                        if (entities != null) {
-                            Iterator<String> keys = entities.keys();
-                            int index=0;
-                            while (keys.hasNext()) item(formats, entities.optJSONObject(keys.next()), title, ++index);
-                        }
-                    } catch (JSONException ignored) { /* An unrecognized card can still be read on the official post. */ }
-                }
-                if (formats.isEmpty()) {
-                    JSONObject video=tweet.optJSONObject("video");
-                    if(video!=null && !unavailable(video)) variants(formats,video.optJSONArray("variants"),title,1);
-                }
-                if (formats.isEmpty()) {
-                    JSONArray photos = tweet.optJSONArray("photos");
-                    if (photos != null) for (int i=0; i<photos.length(); i++) {
-                        JSONObject photo = photos.optJSONObject(i);
-                        if (photo != null) addPhoto(formats, photo.optString("url"), title, i+1);
-                    }
+            if (!requiresAccount(tweet)) {
+                try {
+                    appendPublicMedia(formats, tweet, title);
+                } catch (XMediaAccess.NeedsAccount restricted) {
+                    formats.clear();
                 }
             }
         }
         return new PlatformMedia.Result(page,title,formats,Collections.emptyList());
     }
 
+    private static void appendPublicMedia(List<PlatformMedia.Format> formats, JSONObject tweet, String title) {
+        JSONArray media = tweet.optJSONArray("mediaDetails");
+        if (media != null) for (int i = 0; i < Math.min(media.length(), MEDIA_LIMIT); i++)
+            item(formats, media.optJSONObject(i), title, i + 1);
+        if (formats.isEmpty()) appendCard(formats, tweet.optJSONObject("card"), title);
+        JSONObject video = tweet.optJSONObject("video");
+        if (formats.isEmpty() && video != null) {
+            XMediaAccess.requirePublicMedia(video);
+            variants(formats, video.optJSONArray("variants"), title, 1);
+        }
+        JSONArray photos = tweet.optJSONArray("photos");
+        if (formats.isEmpty() && photos != null) for (int i = 0; i < Math.min(photos.length(), MEDIA_LIMIT); i++) {
+            JSONObject photo = photos.optJSONObject(i);
+            if (photo == null) continue;
+            XMediaAccess.requirePublicMedia(photo);
+            addPhoto(formats, photo.optString("url"), title, i + 1);
+        }
+    }
+
+    private static void appendCard(List<PlatformMedia.Format> formats, JSONObject card, String title) {
+        JSONObject values = card == null ? null : card.optJSONObject("binding_values");
+        JSONObject unified = values == null ? null : values.optJSONObject("unified_card");
+        if (unified == null) return;
+        JSONObject data;
+        try {
+            data = new JSONObject(unified.optString("string_value"));
+        } catch (JSONException unrecognizedCard) {
+            return;
+        }
+        XMediaAccess.requireNoDrm(data);
+        JSONArray components = data.optJSONArray("components");
+        JSONObject objects = data.optJSONObject("component_objects");
+        JSONObject entities = data.optJSONObject("media_entities");
+        if (components == null || objects == null || entities == null) return;
+        int group = 0;
+        for (int i = 0; i < Math.min(components.length(), MEDIA_LIMIT); i++) {
+            JSONObject component = objects.optJSONObject(components.optString(i));
+            if (component == null || !"media".equals(component.optString("type"))) continue;
+            JSONObject reference = component.optJSONObject("data");
+            if (reference == null) continue;
+            JSONObject entry = entities.optJSONObject(reference.optString("id"));
+            if (entry != null) item(formats, entry, title, ++group);
+        }
+    }
+
     static boolean requiresAccount(JSONObject tweet) {
         JSONArray regions=tweet.optJSONArray("withheld_in_countries");
         JSONObject user=tweet.optJSONObject("user");
-        if (tweet.optBoolean("possibly_sensitive") || tweet.optBoolean("isProtected")
+        return tweet.optBoolean("possibly_sensitive") || tweet.optBoolean("isProtected")
                 || user!=null && user.optBoolean("protected")
-                || tweet.has("tombstone") || regions!=null && regions.length()>0
-                || tweet.optString("__typename").matches("(?i).*Tombstone.*|.*Unavailable.*")) return true;
-        JSONArray media = tweet.optJSONArray("mediaDetails");
-        if (media != null) for (int i=0; i<media.length(); i++) {
-            JSONObject m = media.optJSONObject(i);
-            if (m == null) continue;
-            JSONObject warning=m.optJSONObject("sensitive_media_warning");
-            if (warning != null) {
-                Iterator<String> keys=warning.keys();
-                while (keys.hasNext()) if (warning.optBoolean(keys.next())) return true;
-            }
-        }
-        return false;
+                || !tweet.isNull("tombstone") || regions!=null && regions.length()>0
+                || tweet.optString("__typename").matches("(?i).*Tombstone.*|.*Unavailable.*");
     }
 
     static PlatformMedia.Result visiblePost(JSONObject data, String id, String page) {
@@ -103,25 +117,23 @@ final class TweetMedia {
     }
 
     private static void item(List<PlatformMedia.Format> formats, JSONObject item, String title, int index) {
-        if (item == null || unavailable(item)) return;
+        if (item == null) return;
+        XMediaAccess.requirePublicMedia(item);
         if ("photo".equals(item.optString("type"))) {
             addPhoto(formats,item.optString("media_url_https"),title,index); return;
         }
         JSONObject video=item.optJSONObject("video_info");
-        if(video!=null) variants(formats,video.optJSONArray("variants"),title,index);
-    }
-
-    private static boolean unavailable(JSONObject entry) {
-        JSONObject availability=entry.optJSONObject("mediaAvailability");
-        if(availability==null) return false;
-        String state=availability.optString("status","");
-        return !state.isEmpty() && !state.equalsIgnoreCase("available");
+        if (video != null) {
+            XMediaAccess.requirePublicMedia(video);
+            variants(formats, video.optJSONArray("variants"), title, index);
+        }
     }
 
     private static void variants(List<PlatformMedia.Format> formats,JSONArray variants,String title,int index) {
         if (variants!=null) for(int i=0;i<variants.length();i++) {
             JSONObject v=variants.optJSONObject(i);
             if(v==null) continue;
+            XMediaAccess.requirePublicMedia(v);
             String mime=v.optString("content_type",v.optString("type")).toLowerCase(Locale.ROOT);
             if(mime.equals("video/mp4") || mime.contains("mpegurl"))
                 addVideo(formats,v.optString("url",v.optString("src")),title,index,v.optLong("bitrate",0),mime.contains("mpegurl")?"hls":"http");

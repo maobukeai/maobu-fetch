@@ -375,52 +375,21 @@ pub(crate) async fn inspect(client: &Client, input: &str) -> Result<Option<Value
         widget::Video::NoVideo => return Err(NO_VIDEO.into()),
         widget::Video::Unavailable => return Err(ACCESS.into()),
     };
-    let (url, size, ext) = verify_video(client, candidate).await?;
+    let (size, ext) = verify::public_video(client, &candidate, media)
+        .await
+        .map_err(|err| match err {
+            verify::ProbeFailure::Temporary => NETWORK.to_owned(),
+            verify::ProbeFailure::RetryLater => RATE_LIMIT.to_owned(),
+            verify::ProbeFailure::Rejected => NO_VIDEO.to_owned(),
+        })?;
     Ok(Some(json!({
         "title": format!("Telegram {}-{}", post.username, post.id),
         "webpage_url": permalink,
         "extractor": "TelegramPublic",
         "extractor_key": "TelegramPublic",
-        "formats": [{"format_id":"telegram-original", "url":url.as_str(), "ext":ext,
+        "formats": [{"format_id":"telegram-original", "url":candidate.as_str(), "ext":ext,
             "protocol":"https", "filesize":size, "format_note": if ext == "mp4" { "公开 MP4" } else { "公开视频" },
             "vcodec":"unknown", "acodec":"unknown",
             "http_headers":{"Referer":REFERER, "User-Agent":USER_AGENT}}]
     })))
-}
-
-async fn verify_video(
-    client: &Client,
-    url: Url,
-) -> Result<(Url, Option<u64>, &'static str), String> {
-    let response = client
-        .get(url.clone())
-        .header(header::USER_AGENT, USER_AGENT)
-        .header(header::REFERER, REFERER)
-        .header(header::RANGE, "bytes=0-31")
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|_| NETWORK.to_owned())?;
-    if response.status().as_u16() == 429 {
-        return Err(RATE_LIMIT.into());
-    }
-    let mime = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    if !media(response.url()) || !video_mime(&mime) {
-        return Err(NO_VIDEO.into());
-    }
-    if let Some((bytes, total)) = public_post_http::prefix(response, None).await {
-        if bytes.get(4..8) == Some(b"ftyp") {
-            return Ok((url, total, "mp4"));
-        }
-        if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-            let ext = if mime == "video/x-matroska" { "mkv" } else { "webm" };
-            return Ok((url, total, ext));
-        }
-    }
-    Err(NO_VIDEO.into())
 }

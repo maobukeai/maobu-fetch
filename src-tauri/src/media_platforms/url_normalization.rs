@@ -1,3 +1,5 @@
+use super::valid_twitter_status_id;
+
 const TWITTER_MIRROR_DOMAINS: &[&str] = &[
     "fxtwitter.com",
     "vxtwitter.com",
@@ -28,12 +30,6 @@ fn is_valid_twitter_user(user: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-fn is_valid_twitter_status_id(id: &str) -> bool {
-    (1..=20).contains(&id.len())
-        && !id.starts_with('0')
-        && id.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 /// 将 Twitter/X 第三方预览镜像链接归一化为标准 `https://x.com/<user>/status/<id>`。
 pub fn normalize_twitter_mirror_url(input: &str) -> String {
     let Ok(url) = url::Url::parse(input.trim()) else {
@@ -57,17 +53,17 @@ pub fn normalize_twitter_mirror_url(input: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect();
     let extracted = match parts.as_slice() {
-        ["i", "web", "status" | "statuses", id] if is_valid_twitter_status_id(id) => {
+        ["i", "web", "status" | "statuses", id] if valid_twitter_status_id(id) => {
             Some(("i", *id))
         }
         [user, "status" | "statuses", id]
-            if is_valid_twitter_user(user) && is_valid_twitter_status_id(id) =>
+            if is_valid_twitter_user(user) && valid_twitter_status_id(id) =>
         {
             Some((*user, *id))
         }
         [user, "status" | "statuses", id, "photo" | "video", idx]
             if is_valid_twitter_user(user)
-                && is_valid_twitter_status_id(id)
+                && valid_twitter_status_id(id)
                 && !idx.is_empty()
                 && idx.bytes().all(|byte| byte.is_ascii_digit()) =>
         {
@@ -75,7 +71,7 @@ pub fn normalize_twitter_mirror_url(input: &str) -> String {
         }
         [user, "status" | "statuses", id, lang]
             if is_valid_twitter_user(user)
-                && is_valid_twitter_status_id(id)
+                && valid_twitter_status_id(id)
                 && lang.len() == 2
                 && lang.bytes().all(|byte| byte.is_ascii_alphabetic()) =>
         {

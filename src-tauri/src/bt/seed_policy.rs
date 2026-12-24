@@ -58,7 +58,7 @@ impl BtEngine {
         task: &DownloadTask,
     ) -> Result<(), String> {
         let _registration = self.registration.lock().await;
-        let session = self.get_or_init_session(Some(settings)).await?;
+        let session = self.task_session(settings).await?;
         let handle = self
             .bindings
             .lock()
@@ -105,7 +105,15 @@ pub async fn request_seeding(
 }
 
 /// 由启动、设置改变和 Completed 提交事件触发，不轮询全量任务。
-pub async fn sync_seeding_policy(manager: &SharedManager) -> Result<(), String> {
+pub fn sync_seeding_policy(
+    manager: &SharedManager,
+) -> futures_util::future::BoxFuture<'_, Result<(), String>> {
+    // Settings and explicit task actions can call the same seeding preparation chain.
+    // Keep its state on the heap for callers running on the default Windows stack.
+    Box::pin(sync_seeding_policy_inner(manager))
+}
+
+async fn sync_seeding_policy_inner(manager: &SharedManager) -> Result<(), String> {
     let _guard = manager.bt.seed_sync.lock().await;
     let settings = manager.settings().await;
     let tasks = manager.store.list_tasks().await?;

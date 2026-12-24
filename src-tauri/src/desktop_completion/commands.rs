@@ -9,7 +9,7 @@ use crate::{
     task_file_actions,
 };
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 
 type Desktop<'a> = State<'a, Arc<DesktopCompletionState>>;
 
@@ -167,14 +167,7 @@ async fn perform(
             .await
         }
         Action::Details => {
-            let main = app
-                .get_webview_window("main")
-                .ok_or("主窗口尚未准备好，请稍候重试")?;
-            crate::bring_window_to_front(&main);
-            app.emit_to("main", "notification-focus-task", task_id)
-                .map_err(|error| {
-                    format!("主窗口已打开，但未能定位任务，请在任务列表中查找：{error}")
-                })
+            crate::main_window::show_or_create(app, Some(task_id.to_string()), None).await
         }
         Action::Dismiss => Ok(()),
     }

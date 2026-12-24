@@ -180,7 +180,7 @@ export function PlayerBottomBar({
     </div>
   );
 
-  const optionPills = (
+  const primaryOptionPills = (
     <>
       <button
         type="button"
@@ -213,6 +213,11 @@ export function PlayerBottomBar({
         <FastForward size={14} />
         <span>{viewText("player.skipShort")}</span>
       </button>
+    </>
+  );
+
+  const secondaryOptionPills = (
+    <>
       <button
         type="button"
         className={`mpPill${volumePct > 100 && !muted ? " isActive" : ""}${volumeOpen ? " isPopOpen" : ""}`}
@@ -236,6 +241,13 @@ export function PlayerBottomBar({
           <span>{viewText("drawer.playlistTab")}</span>
         </button>
       )}
+    </>
+  );
+
+  const optionPills = (
+    <>
+      {primaryOptionPills}
+      {secondaryOptionPills}
     </>
   );
 
@@ -281,6 +293,10 @@ export function PlayerBottomBar({
 
       {isLandscape ? (
         <div className="mpLandscapeRow">
+          <div className="mpControlGroup mpPillGroup mpLandscapeLeft">
+            <div className="mpToolTray">{primaryOptionPills}</div>
+          </div>
+
           <div className="mpControlGroup mpTransportGroup">
             {queueLength > 1 && (
               <button type="button" className="mpBtn" aria-label={viewText("player.prev")} onClick={() => onStep(-1)}>
@@ -308,9 +324,9 @@ export function PlayerBottomBar({
             )}
           </div>
 
-          <div className="mpControlGroup mpPillGroup">
+          <div className="mpControlGroup mpPillGroup mpLandscapeRight">
             <div className="mpToolTray">
-              {optionPills}
+              {secondaryOptionPills}
               {onToggleFit && (
                 <button
                   type="button"

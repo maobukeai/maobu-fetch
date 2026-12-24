@@ -1089,7 +1089,10 @@ pub async fn download_landisk_zip_task(
     task.active_connections = active_workers;
     task.downloaded_bytes = initial_dl;
     task.total_bytes = dynamic_total_bytes.load(Ordering::Relaxed);
-    task.segments = shared_segments.lock().await.clone();
+    task.segments = compact_segments_for_display(
+        &shared_segments.lock().await,
+        MAX_LANDISK_DISPLAY_SEGMENTS,
+    );
     let _ = manager.store.upsert_task(&task).await;
     manager.emit_task("updated", &task);
 
@@ -1156,7 +1159,10 @@ pub async fn download_landisk_zip_task(
                         };
                         reporter_task.status = TaskStatus::Downloading;
                         reporter_task.active_connections = active_workers;
-                        reporter_task.segments = reporter_segments.lock().await.clone();
+                        reporter_task.segments = compact_segments_for_display(
+                            &reporter_segments.lock().await,
+                            MAX_LANDISK_DISPLAY_SEGMENTS,
+                        );
                         reporter_runtime_opts.apply(&mut reporter_task).await;
 
                         if !reporter_token.is_cancelled() {
@@ -1310,7 +1316,10 @@ pub async fn download_landisk_zip_task(
 
         if token.is_cancelled() {
             // 用户主动点击了暂停：将已精确落盘的进度与分片状态写回数据库，确保不覆盖 Paused 状态且进度绝不丢失
-            let mut segs = shared_segments.lock().await.clone();
+            let mut segs = compact_segments_for_display(
+                &shared_segments.lock().await,
+                MAX_LANDISK_DISPLAY_SEGMENTS,
+            );
             for s in &mut segs {
                 if s.status == "downloading" {
                     s.status = "paused".into();
@@ -1334,7 +1343,10 @@ pub async fn download_landisk_zip_task(
         }
 
         if let Some(err_msg) = first_error.lock().await.take() {
-            let mut segs = shared_segments.lock().await.clone();
+            let mut segs = compact_segments_for_display(
+                &shared_segments.lock().await,
+                MAX_LANDISK_DISPLAY_SEGMENTS,
+            );
             for s in &mut segs {
                 if s.status == "downloading" {
                     s.status = "paused".into();
@@ -1377,7 +1389,10 @@ pub async fn download_landisk_zip_task(
     .await
     .map_err(|e| format!("ZIP 合流线程异常: {e}"))??;
 
-    let mut final_segments = shared_segments.lock().await.clone();
+    let mut final_segments = compact_segments_for_display(
+        &shared_segments.lock().await,
+        MAX_LANDISK_DISPLAY_SEGMENTS,
+    );
     for s in &mut final_segments {
         s.status = "completed".into();
         s.downloaded_bytes = s.end_byte.saturating_sub(s.start_byte);
@@ -1387,6 +1402,77 @@ pub async fn download_landisk_zip_task(
     task.total_bytes = final_zip_bytes;
     task.segments = final_segments;
     Ok(task)
+}
+
+const MAX_LANDISK_DISPLAY_SEGMENTS: usize = 32;
+
+/// 将海量分桶聚合为最多 `max_groups` 个展示分片，避免将数万个分片写入
+/// SQLite `segments_json` 并在每 350ms 进度事件中反复序列化与跨 IPC 传输。
+fn compact_segments_for_display(
+    segments: &[DownloadSegment],
+    max_groups: usize,
+) -> Vec<DownloadSegment> {
+    if max_groups == 0 || segments.len() <= max_groups {
+        return segments.to_vec();
+    }
+    let total = segments.len();
+    let mut compacted = Vec::with_capacity(max_groups);
+    for group in 0..max_groups {
+        let start = group * total / max_groups;
+        let end = (group + 1) * total / max_groups;
+        if start >= end {
+            continue;
+        }
+        let slice = &segments[start..end];
+        let mut total_bytes: u64 = 0;
+        let mut downloaded_bytes: u64 = 0;
+        let mut any_downloading = false;
+        let mut any_failed = false;
+        let mut any_paused = false;
+        let mut all_completed = true;
+        for seg in slice {
+            let seg_size = seg.end_byte.saturating_sub(seg.start_byte);
+            total_bytes = total_bytes.saturating_add(seg_size);
+            downloaded_bytes = downloaded_bytes.saturating_add(seg.downloaded_bytes.min(seg_size));
+            match seg.status.as_str() {
+                "downloading" => {
+                    any_downloading = true;
+                    all_completed = false;
+                }
+                "failed" => {
+                    any_failed = true;
+                    all_completed = false;
+                }
+                "paused" => {
+                    any_paused = true;
+                    all_completed = false;
+                }
+                "completed" => {}
+                _ => {
+                    all_completed = false;
+                }
+            }
+        }
+        let status = if any_downloading {
+            "downloading"
+        } else if any_failed {
+            "failed"
+        } else if all_completed {
+            "completed"
+        } else if any_paused {
+            "paused"
+        } else {
+            "pending"
+        };
+        compacted.push(DownloadSegment {
+            index: (group.min(u8::MAX as usize)) as u8,
+            start_byte: 0,
+            end_byte: total_bytes,
+            downloaded_bytes,
+            status: status.into(),
+        });
+    }
+    compacted
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2395,5 +2481,35 @@ mod tests {
         user_token2.cancel();
         assert!(user_token2.is_cancelled());
         assert!(worker_token2.is_cancelled());
+    }
+
+    #[test]
+    fn test_compact_segments_for_display_caps_huge_bucket_lists() {
+        let small: Vec<DownloadSegment> = (0..8)
+            .map(|i| DownloadSegment {
+                index: i as u8,
+                start_byte: 0,
+                end_byte: 100,
+                downloaded_bytes: 50,
+                status: "downloading".into(),
+            })
+            .collect();
+        assert_eq!(compact_segments_for_display(&small, 32).len(), 8);
+
+        let huge: Vec<DownloadSegment> = (0..20_000)
+            .map(|i| DownloadSegment {
+                index: (i % 256) as u8,
+                start_byte: 0,
+                end_byte: 1000,
+                downloaded_bytes: if i < 10_000 { 1000 } else { 0 },
+                status: if i < 10_000 { "completed" } else { "pending" }.into(),
+            })
+            .collect();
+        let compacted = compact_segments_for_display(&huge, MAX_LANDISK_DISPLAY_SEGMENTS);
+        assert_eq!(compacted.len(), MAX_LANDISK_DISPLAY_SEGMENTS);
+        let total_dl: u64 = compacted.iter().map(|s| s.downloaded_bytes).sum();
+        let total_size: u64 = compacted.iter().map(|s| s.end_byte).sum();
+        assert_eq!(total_dl, 10_000 * 1000);
+        assert_eq!(total_size, 20_000 * 1000);
     }
 }

@@ -44,6 +44,8 @@ pub(super) fn parse(
         && media_type == MediaType::Video
     {
         MediaType::Gallery
+    } else if platform == MediaPlatform::Twitter && value["_is_twitter_mixed"] == true {
+        MediaType::Mixed
     } else {
         media_type
     };

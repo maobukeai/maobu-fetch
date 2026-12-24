@@ -32,6 +32,7 @@ pub(super) async fn receive(
     runtime: &SegmentRuntime,
     file: &mut BufWriter<fs::File>,
     next_start: &mut u64,
+    resume: bool,
 ) -> Step {
     let mut step = Step {
         result: Ok(()),
@@ -42,6 +43,13 @@ pub(super) async fn receive(
         _ = session.worker_cancel.cancelled() => { step.result=Err("任务已暂停".into()); return step; },
         permit = session.adaptive.clone().acquire() => permit,
     };
+    if let Err(error) = session.options.http_cooldown.wait(
+        &session.worker_cancel,
+        Duration::from_millis(runtime.index as u64 * 25),
+    ).await {
+        step.result = Err(error);
+        return step;
+    }
     runtime.active_windows.fetch_add(1, Ordering::Relaxed);
     runtime.status.store(SEGMENT_DOWNLOADING, Ordering::Relaxed);
     let active = ActiveRequest {
@@ -53,7 +61,10 @@ pub(super) async fn receive(
         return step;
     }
     step.result = async {
-        let response = send(session, *next_start, end).await?;
+        let response = send(session, *next_start, end, resume).await?;
+        if let Some(error) = session.options.http_cooldown.observe(&response).await {
+            return Err(error);
+        }
         let status = response.status();
         validate_resource(session, &response)?;
         if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
@@ -79,12 +90,17 @@ pub(super) async fn receive(
     step
 }
 
-async fn send(session: &Session, start: u64, end: u64) -> Result<reqwest::Response, String> {
+async fn send(
+    session: &Session,
+    start: u64,
+    end: u64,
+    resume: bool,
+) -> Result<reqwest::Response, String> {
     let mut request = session.config.client.get(&session.config.url);
     request = request
         .header(ACCEPT_ENCODING, "identity")
         .header(RANGE, format!("bytes={start}-{end}"));
-    if let Some(value) = &session.config.if_range {
+    if let Some(value) = session.config.if_range.as_ref().filter(|_| resume) {
         request = request.header(IF_RANGE, value);
     }
     http_redirect::send(
@@ -187,6 +203,7 @@ async fn copy_body(
     step_bytes: &mut u64,
 ) -> Result<(), String> {
     let request_end = handle.current_end();
+    let request_start = *cursor;
     let mut stream = response.bytes_stream();
     let mut idle_seconds = 0u8;
     loop {
@@ -194,16 +211,20 @@ async fn copy_body(
             _ = session.worker_cancel.cancelled() => return Err("任务已暂停".into()),
             result = tokio::time::timeout(Duration::from_secs(1),stream.next()) => result,
         };
+        // Yield before writing, or after writing only if the next response can be verified.
+        let can_yield = session.config.if_range.is_some() || *cursor == request_start;
         let chunk = match next {
             Ok(Some(chunk)) => {
                 idle_seconds = 0;
                 chunk.map_err(friendly_body_error)?
             }
             Ok(None) => break,
-            Err(_) if session.adaptive.should_yield(permit) => return Err(ADAPTIVE_YIELD.into()),
-            Err(_) if idle_seconds >= 15 => {
+            Err(_) if can_yield && session.adaptive.should_yield(permit) => {
+                return Err(ADAPTIVE_YIELD.into());
+            }
+            Err(_) if idle_seconds >= 25 => {
                 return Err(format!(
-                    "分片 #{} 连续 15 秒未收到数据，自动断点续连",
+                    "分片 #{} 连续 25 秒未收到数据，自动断点续连",
                     runtime.index + 1
                 ))
             }
@@ -212,7 +233,7 @@ async fn copy_body(
                 continue;
             }
         };
-        if session.adaptive.should_yield(permit) {
+        if can_yield && session.adaptive.should_yield(permit) {
             return Err(ADAPTIVE_YIELD.into());
         }
         if *cursor > handle.current_end() {

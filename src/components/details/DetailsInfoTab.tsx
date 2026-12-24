@@ -626,7 +626,7 @@ export function DetailsInfoTab({
               })}
             </div>
             <div className="segment-list">
-              {task.segments.map((segment) => {
+              {task.segments.slice(0, 64).map((segment, idx) => {
                 const size = segment.end_byte - segment.start_byte + 1;
                 const value = size
                   ? Math.min(100, (segment.downloaded_bytes / size) * 100)
@@ -639,9 +639,9 @@ export function DetailsInfoTab({
                         ? "active"
                         : ""
                     }`}
-                    key={segment.index}
+                    key={`${segment.index}-${idx}`}
                   >
-                    <span>#{segment.index + 1}</span>
+                    <span>#{idx + 1}</span>
                     <div>
                       <i style={{ width: `${value}%` }} />
                     </div>
@@ -649,6 +649,13 @@ export function DetailsInfoTab({
                   </div>
                 );
               })}
+              {task.segments.length > 64 && (
+                <div className="segment-item">
+                  <span>…</span>
+                  <div />
+                  <em>+{task.segments.length - 64}</em>
+                </div>
+              )}
             </div>
           </div>
         </section>

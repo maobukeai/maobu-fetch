@@ -20,10 +20,12 @@
 - fastresume 的抽样校验用 `check_piece().is_err()` 判断，漏掉哈希不匹配的 `Ok(false)`。
 - 在初始校验过程中恢复，原生任务可以丢掉新 peer stream 并停在 Paused；本地真实 seeder 回归发现此问题。
 - 上游在内存状态与会话持久化中使用 `HashSet` 存储 tracker，暂停/恢复或私有种子截断首 tracker 时会打乱种子元数据原有的 tracker 优先级顺序。改为去重保序的 `Vec` 以保持跨会话稳定的 tracker 顺序。
+- 应用的磁力解析需要在同一次会话查询中接收 `x.pe` 直连提示和异步 DHT 补充节点，避免重复 tracker 宣告；恢复时从原始链接补充直连节点，无需持久化临时发现的节点地址。
+- 应用显式选中“不使用代理”时，librqbit 会话的 HTTP 客户端也需要禁用环境变量和系统代理的自动发现。保留显式 SOCKS 优先级，构造失败时避免输出带凭证的地址。
 
 ## 修改范围
 
-只修改以下九个生产文件，其他上游生产源码保持字节一致：
+本地补丁修改了下列九个上游文件，并新增 `src/session/tracker_http.rs`。其他上游生产源码保持字节一致。
 
 1. `src/limits.rs`：把大块按真实 quota 分次预留，额度与 limiter 一起原子替换；重设相同值不补发 burst；补 `Default`。
 2. `src/torrent_state/mod.rs`：torrent options 使用同一个 `Arc<Limits>`，公开 `ManagedTorrent::ratelimits()`，状态切换不丢配置；初始校验期间保留最新恢复意图和 peer stream；幂等暂停；提供暂停态同步刷新和只读重检入口；提供真实选片用的动态 streaming_priority 开关；`ManagedTorrentShared.trackers` 改为 `Vec<url::Url>` 以保留元数据 tracker 顺序。
@@ -35,10 +37,14 @@
 8. `src/create_torrent_file.rs`：单行修正整分片边界的创建逻辑，长度恰好整除 piece_length 时不额外追加空分片 SHA-1。严格元数据校验准确暴露了该问题，不放松哈希数量校验来迁就无效种子。
 9. `src/session_persistence/mod.rs`：`SerializedTorrent.trackers` 从 `HashSet<String>` 改为 `Vec<String>`，持久化及从 magnet 恢复时保留原有 tracker 顺序。
 
+`src/session.rs` 同时提供 `add_torrent_with_metadata_peers` 和 `unpause_with_initial_peers`，与原生 tracker 和 DHT 合并，私有种子恢复时不使用补充节点。
+
+`SessionOptions::disable_automatic_http_proxy` 默认 `false`，应用只在显式直连模式开启。`http_proxy_url` 可单独设置 HTTP(S) 请求的代理。`src/session/tracker_http.rs` 在 `Session::update_http_proxy` 成功后用 Tokio watch 刷新 HTTP(S) Tracker 查询，保留现有 peer 连接、UDP Tracker 和任务句柄。代理信息仅在内存中使用，无需迁移会话数据。
+
 这是同版本、无新增第三方依赖的源码补丁，不是升级到未经验证的库版本。根 Cargo.lock 仅去掉该 package 的 registry source/checksum，以 `[patch.crates-io]` 指向本目录；其他锁定版本保持原值。
 
 ## 回归与复查
 
-`scripts/audit/verify_librqbit_vendor.py` 验证原始 archive 的 SHA 与非补丁生产文件一致性。项目 `bt::regression_tests`、`bt::swarm_tests`、`bt::crash_tests` 使用真实原生会话、本地 tracker/seeder 和实际被终止的子进程，覆盖动态 limiter、选择、校验、持久化失败、恢复与隔离。测试结果以修复报告和最终 Cargo 输出为准，不把源码审查当成行为测试通过。
+`scripts/audit/verify_librqbit_vendor.py` 验证原始压缩包的 SHA-256 和非补丁生产文件的一致性，并检查 Rust 模块有无遗漏或未经登记的新增文件。项目 `bt::regression_tests`、`bt::swarm_tests`、`bt::crash_tests` 使用真实原生会话、本地 tracker/seeder 和实际被终止的子进程，覆盖动态 limiter、选择、校验、持久化失败、恢复与隔离。`bt::proxy_tests` 使用本地 Tracker 和代理验证同一会话中的代理切换。测试结果以修复报告和最终 Cargo 输出为准。
 
 更新上游版本时应先核实这些修复是否已经合入，重新运行回归后再去掉对应补丁。不要只更新 crate 版本号或将补丁复制到机器私有的 Cargo registry。

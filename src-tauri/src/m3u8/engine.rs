@@ -158,6 +158,7 @@ pub(crate) async fn download_plan(
 
 fn is_terminal_hls_error(error: &str) -> bool {
     error.starts_with("REMOTE_CHANGED:")
+        || crate::manager::http_cooldown::deferred_message(error).is_some()
         || error.starts_with("M3U8 校验失败")
         || error.contains("DRM")
         || error.contains("受保护")

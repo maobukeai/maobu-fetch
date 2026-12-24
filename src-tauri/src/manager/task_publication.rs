@@ -12,6 +12,17 @@ pub(super) async fn has_journal(task: &DownloadTask) -> Result<bool, String> {
     }
 }
 
+pub(super) async fn remove_journal(task: &DownloadTask) -> Result<(), String> {
+    temp_layout::validate_ancestors(task).await?;
+    let directory = task_temp_dir(&task.destination, &task.id);
+    file_integrity::remove_optional_file(&directory.join(JOURNAL)).await?;
+    match fs::remove_dir(directory).await {
+        Ok(()) => Ok(()),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty) => Ok(()),
+        Err(error) => Err(format!("无法清理空恢复目录：{error}")),
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Journal {
     version: u32,
@@ -75,6 +86,23 @@ pub(super) async fn recover(
     task: &DownloadTask,
     cancel: &CancellationToken,
 ) -> Result<Option<DownloadTask>, String> {
+    recover_output(task, cancel, false).await
+}
+
+pub(super) async fn recover_with_retained_source(
+    task: &DownloadTask,
+    cancel: &CancellationToken,
+) -> Result<Option<DownloadTask>, String> {
+    // A journal can exist before publication replaces an older target. When the
+    // staged source survives, an explicit overwrite policy can still proceed.
+    recover_output(task, cancel, task.collision_policy == CollisionPolicy::Overwrite).await
+}
+
+async fn recover_output(
+    task: &DownloadTask,
+    cancel: &CancellationToken,
+    allow_previous_target: bool,
+) -> Result<Option<DownloadTask>, String> {
     temp_layout::validate_ancestors(task).await?;
     let path = task_temp_dir(&task.destination, &task.id).join(JOURNAL);
     let metadata = match fs::symlink_metadata(&path).await {
@@ -103,6 +131,9 @@ pub(super) async fn recover(
         Ok(metadata) if !metadata.is_file() || temp_layout::redirected(&metadata) => {
             return Err("已发布路径不是普通文件，已保留恢复数据".into())
         }
+        Ok(metadata) if metadata.len() != journal.length && allow_previous_target => {
+            return Ok(None)
+        }
         Ok(metadata) if metadata.len() != journal.length => {
             return Err("已发布文件长度已变化，未覆盖原文件，请检查后再操作".into())
         }
@@ -110,6 +141,9 @@ pub(super) async fn recover(
     }
     let (length, hash) = fingerprint(&target, cancel).await?;
     if length != journal.length || hash != journal.sha256 {
+        if allow_previous_target {
+            return Ok(None);
+        }
         return Err("已发布文件校验发生变化，未重新下载或覆盖，请检查现有文件".into());
     }
     let mut completed = task.clone();

@@ -9,6 +9,55 @@
 //! - infohash 归一化为 40 位小写十六进制，接受 hex（40 位）与
 //!   base32（32 位）两种 `xt` 编码。
 
+use std::net::{IpAddr, SocketAddr};
+
+pub(super) const MAX_PEER_HINTS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PeerHint {
+    Address(SocketAddr),
+    Host { name: String, port: u16 },
+}
+
+impl PeerHint {
+    fn parse(value: &str) -> Option<Self> {
+        if let Ok(address) = value.parse() {
+            return peer_hint_allowed(address).then_some(Self::Address(address));
+        }
+        let (host, port) = value.rsplit_once(':')?;
+        let port = port.parse().ok().filter(|&port| port != 0)?;
+        let labels = host.strip_suffix('.').unwrap_or(host);
+        if labels.len() > 253 || !labels.split('.').all(valid_dns_label) {
+            return None;
+        }
+        Some(Self::Host { name: host.to_ascii_lowercase(), port })
+    }
+
+    fn authority(&self) -> String {
+        match self {
+            Self::Address(address) => address.to_string(),
+            Self::Host { name, port } => format!("{name}:{port}"),
+        }
+    }
+}
+
+fn valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label.bytes().all(|byte| byte == b'-' || byte.is_ascii_alphanumeric())
+}
+
+pub(super) fn peer_hint_allowed(address: SocketAddr) -> bool {
+    let ip = address.ip().to_canonical();
+    address.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && ip != IpAddr::V4(std::net::Ipv4Addr::BROADCAST)
+        && !(ip.is_loopback() && address.port() == 17433)
+}
+
 /// magnet URI 解析结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MagnetInfo {
@@ -18,6 +67,8 @@ pub struct MagnetInfo {
     pub display_name: Option<String>,
     /// `tr` tracker 列表（已百分号解码，仅保留 http/https/udp/ws）。
     pub trackers: Vec<String>,
+    /// BEP 9 `x.pe` 直连节点提示，实际连接仍需通过种子身份校验。
+    pub(super) peer_hints: Vec<PeerHint>,
 }
 
 /// 清理用户粘贴磁力链接时的首尾空白与末尾中文/句子标点（保留 `[javdb.com]`、中文名等合法内容）。
@@ -32,20 +83,31 @@ pub fn clean_magnet_input(input: &str) -> String {
 /// 规范化磁力链接：校验 `xt=urn:btih:...`、统一小写 `magnet:` scheme、安全百分号编码 `dn` 与 `tr`，
 /// 兼容上游 `librqbit` 的大小写敏感匹配与特殊字符输入。
 pub fn normalize_magnet_uri(input: &str) -> Result<String, String> {
-    let cleaned = clean_magnet_input(input);
-    let info = parse_magnet(&cleaned)?;
-    let mut out = format!("magnet:?xt=urn:btih:{}", info.info_hash);
-    if let Some(dn) = info.display_name.as_deref().filter(|s| !s.is_empty()) {
-        let enc: String = url::form_urlencoded::byte_serialize(dn.as_bytes()).collect();
-        out.push_str("&dn=");
-        out.push_str(&enc);
+    parse_magnet(input).map(|info| info.to_uri())
+}
+
+impl MagnetInfo {
+    pub(crate) fn to_uri(&self) -> String {
+        let mut out = format!("magnet:?xt=urn:btih:{}", self.info_hash);
+        if let Some(name) = self.display_name.as_deref() {
+            append_uri_parameter(&mut out, "dn", name);
+        }
+        for tracker in &self.trackers {
+            append_uri_parameter(&mut out, "tr", tracker);
+        }
+        for peer in &self.peer_hints {
+            append_uri_parameter(&mut out, "x.pe", &peer.authority());
+        }
+        out
     }
-    for tr in &info.trackers {
-        let enc: String = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect();
-        out.push_str("&tr=");
-        out.push_str(&enc);
-    }
-    Ok(out)
+}
+
+pub(super) fn append_uri_parameter(uri: &mut String, key: &str, value: &str) {
+    uri.push('&');
+    uri.push_str(key);
+    uri.push('=');
+    uri.extend(url::form_urlencoded::byte_serialize(value.as_bytes())
+        .map(|part| if part == "+" { "%20" } else { part }));
 }
 
 /// 解析 magnet URI。`input` 前后空白及粘贴尾随中文标点会被清理。
@@ -69,6 +131,7 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
     let mut xt_error: Option<String> = None;
     let mut display_name: Option<String> = None;
     let mut trackers = Vec::new();
+    let mut peer_hints = Vec::new();
     for pair in query.split('&') {
         if pair.is_empty() {
             continue;
@@ -106,6 +169,11 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
                     trackers.push(decoded);
                 }
             }
+            "x.pe" if peer_hints.len() < MAX_PEER_HINTS => {
+                if let Some(peer) = PeerHint::parse(&value).filter(|peer| !peer_hints.contains(peer)) {
+                    peer_hints.push(peer);
+                }
+            }
             _ => {}
         }
     }
@@ -125,6 +193,7 @@ pub fn parse_magnet(input: &str) -> Result<MagnetInfo, String> {
         info_hash,
         display_name,
         trackers,
+        peer_hints,
     })
 }
 
@@ -278,6 +347,40 @@ mod tests {
         );
         let info = parse_magnet(&magnet).unwrap();
         assert_eq!(info.trackers, vec!["udp://a.example/x", "wss://b.example/ws"]);
+    }
+
+    #[test]
+    fn normalizes_direct_peers_without_duplicates_or_invalid_authorities() {
+        let magnet = format!(concat!(
+            "magnet:?xt=urn:btih:{}&x.pe=127.0.0.1:5000&X.PE=127.0.0.1%3A5000",
+            "&x.pe=%5B2001%3Adb8%3A%3A1%5D%3A5001&x.pe=Peer.Example.:5002",
+            "&x.pe=http://peer.example:5003&x.pe=bad_host:5003&x.pe=127.0.0.1:0",
+            "&x.pe=127.0.0.1:17433&x.pe=[::ffff:127.0.0.1]:17433&x.pe=0.0.0.0:1234"
+        ), HEX_HASH);
+        let parsed = parse_magnet(&magnet).unwrap();
+        assert_eq!(
+            parsed.peer_hints.iter().map(PeerHint::authority).collect::<Vec<_>>(),
+            ["127.0.0.1:5000", "[2001:db8::1]:5001", "peer.example.:5002"],
+        );
+        assert_eq!(parse_magnet(&normalize_magnet_uri(&magnet).unwrap()).unwrap(), parsed);
+    }
+
+    #[test]
+    fn normalized_display_names_keep_spaces_and_literal_plus() {
+        let input = format!("magnet:?xt=urn:btih:{HEX_HASH}&dn=A+B%20C%2BD");
+        let output = normalize_magnet_uri(&input).unwrap();
+        assert!(output.ends_with("&dn=A%2BB%20C%2BD"));
+        assert_eq!(parse_magnet(&output).unwrap().display_name.as_deref(), Some("A+B C+D"));
+    }
+
+    #[test]
+    fn direct_peer_hints_are_bounded() {
+        let mut magnet = format!("magnet:?xt=urn:btih:{HEX_HASH}");
+        for port in 1..100 {
+            magnet.push_str(&format!("&x.pe=127.0.0.1:{port}"));
+        }
+        let hints = parse_magnet(&magnet).unwrap().peer_hints;
+        assert_eq!(hints.len(), MAX_PEER_HINTS);
     }
 
     #[test]

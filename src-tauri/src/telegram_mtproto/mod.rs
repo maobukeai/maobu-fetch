@@ -5,6 +5,7 @@
 //! - QR code (`tg://login?token=...`) & phone + 2FA login
 //! - Public/private channel/group/album message inspection with mandatory `noforwards` check
 //! - Multi-DC parallel 512 KB chunk downloading with crash-safe resume & speed limiting
+pub(crate) mod attachment_identity;
 pub(crate) mod auth;
 pub(crate) mod batch;
 pub(crate) mod download;
@@ -24,7 +25,7 @@ use self::{
 use crate::manager::SharedManager;
 use crate::models::{AppSettings, DownloadTask};
 use grammers_client::Client;
-use grammers_mtsender::{ConnectionParams, InvocationError, SenderPool};
+use grammers_mtsender::{AutoSleep, ConnectionParams, InvocationError, SenderPool};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -32,6 +33,21 @@ use std::{
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
+
+pub(super) async fn connection_for_resume(
+    manager: &SharedManager,
+) -> Result<(Client, Arc<EncryptedSession>), String> {
+    let data_dir = manager.store.data_dir().to_path_buf();
+    if !session_store::has_saved_session(&data_dir) {
+        return Err("请在 Telegram MTProto 面板登录有权访问原消息的账号，再继续下载".into());
+    }
+    let settings = manager.settings().await;
+    let (client, session, _) = ensure_connected(&mut *SERVICE.lock().await, &data_dir, &settings).await?;
+    if !client.is_authorized().await.map_err(redact_invocation_error)? {
+        return Err("Telegram 登录已失效，请重新登录后继续原任务".into());
+    }
+    Ok((client, session))
+}
 
 const MAX_REVIEWS: usize = 8;
 
@@ -119,6 +135,12 @@ async fn ensure_connected(
     params.device_model = "Maobu Fetch".into();
     params.app_version = env!("CARGO_PKG_VERSION").into();
     params.proxy_url = proxy.clone();
+    // The file worker owns the shared FLOOD_WAIT deadline. A hidden retry sleep
+    // would let its outer request timeout issue another request during the wait.
+    params.retry_policy = Box::new(AutoSleep {
+        threshold: std::time::Duration::ZERO,
+        ..AutoSleep::default()
+    });
     let pool = SenderPool::with_configuration(Arc::clone(&session), cfg.api_id, params);
     let client = Client::new(pool.handle);
     let runner_handle = tokio::spawn(async move {
@@ -536,10 +558,9 @@ pub(crate) async fn download_selected(
     }
     let data_dir = manager.store.data_dir().to_path_buf();
     let settings = manager.settings().await;
-    let proxy_url = mtproto_socks_proxy(&settings);
-    let (client, session, api_id, selected_items) = {
+    let selected_items = {
         let mut guard = SERVICE.lock().await;
-        let (c, s, cfg) = ensure_connected(&mut guard, &data_dir, &settings).await?;
+        ensure_connected(&mut guard, &data_dir, &settings).await?;
         let pool = guard
             .reviews
             .get(key)
@@ -552,18 +573,14 @@ pub(crate) async fn download_selected(
                 .ok_or_else(|| "所选 Telegram 附件编号无效，请重新解析".to_owned())?;
             chosen.push(item.clone());
         }
-        (c, s, cfg.api_id, chosen)
+        chosen
     };
     let mut created = Vec::with_capacity(selected_items.len());
     for item in selected_items {
-        let task = download::start_download_task(
-            Arc::clone(manager),
-            client.clone(),
-            Arc::clone(&session),
-            api_id,
-            proxy_url.clone(),
+        let task = download::queue_download_task(
+            manager,
             item,
-            custom_filename.clone(),
+            custom_filename.as_deref(),
             connections,
             per_task_speed_limit,
         )

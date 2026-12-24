@@ -34,34 +34,35 @@
     transform: scale(1.04);
   }
   .bsIconWrap {
-    width: 78px;
-    height: 78px;
+    width: 82px;
+    height: 82px;
     border-radius: 20px;
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+    filter: drop-shadow(0 10px 22px rgba(15, 23, 42, 0.12)) drop-shadow(0 2px 5px rgba(15, 23, 42, 0.06));
     animation: bsPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .bsIconWrap svg { display: block; width: 100%; height: 100%; }
-  .bsPlate { fill: var(--bs-plate); stroke: var(--bs-plate-stroke); stroke-width: 10; }
-  .bsCat { fill: var(--bs-cat); }
+  .bsPlate { fill: url(#bsPlateGrad); }
+  .bsPlateStroke { fill: none; stroke: #D4D6DC; stroke-width: 4; }
+  .bsCat { fill: #1D1D1F; }
   .bsArrow {
     fill: none;
-    stroke: var(--bs-ink);
+    stroke: #F5F5F7;
     stroke-width: 60;
     stroke-linecap: round;
     stroke-linejoin: round;
-    animation: bsArrowDrop 360ms cubic-bezier(0.32, 0.96, 0.36, 1.08) 100ms both;
+    animation: bsArrowDrop 360ms cubic-bezier(0.28, 0.96, 0.36, 1.08) 90ms both;
   }
   .bsBar {
     fill: none;
-    stroke: #0a84ff;
+    stroke: #0A84FF;
     stroke-width: 60;
     stroke-linecap: round;
     transform-box: fill-box;
     transform-origin: center;
-    animation: bsBarBounce 280ms cubic-bezier(0.22, 1, 0.36, 1) 320ms both;
+    animation: bsBarBounce 260ms cubic-bezier(0.22, 1, 0.36, 1) 290ms both;
   }
   .bsEye {
-    fill: var(--bs-ink);
+    fill: #F5F5F7;
     transform-box: fill-box;
     transform-origin: center;
     animation: bsBlink 210ms ease 370ms both;
@@ -103,13 +104,13 @@
     to { opacity: 1; transform: none; }
   }
   @keyframes bsArrowDrop {
-    0% { opacity: 0; transform: translateY(-110px); }
-    62% { opacity: 1; transform: translateY(22px); }
+    0% { opacity: 0.92; transform: translateY(-34px); }
+    62% { opacity: 1; transform: translateY(14px); }
     100% { opacity: 1; transform: translateY(0); }
   }
   @keyframes bsBarBounce {
-    0% { transform: scaleX(0.35); opacity: 0.5; }
-    65% { transform: scaleX(1.1); opacity: 1; }
+    0% { transform: scaleX(0.82); opacity: 0.9; }
+    65% { transform: scaleX(1.08); opacity: 1; }
     100% { transform: scaleX(1); opacity: 1; }
   }
   @keyframes bsBlink {
@@ -124,18 +125,26 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
+  :root[data-theme="dark"] body,
+  :root[data-theme="dark"] #bootSplash {
+    --bs-bg: #11151d;
+    --bs-title: #eef3fa;
+    --bs-sub: #8f9eb3;
+  }
+  :root[data-theme="dark"] .bsIconWrap {
+    filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.45));
+  }
   @media (prefers-color-scheme: dark) {
-    html, body { background: #11151d; }
-    #bootSplash {
+    :root:not([data-theme="light"]),
+    :root:not([data-theme="light"]) body { background: #11151d; }
+    :root:not([data-theme="light"]) #bootSplash {
       --bs-bg: #11151d;
-      --bs-plate: #212834;
-      --bs-plate-stroke: rgba(255, 255, 255, 0.10);
-      --bs-cat: #f1f4f8;
-      --bs-ink: #161b24;
       --bs-title: #eef3fa;
       --bs-sub: #8f9eb3;
     }
-    .bsIconWrap { box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45); }
+    :root:not([data-theme="light"]) .bsIconWrap {
+      filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.45));
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     #bootSplash, .bsIconWrap, .bsArrow, .bsBar, .bsEye, .bsWordmark {
@@ -149,8 +158,15 @@
 <div id="root"></div>
 <div id="bootSplash" aria-hidden="true">
   <div class="bsIconWrap">
-    <svg viewBox="0 0 1024 1024" width="78" height="78">
-      <rect class="bsPlate" x="12" y="12" width="1000" height="1000" rx="236"/>
+    <svg viewBox="0 0 1024 1024" width="82" height="82">
+      <defs>
+        <linearGradient id="bsPlateGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FBFBFD"/>
+          <stop offset="100%" stop-color="#ECEEF2"/>
+        </linearGradient>
+      </defs>
+      <rect class="bsPlate" x="48" y="48" width="928" height="928" rx="220"/>
+      <rect class="bsPlateStroke" x="50" y="50" width="924" height="924" rx="218"/>
       <path class="bsCat" d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z"/>
       <path class="bsArrow" d="M512 384v220m-86-84 86 86 86-86"/>
       <path class="bsBar" d="M398 692h228"/>

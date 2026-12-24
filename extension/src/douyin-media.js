@@ -3,7 +3,7 @@
 (() => {
   if (window.MaobuDouyinMedia) return;
 
-  const isHost = (hostname) => /(^|\.)douyin\.com$/i.test(String(hostname || ""));
+  const isHost = (hostname) => /(^|\.)(?:ies)?douyin\.com$/i.test(String(hostname || ""));
   const validId = (value) => /^\d{10,}$/.test(String(value || ""));
   const CARD_SELECTOR = '[data-e2e="feed-active-video"], .swiper-slide-active, [data-aweme-id], [data-item-id], [data-e2e="feed-video"], [data-e2e="aweme-item"], [data-e2e="video-player"]';
   const ACTIVE_SELECTOR = '[data-e2e="feed-active-video"], .swiper-slide-active';
@@ -12,10 +12,10 @@
     try {
       const url = new URL(value, base);
       if (!/^https?:$/.test(url.protocol) || !isHost(url.hostname)) return null;
-      const match = url.pathname.match(/^\/(?:share\/)?(video|note)\/(\d{10,})(?:\/|$)/);
-      const id = match?.[2] || ["modal_id", "aweme_id", "vid"].map((key) => url.searchParams.get(key)).find(validId);
+      const match = url.pathname.match(/^\/(?:share\/)?(video|note|slides)\/(\d{10,})(?:\/|$)/);
+      const id = match?.[2] || ["modal_id", "aweme_id", "item_id", "vid"].map((key) => url.searchParams.get(key)).find(validId);
       if (!id) return null;
-      return { id, type: match?.[1] === "note" ? "gallery" : "video" };
+      return { id, type: match?.[1] === "note" || match?.[1] === "slides" ? "gallery" : "video" };
     } catch { return null; }
   }
 
@@ -50,7 +50,7 @@
         if (validId(id)) return { id, type: "video" };
       }
     }
-    for (const anchor of card.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="modal_id="]')) {
+    for (const anchor of card.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"], a[href*="modal_id="]')) {
       const target = parseWorkUrl(anchor.href, base);
       if (target) return target;
     }

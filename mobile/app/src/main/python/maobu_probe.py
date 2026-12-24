@@ -204,8 +204,8 @@ def resolve(wheel, page, user_agent, proxy, credential_snapshot=None):
     from yt_dlp import YoutubeDL
     options = {
         "quiet": True, "logger": ProbeDiagnostics(), "cachedir": False,
-        "skip_download": True, "noplaylist": True, "playlistend": 32, "socket_timeout": 12,
-        "retries": 1, "extractor_retries": 1, "geo_bypass": False, "enable_file_urls": False,
+        "skip_download": True, "noplaylist": True, "playlistend": 32, "socket_timeout": 15,
+        "retries": 2, "extractor_retries": 2, "geo_bypass": False, "enable_file_urls": False,
         "allow_unplayable_formats": False, "ignore_no_formats_error": True, "js_runtimes": {},
         "http_headers": {"User-Agent": user_agent}, "remote_components": [],
     }

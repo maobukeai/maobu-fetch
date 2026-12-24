@@ -3272,3 +3272,53 @@ fn browser_direct_cloud_downloads_skip_media_probe() {
     assert!(!cloud_shares::is_raw_share_url(dlink));
     assert!(Url::parse(dlink).is_ok_and(|u| crate::baidupan::is_browser_download_target(&u)));
 }
+
+#[test]
+fn twitter_cdn_uses_lower_segment_threshold_for_short_videos() {
+    assert_eq!(
+        min_segment_bytes("https://video.twimg.com/ext_tw_video/1/pu/vid/clip.mp4", None),
+        1024 * 1024
+    );
+    assert_eq!(
+        min_segment_bytes(
+            "https://x.com/user/status/1",
+            Some("https://video.twimg.com/amplify_video/1/vid/clip.mp4")
+        ),
+        1024 * 1024
+    );
+    assert_eq!(
+        min_segment_bytes("https://cdn.example.com/archive.zip", None),
+        4 * 1024 * 1024
+    );
+}
+
+#[test]
+fn douyin_cdn_strips_cookies_and_sets_default_referer_only_for_douyin_hosts() {
+    let mut douyin = test_task(Path::new("downloads"), "clip.mp4", CollisionPolicy::Rename);
+    douyin.headers.insert("Cookie".into(), "sessionid=secret".into());
+    douyin.headers.insert("cookie".into(), "ttwid=other".into());
+    douyin.headers.insert("User-Agent".into(), "MobileUA".into());
+    strip_douyin_cdn_cookies(&mut douyin, Some("https://v3-dy-o.zjcdn.com/media/file.mp4"));
+    assert!(!douyin.headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")));
+    assert_eq!(douyin.headers.get("Referer").map(String::as_str), Some("https://www.douyin.com/"));
+    assert_eq!(douyin.headers.get("User-Agent").map(String::as_str), Some("MobileUA"));
+
+    let mut keep_ref = test_task(Path::new("downloads"), "clip.mp4", CollisionPolicy::Rename);
+    keep_ref.headers.insert("Cookie".into(), "sessionid=secret".into());
+    keep_ref.headers.insert("Referer".into(), "https://open.douyin.com/".into());
+    strip_douyin_cdn_cookies(&mut keep_ref, Some("https://pull-flv-l26.douyincdn.com/live/s.flv"));
+    assert!(!keep_ref.headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")));
+    assert_eq!(keep_ref.headers.get("Referer").map(String::as_str), Some("https://open.douyin.com/"));
+
+    let mut other = test_task(Path::new("downloads"), "file.bin", CollisionPolicy::Rename);
+    other.headers.insert("Cookie".into(), "sid=keep".into());
+    strip_douyin_cdn_cookies(&mut other, Some("https://cdn.example.com/file.bin"));
+    assert_eq!(other.headers.get("Cookie").map(String::as_str), Some("sid=keep"));
+
+    let mut direct = test_task(Path::new("downloads"), "clip2.mp4", CollisionPolicy::Rename);
+    direct.url = "https://v26-web.douyinvod.com/video/tos/clip".into();
+    direct.headers.insert("Cookie".into(), "sessionid=secret".into());
+    strip_douyin_cdn_cookies(&mut direct, None);
+    assert!(!direct.headers.keys().any(|k| k.eq_ignore_ascii_case("cookie")));
+    assert_eq!(direct.headers.get("Referer").map(String::as_str), Some("https://www.douyin.com/"));
+}

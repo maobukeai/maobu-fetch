@@ -1,4 +1,4 @@
-import { fxFiles, fxGroups, isXSpacePage, normalizeXPostUrl, xPostId } from "./fxembed";
+import { fxFiles, fxGroups, isXSpacePage, normalizeXPostUrl, usesXAttachmentPicker, xPostId, xSyndicationVideoUrl } from "./fxembed";
 import { isXMirrorUrl, normalizeMediaPageUrl } from "./media-page-url";
 import type { MediaFormat, MediaProbeResult } from "./types";
 
@@ -59,3 +59,25 @@ equal(fxGroups({ ...media, extractor: "Twitter" }), []);
 equal(fxFiles(groups, { 1: "fx-2-1" }, "示例"), []);
 const avif = fxGroups({ ...media, formats: [{ ...photo, extension: "avif" }] });
 equal(fxFiles(avif, { 2: photo.id }, "原图.avif")[0].file_name, "原图.avif");
+const native = video("http-720", 720);
+equal(xSyndicationVideoUrl(native), native.url);
+equal(xSyndicationVideoUrl(photo), undefined);
+equal(xSyndicationVideoUrl({ ...native, requires_ffmpeg: true }), undefined);
+equal(xSyndicationVideoUrl({ ...native, url: "https://video.twimg.com.evil.example/720.mp4" }), undefined);
+equal(xSyndicationVideoUrl({ ...native, url: "https://video.twimg.com/master.m3u8" }), undefined);
+
+const official: MediaProbeResult = { ...media, extractor: "TwitterSyndication", media_type: "video",
+  formats: [native, video("http-360", 360)] };
+equal(usesXAttachmentPicker(official), false);
+equal(fxGroups(official), []);
+equal(usesXAttachmentPicker({ ...official, media_type: "gallery", formats: [{ ...photo, id: "image-1" }] }), false);
+const second = video("fx-2-1", 720, "https://video.twimg.com/other/720.mp4");
+const videos = [video("fx-1-2", 360), video("fx-1-1", 720), second];
+const sameSize = fxGroups({ ...official, formats: videos });
+equal(sameSize.map(group => group.formats.map(item => item.id)), [["fx-1-1", "fx-1-2"], ["fx-2-1"]]);
+equal(fxFiles(sameSize, { 2: second.id }, "原帖"), [{ url: second.url, file_name: "原帖_2.mp4" }]);
+const mixed = fxGroups({ ...official, media_type: "mixed", formats: [...videos, { ...photo, id: "fx-3-1" }] });
+equal(fxFiles(mixed, { 1: "fx-1-2", 3: "fx-3-1" }, "原帖"), [
+  { url: videos[0].url, file_name: "原帖_1.mp4" },
+  { url: photo.image_url, file_name: "原帖_3.png" },
+]);

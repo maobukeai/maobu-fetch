@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Bookmark,
   FastForward,
@@ -7,6 +7,7 @@ import {
   Tv,
 } from "lucide-react";
 import { formatPlayerTime } from "../player-ui-model";
+import { clampSkipSeconds, parseSkipDurationInput } from "./SkipIntroOutroManager";
 import type { ResolvedSkipSettings, SkipIntroOutroConfig } from "./SkipTypes";
 
 interface SkipIntroOutroPanelProps {
@@ -20,7 +21,7 @@ interface SkipIntroOutroPanelProps {
   onToast: (msg: string) => void;
 }
 
-const PRESET_SECONDS = [30, 60, 90, 120];
+const PRESET_SECONDS = [0, 30, 60, 90, 120];
 
 export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
   config,
@@ -32,53 +33,96 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
   onClearSeriesSetting,
   onToast,
 }) => {
+  const effectiveIntro = config.enabled ? resolved.introSeconds : config.defaultIntroSeconds;
+  const effectiveOutro = config.enabled ? resolved.outroSeconds : config.defaultOutroSeconds;
+  const [introDraft, setIntroDraft] = useState(String(effectiveIntro));
+  const [outroDraft, setOutroDraft] = useState(String(effectiveOutro));
+
+  useEffect(() => {
+    setIntroDraft(String(effectiveIntro));
+  }, [effectiveIntro]);
+
+  useEffect(() => {
+    setOutroDraft(String(effectiveOutro));
+  }, [effectiveOutro]);
+
+  const applyIntro = useCallback(
+    (nextIntro: number) => {
+      const safeIntro = clampSkipSeconds(nextIntro);
+      onApplyToSeries(safeIntro, effectiveOutro);
+    },
+    [effectiveOutro, onApplyToSeries]
+  );
+
+  const applyOutro = useCallback(
+    (nextOutro: number) => {
+      const safeOutro = clampSkipSeconds(nextOutro);
+      onApplyToSeries(effectiveIntro, safeOutro);
+    },
+    [effectiveIntro, onApplyToSeries]
+  );
+
   const adjustIntro = useCallback(
     (delta: number) => {
-      onUpdateConfig((prev) => {
-        const nextVal = Math.max(
-          0,
-          Math.min(600, (resolved.introSeconds || prev.defaultIntroSeconds) + delta)
-        );
-        return { ...prev, defaultIntroSeconds: nextVal };
-      });
+      applyIntro(effectiveIntro + delta);
     },
-    [onUpdateConfig, resolved.introSeconds]
+    [applyIntro, effectiveIntro]
   );
 
   const adjustOutro = useCallback(
     (delta: number) => {
-      onUpdateConfig((prev) => {
-        const nextVal = Math.max(
-          0,
-          Math.min(600, (resolved.outroSeconds || prev.defaultOutroSeconds) + delta)
-        );
-        return { ...prev, defaultOutroSeconds: nextVal };
-      });
+      applyOutro(effectiveOutro + delta);
     },
-    [onUpdateConfig, resolved.outroSeconds]
+    [applyOutro, effectiveOutro]
   );
+
+  const commitIntroDraft = useCallback(() => {
+    const parsed = parseSkipDurationInput(introDraft);
+    if (parsed === null) {
+      setIntroDraft(String(effectiveIntro));
+      onToast("请输入秒数（如 90）或分:秒（如 1:30）");
+      return;
+    }
+    setIntroDraft(String(parsed));
+    if (parsed !== effectiveIntro || !config.enabled) {
+      applyIntro(parsed);
+      onToast(parsed === 0 ? "已关闭片头跳过（0s）" : `片头跳过已设为 ${formatPlayerTime(parsed)}`);
+    }
+  }, [applyIntro, config.enabled, effectiveIntro, introDraft, onToast]);
+
+  const commitOutroDraft = useCallback(() => {
+    const parsed = parseSkipDurationInput(outroDraft);
+    if (parsed === null) {
+      setOutroDraft(String(effectiveOutro));
+      onToast("请输入秒数（如 90）或分:秒（如 1:30）");
+      return;
+    }
+    setOutroDraft(String(parsed));
+    if (parsed !== effectiveOutro || !config.enabled) {
+      applyOutro(parsed);
+      onToast(parsed === 0 ? "已关闭片尾跳过（0s）" : `片尾跳过已设为 ${formatPlayerTime(parsed)}`);
+    }
+  }, [applyOutro, config.enabled, effectiveOutro, onToast, outroDraft]);
 
   const markCurrentAsIntro = useCallback(() => {
     if (currentTime <= 0 || (duration > 0 && currentTime > duration * 0.5)) {
       onToast("当前播放位置不适合作为片头（需位于前50%）");
       return;
     }
-    const secs = Math.round(currentTime);
-    onUpdateConfig((prev) => ({ ...prev, defaultIntroSeconds: secs }));
-    onApplyToSeries(secs, resolved.outroSeconds);
+    const secs = clampSkipSeconds(currentTime);
+    onApplyToSeries(secs, effectiveOutro);
     onToast(`已将当前位置 ${formatPlayerTime(secs)} 标记为本剧片头`);
-  }, [currentTime, duration, onApplyToSeries, onToast, onUpdateConfig, resolved.outroSeconds]);
+  }, [currentTime, duration, effectiveOutro, onApplyToSeries, onToast]);
 
   const markCurrentAsOutro = useCallback(() => {
     if (duration <= 0 || currentTime < duration * 0.5) {
       onToast("当前播放位置不适合作为片尾（需位于后50%）");
       return;
     }
-    const secs = Math.round(duration - currentTime);
-    onUpdateConfig((prev) => ({ ...prev, defaultOutroSeconds: secs }));
-    onApplyToSeries(resolved.introSeconds, secs);
+    const secs = clampSkipSeconds(duration - currentTime);
+    onApplyToSeries(effectiveIntro, secs);
     onToast(`已将剩余时长 ${formatPlayerTime(secs)} 标记为本剧片尾`);
-  }, [currentTime, duration, onApplyToSeries, onToast, onUpdateConfig, resolved.introSeconds]);
+  }, [currentTime, duration, effectiveIntro, onApplyToSeries, onToast]);
 
   const hasSeriesCustom = Boolean(config.seriesSettings[resolved.seriesKey]);
 
@@ -101,7 +145,7 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
           }}
           className={`maobu-player-chip-btn ${config.enabled ? "active" : ""}`}
         >
-          {config.enabled ? "开" : "关"}
+          {config.enabled ? "已开启" : "已关闭"}
         </button>
       </div>
 
@@ -133,7 +177,7 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
 
       <div className="maobu-player-subtitle-section">
         <div className="maobu-player-subtitle-section-title">
-          <span>剧集自动识别</span>
+          <span>内嵌章节识别</span>
           <button
             type="button"
             disabled={!config.enabled}
@@ -141,18 +185,49 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
               onUpdateConfig((prev) => ({ ...prev, autoDetect: !prev.autoDetect }))
             }
             className={`maobu-player-chip-btn ${config.autoDetect && config.enabled ? "active" : ""}`}
+            title="自动章节：仅跳过 MKV/MP4 真实内嵌章节或本剧手动标记，绝不盲跳；手动固定：套用下方固定秒数"
           >
-            {config.autoDetect ? "自动" : "手动"}
+            {config.autoDetect ? "自动章节" : "手动固定"}
           </button>
         </div>
       </div>
 
       <div className="maobu-player-subtitle-section">
         <div className="maobu-player-subtitle-section-title">
-          <span>片头</span>
-          <span className="maobu-player-val-mono">
-            {formatPlayerTime(resolved.introSeconds)}
-          </span>
+          <span>片头（秒或分:秒）</span>
+          <div className="maobu-player-skip-input-group">
+            <label className="maobu-player-skip-input-wrap">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="手动设置片头跳过时长"
+                className="maobu-player-skip-input"
+                value={introDraft}
+                disabled={!config.enabled}
+                placeholder="如 90 或 1:30"
+                onChange={(e) => setIntroDraft(e.target.value)}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={commitIntroDraft}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitIntroDraft();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setIntroDraft(String(effectiveIntro));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="maobu-player-skip-input-unit">s</span>
+            </label>
+            <span className="maobu-player-val-mono">
+              {resolved.source === "chapter" && resolved.introStartSeconds > 0
+                ? `${formatPlayerTime(resolved.introStartSeconds)}–${formatPlayerTime(resolved.introEndSeconds)}`
+                : formatPlayerTime(effectiveIntro)}
+            </span>
+          </div>
         </div>
         <div className="maobu-player-skip-presets">
           {PRESET_SECONDS.map((sec) => (
@@ -160,13 +235,10 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
               key={sec}
               type="button"
               disabled={!config.enabled}
-              onClick={() => {
-                onUpdateConfig((prev) => ({ ...prev, defaultIntroSeconds: sec }));
-                onApplyToSeries(sec, resolved.outroSeconds);
-              }}
-              className={`maobu-player-skip-preset-chip ${resolved.introSeconds === sec ? "active" : ""}`}
+              onClick={() => applyIntro(sec)}
+              className={`maobu-player-skip-preset-chip ${effectiveIntro === sec ? "active" : ""}`}
             >
-              {sec}s
+              {sec === 0 ? "不跳" : `${sec}s`}
             </button>
           ))}
           <div className="maobu-player-skip-step-group">
@@ -201,10 +273,38 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
 
       <div className="maobu-player-subtitle-section">
         <div className="maobu-player-subtitle-section-title">
-          <span>片尾</span>
-          <span className="maobu-player-val-mono">
-            {formatPlayerTime(resolved.outroSeconds)}
-          </span>
+          <span>片尾（秒或分:秒）</span>
+          <div className="maobu-player-skip-input-group">
+            <label className="maobu-player-skip-input-wrap">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="手动设置片尾跳过时长"
+                className="maobu-player-skip-input"
+                value={outroDraft}
+                disabled={!config.enabled}
+                placeholder="如 90 或 1:30"
+                onChange={(e) => setOutroDraft(e.target.value)}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={commitOutroDraft}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitOutroDraft();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setOutroDraft(String(effectiveOutro));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="maobu-player-skip-input-unit">s</span>
+            </label>
+            <span className="maobu-player-val-mono">
+              {formatPlayerTime(effectiveOutro)}
+            </span>
+          </div>
         </div>
         <div className="maobu-player-skip-presets">
           {PRESET_SECONDS.map((sec) => (
@@ -212,13 +312,10 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
               key={sec}
               type="button"
               disabled={!config.enabled}
-              onClick={() => {
-                onUpdateConfig((prev) => ({ ...prev, defaultOutroSeconds: sec }));
-                onApplyToSeries(resolved.introSeconds, sec);
-              }}
-              className={`maobu-player-skip-preset-chip ${resolved.outroSeconds === sec ? "active" : ""}`}
+              onClick={() => applyOutro(sec)}
+              className={`maobu-player-skip-preset-chip ${effectiveOutro === sec ? "active" : ""}`}
             >
-              {sec}s
+              {sec === 0 ? "不跳" : `${sec}s`}
             </button>
           ))}
           <div className="maobu-player-skip-step-group">

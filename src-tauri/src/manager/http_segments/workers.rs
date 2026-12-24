@@ -13,16 +13,30 @@ pub(super) async fn run(session: Arc<Session>, children: &TaskTracker) -> Option
             Ok(Err(cause)) => cause,
             Err(cause) => format!("Worker 异常终止: {cause}"),
         };
-        // Preserve a refreshable expired-link sentinel over secondary cancellation/retry errors.
-        if error.as_ref().is_none_or(|previous| {
-            !previous.starts_with(CLOUD_LINK_DEAD_PREFIX)
-                && cause.starts_with(CLOUD_LINK_DEAD_PREFIX)
-        }) {
+        // A confirmed validator change takes priority over a suspected expired link.
+        if error
+            .as_ref()
+            .is_none_or(|previous| error_priority(&cause) > error_priority(previous))
+        {
             error = Some(cause);
         }
         session.worker_cancel.cancel();
     }
     error
+}
+
+fn error_priority(error: &str) -> u8 {
+    if error.starts_with(REMOTE_CHANGED_PREFIX) {
+        4
+    } else if http_cooldown::deferred_message(error).is_some() {
+        3
+    } else if error.starts_with(CLOUD_LINK_DEAD_PREFIX) {
+        2
+    } else if error == "任务已暂停" {
+        0
+    } else {
+        1
+    }
 }
 
 async fn stagger(index: u8, session: &Session) {
@@ -33,6 +47,10 @@ async fn stagger(index: u8, session: &Session) {
         60
     } else if session.config.url.contains("mypikpak.com") {
         40
+    } else if media_source::is_twitter_cdn(&session.config.url)
+        || media_source::is_douyin_cdn(&session.config.url)
+    {
+        30
     } else {
         0
     };
@@ -106,8 +124,5 @@ async fn execute_window(
         SEGMENT_PENDING
     };
     runtime.status.store(status, Ordering::Relaxed);
-    if result.is_err() {
-        session.worker_cancel.cancel();
-    }
     result
 }

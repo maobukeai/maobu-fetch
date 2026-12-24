@@ -53,7 +53,16 @@ impl Harness {
         self.manager.store.get_task(id).await.unwrap().unwrap()
     }
     pub async fn wait(&self, id: &str, status: TaskStatus) -> DownloadTask {
-        tokio::time::timeout(Duration::from_secs(12), async {
+        self.wait_with_timeout(id, status, Duration::from_secs(12))
+            .await
+    }
+    pub async fn wait_with_timeout(
+        &self,
+        id: &str,
+        status: TaskStatus,
+        limit: Duration,
+    ) -> DownloadTask {
+        let result = tokio::time::timeout(limit, async {
             loop {
                 let row = self.row(id).await;
                 if row.status == status && !self.manager.controls.lock().await.contains_key(id) {
@@ -69,8 +78,20 @@ impl Harness {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await
-        .expect("native DownloadManager must settle within bounded time")
+        .await;
+        match result {
+            Ok(task) => task,
+            Err(_) => {
+                let task = self.row(id).await;
+                panic!(
+                    "native DownloadManager did not settle in {limit:?}: {:?}, {}/{} bytes, {:?}",
+                    task.status,
+                    task.downloaded_bytes,
+                    task.total_bytes,
+                    task.error.as_deref().map(redact_sensitive)
+                );
+            }
+        }
     }
     pub async fn pause(&self, id: &str) {
         tokio::time::timeout(Duration::from_secs(2), self.manager.action(id, "pause"))
@@ -160,11 +181,14 @@ async fn construct(
         path_reservation: Mutex::new(()),
         power_action: Mutex::new(PowerActionRuntime::default()),
         dispatcher: Notify::new(),
+        limit_schedule_notify: Notify::new(),
+        metered_wake: Notify::new(),
         shutting_down: AtomicBool::new(false),
         bandwidth_allocation: Mutex::new(None),
         app,
         bandwidth_scheduler: BandwidthScheduler::new(0),
         quark_refresh_fixture: RwLock::new(None),
+        mtproto_transfer_gate: RwLock::new(()),
         bt: crate::bt::BtEngine::with_data_dir(data.join("session")),
     })
 }

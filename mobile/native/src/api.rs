@@ -4,7 +4,7 @@ use crate::{
     platform::{DIRS, ENGINE},
 };
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc};
 
 #[path = "api_desktop.rs"]
 mod desktop;
@@ -518,7 +518,6 @@ async fn add(m: &SharedManager, p: &mut Value) -> Result<Value, String> {
 }
 
 async fn bt_command(m: &SharedManager, cmd: &str, mut p: Value) -> Result<Value, String> {
-    use base64::Engine;
     let id = p["id"].as_str().unwrap_or_default();
     match cmd {
         "bt_task_add" => {
@@ -554,20 +553,14 @@ async fn bt_command(m: &SharedManager, cmd: &str, mut p: Value) -> Result<Value,
         }
         "bt_inspect_torrent" => {
             if let Some(b64) = p["torrentBase64"].as_str() {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64)
-                    .map_err(|_| "种子文件编码无效")?;
+                let bytes = crate::bt::decode_torrent_base64(b64)?;
                 return encoded(crate::bt::inspect_torrent_bytes(&bytes)?);
             }
             let source = required(&p, "source")?;
             if source.trim().to_ascii_lowercase().starts_with("magnet:") {
                 return encoded(m.bt.inspect_magnet(source, 12).await?);
             }
-            let path = PathBuf::from(source);
-            let bytes = tokio::fs::read(path)
-                .await
-                .map_err(|_| "无法读取种子文件")?;
-            encoded(crate::bt::inspect_torrent_bytes(&bytes)?)
+            encoded(crate::bt::inspect_torrent_file(Path::new(source)).await?)
         }
         _ => Err("不支持的 BT 操作".into()),
     }

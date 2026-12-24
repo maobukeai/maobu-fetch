@@ -47,7 +47,7 @@ public final class ProbeService extends Service {
         String page = input.getString("url", "");
         String mode = input.getString("proxyMode", "system");
         try {
-            String manual = input.getString("proxyUrl", "");
+            String manual = normalizeProxyUrl(input.getString("proxyUrl", ""));
             Proxy proxy = "manual".equals(mode) ? parseProxy(manual) : "none".equals(mode) ? Proxy.NO_PROXY : null;
             int[] last = {-1};
             File wheel = installer.requireVerified(input.getBoolean("install"), proxy, bytes -> {
@@ -75,10 +75,17 @@ public final class ProbeService extends Service {
         });
     }
 
+    private static String normalizeProxyUrl(String value) {
+        if (value == null) return "";
+        String trimmed = value.trim();
+        if (trimmed.isEmpty() || trimmed.contains("://")) return trimmed;
+        return "http://" + trimmed;
+    }
+
     private static Proxy parseProxy(String value) throws Exception {
-        URI uri = new URI(value);
+        URI uri = new URI(normalizeProxyUrl(value));
         if (uri.getHost() == null || uri.getUserInfo() != null) throw new java.io.IOException("代理无效");
-        boolean socks = "socks5".equals(uri.getScheme()) || "socks5h".equals(uri.getScheme());
+        boolean socks = "socks5".equalsIgnoreCase(uri.getScheme()) || "socks5h".equalsIgnoreCase(uri.getScheme());
         int port = uri.getPort() < 0 ? (socks ? 1080 : 80) : uri.getPort();
         return new Proxy(socks ? Proxy.Type.SOCKS : Proxy.Type.HTTP, InetSocketAddress.createUnresolved(uri.getHost(), port));
     }

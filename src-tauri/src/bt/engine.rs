@@ -9,11 +9,13 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
         Arc,
     },
     time::Duration,
 };
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -35,6 +37,8 @@ pub struct BtEngine {
     pub(super) dht_entry_cache: Mutex<Vec<SocketAddr>>,
     #[cfg(test)]
     pub(super) force_live_network: AtomicBool,
+    #[cfg(test)]
+    pub(super) local_bootstrap_tracker: Option<String>,
 }
 
 pub(super) struct SpeedSample {
@@ -51,6 +55,13 @@ impl BtEngine {
         Self {
             data_dir: std::sync::RwLock::new(Some(data_dir)),
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_data_dir_and_settings(data_dir: PathBuf, settings: AppSettings) -> Self {
+        Self {
+            last_settings: Mutex::new(Some(settings)),
+            ..Self::with_data_dir(data_dir)
         }
     }
 
@@ -104,30 +115,50 @@ impl BtEngine {
         PathBuf::from(".maobu-fetch/session")
     }
 
+    pub(super) async fn task_session(&self, settings: &AppSettings) -> Result<Arc<Session>, String> {
+        // 启动中的任务可能携带保存设置前的快照，不能用它覆盖最新代理配置。
+        self.session_with_settings(Some(settings), true).await
+    }
+
     pub(super) async fn get_or_init_session(
         &self,
         settings_override: Option<&AppSettings>,
     ) -> Result<Arc<Session>, String> {
-        let settings_to_apply = if let Some(settings) = settings_override {
-            let mut last_settings = self.last_settings.lock().await;
-            *last_settings = Some(settings.clone());
-            Some(settings.clone())
-        } else {
-            self.last_settings.lock().await.clone()
-        };
+        self.session_with_settings(settings_override, false).await
+    }
 
+    async fn session_with_settings(
+        &self,
+        settings_override: Option<&AppSettings>,
+        initial_only: bool,
+    ) -> Result<Arc<Session>, String> {
         let mut guard = self.session.lock().await;
-        if let Some(session) = guard.as_ref() {
-            if let Some(settings) = settings_to_apply.as_ref() {
-                self.apply_session_limits(session, settings);
+        if let Some(settings) = settings_override {
+            if !initial_only || self.last_settings.lock().await.is_none() {
+                self.update_session_settings(guard.as_deref(), settings).await?;
             }
+        }
+        if let Some(session) = guard.as_ref() {
             return Ok(session.clone());
         }
+        let saved = self.last_settings.lock().await.clone();
+        let has_settings = saved.is_some();
+        let eff_settings = saved.unwrap_or_default();
 
         let default_dir = self.resolve_data_dir();
         tokio::fs::create_dir_all(&default_dir)
             .await
             .map_err(|e| format!("创建 BT 会话目录失败：{e}"))?;
+        let live_net = self.live_network_enabled();
+        let ipv4_only = !dht_bootstrap::has_global_ipv6();
+        let dht_path = default_dir.join("dht.json");
+        let bootstrap_addrs = if eff_settings.bt_dht_enabled {
+            self.build_dht_bootstrap(&dht_path, &eff_settings).await
+        } else {
+            None
+        };
+        let requested_port = resolve_listen_port(eff_settings.bt_listen_port);
+        // 预览可能在可选网络引导期间取消。原生会话即将访问持久化数据时才消费标记。
         let clean_marker = default_dir.join("maobu-clean-shutdown");
         let restore_recheck = default_dir.join("session.json").is_file() && !clean_marker.is_file();
         match tokio::fs::remove_file(&clean_marker).await {
@@ -135,17 +166,6 @@ impl BtEngine {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("更新 BT 会话启动标记失败：{error}")),
         }
-
-        let live_net = self.live_network_enabled();
-        let eff_settings = settings_to_apply.clone().unwrap_or_default();
-        let ipv4_only = !dht_bootstrap::has_global_ipv6();
-        let dht_path = default_dir.join("dht.json");
-        let bootstrap_addrs = if live_net && eff_settings.bt_dht_enabled {
-            Some(self.build_dht_bootstrap(&dht_path, &eff_settings).await)
-        } else {
-            None
-        };
-        let requested_port = resolve_listen_port(eff_settings.bt_listen_port);
         let session = create_session_with_fallback(
             &default_dir,
             &eff_settings,
@@ -157,21 +177,36 @@ impl BtEngine {
         )
         .await?;
 
-        if let Some(settings) = settings_to_apply.as_ref() {
-            self.apply_session_limits(&session, settings);
+        if has_settings {
+            self.apply_session_limits(&session, &eff_settings);
         }
         *guard = Some(session.clone());
         tracing::info!(ipv4_only, live_net, "纯 Rust BT 引擎 (librqbit TcpAndUtp) 初始化成功");
         Ok(session)
     }
 
-    async fn build_dht_bootstrap(&self, dht_path: &Path, settings: &AppSettings) -> Vec<String> {
-        let mut addrs: Vec<String> = super::DEFAULT_DHT_BOOTSTRAP
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
+    async fn build_dht_bootstrap(
+        &self,
+        dht_path: &Path,
+        settings: &AppSettings,
+    ) -> Option<Vec<String>> {
+        #[cfg(test)]
+        if let Some(tracker) = self.local_bootstrap_tracker.as_deref() {
+            let entries = dht_bootstrap::discover_dht_entry_nodes(&[], &[tracker], settings).await;
+            return Some(entries.into_iter().map(|addr| addr.to_string()).collect());
+        }
+        if !self.live_network_enabled() {
+            return None;
+        }
+        let hosts = super::DEFAULT_DHT_BOOTSTRAP;
+        let mut addrs: Vec<String> = hosts.iter().map(|s| (*s).to_string()).collect();
         if !dht_bootstrap::dht_table_has_nodes(dht_path) {
-            let discovered = dht_bootstrap::discover_dht_entry_nodes(&[], settings).await;
+            let discovered = dht_bootstrap::discover_dht_entry_nodes(
+                hosts,
+                dht_bootstrap::BOOTSTRAP_TRACKERS,
+                settings,
+            )
+            .await;
             if !discovered.is_empty() {
                 tracing::info!(count = discovered.len(), "BEP-5 Peer-Assisted DHT 引导发现可达节点");
                 *self.dht_entry_cache.lock().await = discovered.clone();
@@ -183,7 +218,7 @@ impl BtEngine {
                 }
             }
         }
-        addrs
+        Some(addrs)
     }
 
     /// 针对磁力 info_hash 快速并发 DHT `get_peers`，失效缓存自动自愈并刷新引导缓存。
@@ -197,6 +232,7 @@ impl BtEngine {
         if !self.live_network_enabled() || !settings.bt_dht_enabled {
             return Vec::new();
         }
+        let deadline = tokio::time::Instant::now() + max_duration;
         let mut seeds = self.dht_entry_cache.lock().await.clone();
         if let Some(dht) = session.get_dht() {
             dht.with_routing_tables(|v4, _| {
@@ -211,14 +247,28 @@ impl BtEngine {
         } else {
             dht_bootstrap::fast_dht_get_peers(info_hash, seeds, max_duration).await
         };
-        if responders.len() < 3 || peers.is_empty() {
-            if responders.is_empty() { self.dht_entry_cache.lock().await.clear(); }
-            let mut fresh = dht_bootstrap::fetch_public_swarm_peers(settings).await;
+        if (responders.len() < 3 || peers.is_empty()) && tokio::time::Instant::now() < deadline {
+            if responders.is_empty() {
+                self.dht_entry_cache.lock().await.clear();
+            }
+            // 等待 DHT 期间可能已经切换代理，下一批 Tracker 查询须使用最新值。
+            let current = self.last_settings.lock().await.clone();
+            let current = current.as_ref().unwrap_or(settings);
+            if !current.bt_dht_enabled {
+                return peers;
+            }
+            let mut fresh = dht_bootstrap::fetch_public_swarm_peers(
+                current,
+                dht_bootstrap::BOOTSTRAP_TRACKERS,
+                deadline.min(tokio::time::Instant::now() + Duration::from_secs(4)),
+            )
+            .await;
             for r in &responders {
                 if !fresh.contains(r) { fresh.push(*r); }
             }
-            if !fresh.is_empty() {
-                let (p2, r2) = dht_bootstrap::fast_dht_get_peers(info_hash, fresh, max_duration).await;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if !fresh.is_empty() && !remaining.is_zero() {
+                let (p2, r2) = dht_bootstrap::fast_dht_get_peers(info_hash, fresh, remaining).await;
                 for p in p2 { if !peers.contains(&p) { peers.push(p); } }
                 for r in r2 { if !responders.contains(&r) { responders.push(r); } }
             }
@@ -300,7 +350,7 @@ fn build_session_opts(
     ipv4_only: bool,
     listen: Option<ListenerOptions>,
     bootstrap_addrs: Option<Vec<String>>,
-) -> SessionOptions {
+) -> Result<SessionOptions, String> {
     let dht = if live_net && settings.bt_dht_enabled {
         Some(librqbit::DhtSessionConfig {
             persistence: Some(librqbit::dht::DhtPersistenceConfig {
@@ -322,10 +372,12 @@ fn build_session_opts(
     } else {
         None
     };
-    SessionOptions {
+    Ok(SessionOptions {
         dht,
         listen,
         connect,
+        disable_automatic_http_proxy: super::tracker_proxy::direct(settings),
+        http_proxy_url: super::tracker_proxy::proxy_url(settings)?,
         ipv4_only,
         trackers: if live_net { session_trackers(settings) } else { HashSet::new() },
         fastresume: true,
@@ -336,7 +388,7 @@ fn build_session_opts(
         restore_recheck,
         disable_local_service_discovery: true,
         ..Default::default()
-    }
+    })
 }
 
 async fn create_session_with_fallback(
@@ -384,7 +436,7 @@ async fn create_session_with_fallback(
             v4,
             listen_opt,
             bootstrap_addrs.clone(),
-        );
+        )?;
         match Session::new_with_opts(default_dir.to_path_buf(), opts).await {
             Ok(session) => return Ok(session),
             Err(err) => {

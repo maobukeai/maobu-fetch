@@ -36,6 +36,8 @@ final class FxEmbedChecks {
         check(!XDirect.isStatus("https://fxtwitter.com.fake.invalid/Sample/status/123"),"接受了仿冒 X 镜像域");
         String shortHtml="<noscript><META content=\"0;URL=https://twitter.com/example/status/123?s=20&amp;t=test\" http-equiv='Refresh'></noscript>";
         check(XDirect.fxEndpoint(URI.create(XDirect.shortRefresh(shortHtml))).toString().endsWith("/status/123"),"未处理短链页面的零延迟跳转");
+        String quotedShortHtml="<meta http-equiv=\"refresh\" content=\"0;URL='https://x.com/example/status/123?s=20'\">";
+        check(XDirect.fxEndpoint(URI.create(XDirect.shortRefresh(quotedShortHtml))).toString().endsWith("/status/123"),"未剥离短链 refresh 内层引号");
         check(XDirect.shortRefresh("<a href='https://x.com/i/status/9'>x</a>")==null,"短链页面中的无关链接被当作跳转");
         String space="https://x.com/i/spaces/1WXKPoAdYjngJK";
         check(XDirect.canonicalSpace(URI.create("https://mobile.twitter.com/i/spaces/1WXKPoAdYjngJK/peek?s=20")).toString().equals(space),"X Spaces 分享地址没有规范化");
@@ -89,6 +91,22 @@ final class FxEmbedChecks {
         rejected(body);
         variants.getJSONObject(0).put("_has_drm",false);
         check(FxEmbedPost.parse(body,ID,PAGE).formats.size()==7,"未声明保护的清晰度被丢弃");
+        String dynTok=XDirect.syndicationToken("1349794411333394432");
+        check(!dynTok.isEmpty() && !"5".equals(dynTok) && dynTok.matches("[1-9a-z]+"),"X 动态 syndication token 计算异常");
+        JSONObject vxBody=new JSONObject().put("tweetID",ID).put("text","Vx clip").put("possibly_sensitive",false)
+                .put("media_extended",new JSONArray()
+                        .put(new JSONObject().put("id_str","13_333").put("type","video")
+                                .put("url",CDN+"1280x720/test.mp4")
+                                .put("size",new JSONObject().put("width",1280).put("height",720)))
+                        .put(new JSONObject().put("type","image").put("url","https://pbs.twimg.com/media/vx.jpg")));
+        PlatformMedia.Result vx=VxTwitterPost.parse(vxBody,ID,PAGE);
+        check("VxTwitter".equals(vx.source) && vx.omitAccountHeaders && vx.formats.size()==2
+                && vx.formats.get(0).height==720 && vx.formats.get(1).url.endsWith("name=orig"),
+                "VxTwitter 兜底解析结果异常");
+        boolean rejectedSensitive=false;
+        try { VxTwitterPost.parse(new JSONObject(vxBody.toString()).put("possibly_sensitive",true),ID,PAGE); }
+        catch(XMediaAccess.NeedsAccount expected) { rejectedSensitive=true; }
+        check(rejectedSensitive,"VxTwitter 未拦截敏感内容进入官方会话");
     }
 
     static PlatformMedia.Result resolve(Instrumentation test,Activity activity,String page,XDirect.Connections network) throws Exception {

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.webkit.WebSettings;
 import app.maobu.fetch.media.PlatformMedia;
 import java.io.File;
@@ -24,10 +25,13 @@ public final class XTaskCheck {
             JSONObject headers=request.getJSONObject("headers");
             EngineSmokeRunner.check(headers.length()==1 && headers.has("User-Agent"),"第三方媒体任务携带了会话或来源信息");
         }
+        long started=SystemClock.elapsedRealtime();
         String id=MobileCommands.add(activity,request).getString("id");
         MediaExtractor reader=new MediaExtractor();
         try {
-            File file=EngineSmokeRunner.awaitFile(id);
+            // This optional probe downloads from a public CDN on the device's network.
+            File file=EngineSmokeRunner.awaitFile(id,180_000);
+            output.putLong("downloadMillis",SystemClock.elapsedRealtime()-started);
             EngineSmokeRunner.check(file.isFile() && file.getName().equals(filename),"任务完成文件与预期不同");
             MessageDigest sha=MessageDigest.getInstance("SHA-256");
             try(InputStream in=new FileInputStream(file)) {

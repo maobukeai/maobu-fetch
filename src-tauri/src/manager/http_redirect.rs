@@ -46,7 +46,7 @@ pub(super) async fn send(
         let response = tokio::select! {
             biased;
             _ = cancel.cancelled()=>return Err("任务已暂停".into()),
-            result=client.execute(request)=>result.map_err(|error|format!("下载请求失败：{}",error.without_url()))?,
+            result=client.execute(request)=>result.map_err(|error|friendly_reqwest(error.without_url()))?,
         };
         if !matches!(
             response.status(),

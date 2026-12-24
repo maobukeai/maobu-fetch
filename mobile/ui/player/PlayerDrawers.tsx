@@ -1,12 +1,13 @@
 import { useMediaText } from "../media-text";
 import { CustomSelect } from "../components/CustomSelect";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Camera, Copy, Download, ExternalLink, ListFilter, Minus, Plus, Repeat, Repeat1, Search, Shuffle, SkipForward, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Bookmark, Camera, Copy, Download, ExternalLink, ListFilter, Minus, Plus, Repeat, Repeat1, Search, Shuffle, SkipForward, Upload, X } from "lucide-react";
 import type { PlayerItem } from "./local-videos";
 import { mediaFileFolder, taskMediaKey } from "../task-media-file";
 import { bytes } from "../model";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { PLAYBACK_RATES, type PlaylistSortType, type PlayMode } from "../../../src/components/player/player-ui-model";
+import { formatPlayerTime, PLAYBACK_RATES, type PlaylistSortType, type PlayMode } from "../../../src/components/player/player-ui-model";
+import { clampSkipSeconds, parseSkipDurationInput } from "../../../src/components/player/skip/SkipIntroOutroManager";
 import type { SubtitleStyleConfig } from "../../../src/types";
 import type { ResolvedSkipSettings, SkipIntroOutroConfig } from "../../../src/components/player/skip/SkipTypes";
 import {
@@ -63,6 +64,9 @@ export function PlayerDrawers({
   onSubtitleAppearanceChange,
   skipConfig,
   resolvedSkip,
+  currentTime = 0,
+  duration = 0,
+  onToast,
   onUpdateSkip,
   onCapture,
   onCopyFrame,
@@ -99,6 +103,9 @@ export function PlayerDrawers({
   onSubtitleAppearanceChange: (value: SubtitleStyleConfig) => void;
   skipConfig: SkipIntroOutroConfig;
   resolvedSkip: ResolvedSkipSettings;
+  currentTime?: number;
+  duration?: number;
+  onToast?: (msg: string) => void;
   onUpdateSkip: (next: SkipIntroOutroConfig) => void;
   onCapture?: () => void;
   onCopyFrame?: () => void;
@@ -110,9 +117,21 @@ export function PlayerDrawers({
   const [queueSort, setQueueSort] = useState<PlaylistSortType>("default");
   const [queueFilterOpen, setQueueFilterOpen] = useState(false);
   const [subtitleTab, setSubtitleTab] = useState<"tracks" | "style">("tracks");
+  const effectiveIntro = skipConfig.enabled ? resolvedSkip.introSeconds : skipConfig.defaultIntroSeconds;
+  const effectiveOutro = skipConfig.enabled ? resolvedSkip.outroSeconds : skipConfig.defaultOutroSeconds;
+  const [introDraft, setIntroDraft] = useState(String(effectiveIntro));
+  const [outroDraft, setOutroDraft] = useState(String(effectiveOutro));
   const visibleQueue = useMemo(() => filterPlayerQueue(playlist, queueSearch, queueSort), [playlist, queueSearch, queueSort]);
   const popRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<PopPlacement>({ style: {}, fromRail: false });
+
+  useEffect(() => {
+    setIntroDraft(String(effectiveIntro));
+  }, [effectiveIntro]);
+
+  useEffect(() => {
+    setOutroDraft(String(effectiveOutro));
+  }, [effectiveOutro]);
 
   const updatePlacement = useCallback(() => {
     if (!drawer) return;
@@ -195,10 +214,14 @@ export function PlayerDrawers({
   };
 
   function updateSeriesSkip(introSeconds: number, outroSeconds: number) {
-    const safeIntro = Math.max(0, Math.min(600, Math.round(introSeconds || 0)));
-    const safeOutro = Math.max(0, Math.min(600, Math.round(outroSeconds || 0)));
+    const safeIntro = clampSkipSeconds(introSeconds);
+    const safeOutro = clampSkipSeconds(outroSeconds);
     onUpdateSkip({
       ...skipConfig,
+      enabled: true,
+      autoDetect: resolvedSkip.source === "chapter" ? false : skipConfig.autoDetect,
+      defaultIntroSeconds: safeIntro,
+      defaultOutroSeconds: safeOutro,
       seriesSettings: {
         ...skipConfig.seriesSettings,
         [resolvedSkip.seriesKey]: {
@@ -208,6 +231,44 @@ export function PlayerDrawers({
         },
       },
     });
+  }
+
+  function commitSkipDraft(kind: "intro" | "outro", raw: string) {
+    const parsed = parseSkipDurationInput(raw);
+    const fallback = kind === "intro" ? effectiveIntro : effectiveOutro;
+    if (parsed === null) {
+      if (kind === "intro") setIntroDraft(String(fallback));
+      else setOutroDraft(String(fallback));
+      onToast?.(viewText("drawer.skipInputInvalid"));
+      return;
+    }
+    if (kind === "intro") {
+      setIntroDraft(String(parsed));
+      updateSeriesSkip(parsed, effectiveOutro);
+    } else {
+      setOutroDraft(String(parsed));
+      updateSeriesSkip(effectiveIntro, parsed);
+    }
+  }
+
+  function markCurrentPosition(kind: "intro" | "outro") {
+    if (kind === "intro") {
+      if (currentTime <= 0 || (duration > 0 && currentTime > duration * 0.5)) {
+        onToast?.(viewText("drawer.introMarkInvalid"));
+        return;
+      }
+      const secs = clampSkipSeconds(currentTime);
+      updateSeriesSkip(secs, effectiveOutro);
+      onToast?.(viewText("drawer.introMarked", { time: formatPlayerTime(secs) }));
+      return;
+    }
+    if (duration <= 0 || currentTime < duration * 0.5) {
+      onToast?.(viewText("drawer.outroMarkInvalid"));
+      return;
+    }
+    const secs = clampSkipSeconds(duration - currentTime);
+    updateSeriesSkip(effectiveIntro, secs);
+    onToast?.(viewText("drawer.outroMarked", { time: formatPlayerTime(secs) }));
   }
 
   const activeRateIndex = Math.max(0, PLAYBACK_RATES.findIndex(r => Math.abs(playbackRate - r) < 0.01));
@@ -566,36 +627,112 @@ export function PlayerDrawers({
 
           {drawer === "skip" && (
             <div className={`mpSkipRail${skipConfig.enabled ? "" : " isDisabled"}`}>
-              <label className="mpSkipCell">
+              <div className="mpSkipRow">
                 <span className="mpSkipCellLabel">{viewText("drawer.introShort")}</span>
-                <span className="mpSkipCellInput">
-                  <input
-                    type="number"
-                    min={0}
-                    max={600}
-                    aria-label={viewText("drawer.introSeconds")}
-                    value={resolvedSkip.introSeconds}
+                <div className="mpSkipStepper">
+                  <button
+                    type="button"
+                    className="mpSkipStepBtn"
+                    aria-label={viewText("drawer.decrease5s")}
                     disabled={!skipConfig.enabled}
-                    onChange={event => updateSeriesSkip(Number(event.target.value), resolvedSkip.outroSeconds)}
-                  />
-                  <span className="mpSkipUnit" aria-hidden="true">s</span>
-                </span>
-              </label>
-              <label className="mpSkipCell">
+                    onClick={() => updateSeriesSkip(effectiveIntro - 5, effectiveOutro)}
+                  >
+                    -5
+                  </button>
+                  <label className="mpSkipCellInput">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={viewText("drawer.introSeconds")}
+                      value={introDraft}
+                      disabled={!skipConfig.enabled}
+                      onChange={event => setIntroDraft(event.target.value)}
+                      onFocus={event => event.currentTarget.select()}
+                      onBlur={() => commitSkipDraft("intro", introDraft)}
+                      onKeyDown={event => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          commitSkipDraft("intro", introDraft);
+                          event.currentTarget.blur();
+                        }
+                      }}
+                    />
+                    <span className="mpSkipUnit" aria-hidden="true">s</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="mpSkipStepBtn"
+                    aria-label={viewText("drawer.increase5s")}
+                    disabled={!skipConfig.enabled}
+                    onClick={() => updateSeriesSkip(effectiveIntro + 5, effectiveOutro)}
+                  >
+                    +5
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="mpSkipMarkBtn"
+                  aria-label={viewText("drawer.markIntro")}
+                  disabled={!skipConfig.enabled || duration <= 0}
+                  onClick={() => markCurrentPosition("intro")}
+                >
+                  <Bookmark size={10} aria-hidden="true" />
+                  <span>{viewText("drawer.markCurrent")}</span>
+                </button>
+              </div>
+              <div className="mpSkipRow">
                 <span className="mpSkipCellLabel">{viewText("drawer.outroShort")}</span>
-                <span className="mpSkipCellInput">
-                  <input
-                    type="number"
-                    min={0}
-                    max={600}
-                    aria-label={viewText("drawer.outroSeconds")}
-                    value={resolvedSkip.outroSeconds}
+                <div className="mpSkipStepper">
+                  <button
+                    type="button"
+                    className="mpSkipStepBtn"
+                    aria-label={viewText("drawer.decrease5s")}
                     disabled={!skipConfig.enabled}
-                    onChange={event => updateSeriesSkip(resolvedSkip.introSeconds, Number(event.target.value))}
-                  />
-                  <span className="mpSkipUnit" aria-hidden="true">s</span>
-                </span>
-              </label>
+                    onClick={() => updateSeriesSkip(effectiveIntro, effectiveOutro - 5)}
+                  >
+                    -5
+                  </button>
+                  <label className="mpSkipCellInput">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={viewText("drawer.outroSeconds")}
+                      value={outroDraft}
+                      disabled={!skipConfig.enabled}
+                      onChange={event => setOutroDraft(event.target.value)}
+                      onFocus={event => event.currentTarget.select()}
+                      onBlur={() => commitSkipDraft("outro", outroDraft)}
+                      onKeyDown={event => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          commitSkipDraft("outro", outroDraft);
+                          event.currentTarget.blur();
+                        }
+                      }}
+                    />
+                    <span className="mpSkipUnit" aria-hidden="true">s</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="mpSkipStepBtn"
+                    aria-label={viewText("drawer.increase5s")}
+                    disabled={!skipConfig.enabled}
+                    onClick={() => updateSeriesSkip(effectiveIntro, effectiveOutro + 5)}
+                  >
+                    +5
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="mpSkipMarkBtn"
+                  aria-label={viewText("drawer.markOutro")}
+                  disabled={!skipConfig.enabled || duration <= 0}
+                  onClick={() => markCurrentPosition("outro")}
+                >
+                  <Bookmark size={10} aria-hidden="true" />
+                  <span>{viewText("drawer.markCurrent")}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

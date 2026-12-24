@@ -1,6 +1,6 @@
 import { signedFetch, signedGet, compatFetch, focusDesktop, PROBE_TIMEOUT_MS } from "./protocol.js";
 import { interceptBrowserDownload, evaluateDownload, skipUnpairedDownload, notifyThrottled, recoverStuckTakeovers, recordIgnoredDownload, takeoverRecordUrl, markPendingTakeover, releaseBrowserDownload } from "./interceptor.js";
-import { bridgeMediaTask } from "./media-selection.js";
+import { bridgeMediaTask, isPublicXExtractor } from "./media-selection.js";
 import { requestPageWithTrackingFallback } from "./rules.js";
 import { buildCookieHeader, readQuarkCredentialJar } from "./auth-download.js";
 import { readTargetCookies } from "./cookie-context.js";
@@ -222,7 +222,7 @@ async function sendPageMedia(url, title, tab) {
   }
 
   const mediaHeaders = {};
-  if (pageCookie) mediaHeaders.Cookie = pageCookie;
+  if (pageCookie && !isPublicXExtractor(probeData?.extractor)) mediaHeaders.Cookie = pageCookie;
   if (referer) mediaHeaders.Referer = referer;
   if (userAgent) mediaHeaders["User-Agent"] = userAgent;
   await sendTask(probeUrl, task.fileName, {

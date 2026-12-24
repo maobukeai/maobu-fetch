@@ -149,6 +149,7 @@ export function Details({
   const [speedHistory, setSpeedHistory] = useState<number[]>([]);
   const latestSpeedRef = useRef(0);
   const activeTaskIdRef = useRef<string | undefined>(undefined);
+  const isTaskDownloading = task?.status === "downloading";
   useEffect(() => {
     latestSpeedRef.current = task?.speed ?? 0;
   }, [task?.speed]);
@@ -157,19 +158,40 @@ export function Details({
     setSpeedHistory([]);
   }, [taskId]);
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (activeTaskIdRef.current === undefined) return;
-      setSpeedHistory((prev) => {
-        const next =
-          prev.length >= SPEED_HISTORY_MAX
-            ? prev.slice(prev.length - SPEED_HISTORY_MAX + 1)
-            : prev.slice();
-        next.push(latestSpeedRef.current);
-        return next;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    // 仅在选中任务处于下载中且页面可见时采样速率曲线，空闲/已完成/后台隐藏零定时重渲染。
+    if (!taskId || !isTaskDownloading) return;
+    let timer: number | undefined;
+    const start = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (activeTaskIdRef.current === undefined || document.hidden) return;
+        setSpeedHistory((prev) => {
+          const next =
+            prev.length >= SPEED_HISTORY_MAX
+              ? prev.slice(prev.length - SPEED_HISTORY_MAX + 1)
+              : prev.slice();
+          next.push(latestSpeedRef.current);
+          return next;
+        });
+      }, 1000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [taskId, isTaskDownloading]);
 
   if (!task) {
     return (

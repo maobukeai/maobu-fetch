@@ -1858,341 +1858,19 @@ pub fn format_douyin_filename(author: &str, title: &str, date: &str) -> String {
 // 注：`MediaPlatformError` 枚举、`classify_platform_error` 调度器与
 // `platform_error_to_chinese` 中文翻译统一在 `crate::manager::diagnose` 中定义
 // （Task 37 规范位置）。本模块仅提供平台特定的辅助识别与直连解析函数：
-// - `extract_twitter_status_id` / `fetch_twitter_tweet_detail` / `convert_twitter_tweet_to_yt_dlp_json`：
+// - `extract_twitter_status_id` / `fetch_twitter_tweet_detail_with_client` / `convert_twitter_tweet_to_yt_dlp_json`：
 //   基于 Twitter Syndication API 直连解析推文视频（耗时约 150ms），跳过慢速 Python yt-dlp 调用。
 // - `classify_twitter_error` / `classify_tiktok_error` / `classify_douyin_error`：
 //   由 `diagnose::classify_platform_error` 在 DRM 检测后分发调用。
 // - `is_twitter_space`：识别 Twitter Spaces 音频 URL。
 // - `format_twitter_filename`：按 `{author}_{tweet_id}_{date}` 模板生成文件名。
 
-/// 从 Twitter/X URL 中提取 Tweet ID（数字串）。
-///
-/// 支持格式：
-/// - `https://x.com/user/status/1812345678901234567`
-/// - `https://twitter.com/i/web/status/1812345678901234567`
-/// - `https://mobile.twitter.com/user/status/1812345678901234567?s=20`
-pub fn extract_twitter_status_id(url: &str) -> Option<String> {
-    let parsed = url::Url::parse(url.trim()).ok()?;
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    if host != "twitter.com"
-        && !host.ends_with(".twitter.com")
-        && host != "x.com"
-        && !host.ends_with(".x.com")
-        && host != "t.co"
-    {
-        return None;
-    }
-    static STATUS_RE: OnceLock<Regex> = OnceLock::new();
-    let re = STATUS_RE.get_or_init(|| Regex::new(r"(?i)/(?:status|statuses)/(\d+)").unwrap());
-    let captures = re.captures(parsed.path())?;
-    Some(captures.get(1)?.as_str().to_string())
-}
-
-/// 通过 Twitter Syndication API 直连获取 Tweet 详情。
-pub async fn fetch_twitter_tweet_detail(tweet_id: &str) -> Result<serde_json::Value, String> {
-    fetch_twitter_tweet_detail_with_credentials(tweet_id, None, None, None).await
-}
-
-/// 通过 Twitter Syndication API 直连获取 Tweet 详情（带可选凭证/UA/Referer）。
-pub async fn fetch_twitter_tweet_detail_with_credentials(
-    tweet_id: &str,
-    cookie: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .connect_timeout(Duration::from_secs(4))
-        .build()
-        .map_err(|e| format!("Twitter 解析客户端构建失败：{e}"))?;
-    fetch_twitter_tweet_detail_with_client(tweet_id, cookie, referer, user_agent, &client).await
-}
-
-pub(crate) async fn fetch_twitter_tweet_detail_with_client(
-    tweet_id: &str,
-    _cookie: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-    client: &reqwest::Client,
-) -> Result<serde_json::Value, String> {
-    if tweet_id.trim().is_empty() {
-        return Err("Twitter tweet_id 为空".into());
-    }
-    let url = format!("https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&token=5");
-
-    let effective_ua = user_agent
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-    let effective_ref = referer
-        .filter(|r| !r.trim().is_empty())
-        .unwrap_or("https://platform.twitter.com/");
-
-    // The public Syndication origin is unrelated to X/Twitter login-cookie domains.
-    // Authenticated tweets retain the scoped cookie-jar yt-dlp fallback below this API.
-    let req = client
-        .get(&url)
-        .header(reqwest::header::USER_AGENT, effective_ua)
-        .header(reqwest::header::REFERER, effective_ref)
-        .header(reqwest::header::ACCEPT, "application/json, text/plain, */*")
-        .header(
-            reqwest::header::ACCEPT_LANGUAGE,
-            "en-US,en;q=0.9,zh-CN;q=0.8",
-        );
-
-    let response = req
-        .send()
-        .await
-        .map_err(|e| format!("Twitter API 请求失败：{e}"))?;
-    let status = response.status();
-    if status == reqwest::StatusCode::NOT_FOUND {
-        return Err("Twitter/X 推文不存在或已被删除".into());
-    }
-    if !status.is_success() {
-        return Err(format!("Twitter API 响应失败：HTTP {status}"));
-    }
-    let body = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Twitter API 读取响应失败：{e}"))?;
-    if body.is_empty() {
-        return Err("Twitter API 返回空响应".into());
-    }
-    let value: serde_json::Value =
-        serde_json::from_slice(&body).map_err(|e| format!("Twitter API JSON 解析失败：{e}"))?;
-    if value.get("text").is_none()
-        && value.get("mediaDetails").is_none()
-        && value.get("video").is_none()
-    {
-        return Err("Twitter API 响应缺少推文核心字段".into());
-    }
-    Ok(value)
-}
-
-fn to_twitter_orig_image_url(raw: &str) -> String {
-    if raw.contains("name=") {
-        static NAME_RE: OnceLock<Regex> = OnceLock::new();
-        let re = NAME_RE.get_or_init(|| Regex::new(r"name=[^&]+").unwrap());
-        re.replace(raw, "name=orig").to_string()
-    } else if raw.contains('?') {
-        format!("{raw}&name=orig")
-    } else {
-        format!("{raw}?name=orig")
-    }
-}
-
-/// 把 Twitter `tweet-result` JSON 转换为 yt-dlp 兼容的 JSON 结构。
-pub fn convert_twitter_tweet_to_yt_dlp_json(detail: &serde_json::Value) -> serde_json::Value {
-    let title = detail
-        .get("text")
-        .and_then(Value::as_str)
-        .unwrap_or("Twitter 媒体");
-    let uploader = detail
-        .get("user")
-        .and_then(|u| u.get("name").or_else(|| u.get("screen_name")))
-        .and_then(Value::as_str);
-    let uploader_id = detail
-        .get("user")
-        .and_then(|u| u.get("screen_name"))
-        .and_then(Value::as_str);
-
-    let mut formats = Vec::new();
-    let mut thumbnails = Vec::new();
-    let mut thumbnail = None;
-    let mut photo_count = 0;
-    let mut has_video = false;
-
-    if let Some(media_arr) = detail.get("mediaDetails").and_then(Value::as_array) {
-        for media in media_arr {
-            if thumbnail.is_none() {
-                if let Some(raw_thumb) = media.get("media_url_https").and_then(Value::as_str) {
-                    thumbnail = Some(to_twitter_orig_image_url(raw_thumb));
-                }
-            }
-            if let Some(video_info) = media.get("video_info") {
-                has_video = true;
-                if let Some(variants) = video_info.get("variants").and_then(Value::as_array) {
-                    let mut mp4_list: Vec<&Value> = variants
-                        .iter()
-                        .filter(|v| {
-                            v.get("content_type").and_then(Value::as_str) == Some("video/mp4")
-                        })
-                        .collect();
-
-                    static RES_RE: OnceLock<Regex> = OnceLock::new();
-                    let res_re =
-                        RES_RE.get_or_init(|| Regex::new(r"/(\d{3,4})x(\d{3,4})/").unwrap());
-
-                    mp4_list.sort_by(|a, b| {
-                        let br_a = a.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
-                        let br_b = b.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
-                        br_b.cmp(&br_a)
-                    });
-
-                    for (idx, var) in mp4_list.iter().enumerate() {
-                        let url = match var.get("url").and_then(Value::as_str) {
-                            Some(u) => u.to_string(),
-                            None => continue,
-                        };
-                        let bitrate = var.get("bitrate").and_then(Value::as_u64);
-
-                        let (width, height) = if let Some(cap) = res_re.captures(&url) {
-                            let w = cap.get(1).and_then(|m| m.as_str().parse::<u64>().ok());
-                            let h = cap.get(2).and_then(|m| m.as_str().parse::<u64>().ok());
-                            (w, h)
-                        } else {
-                            (None, None)
-                        };
-
-                        let format_id = match (height, bitrate) {
-                            (Some(h), _) => format!("http-{h}"),
-                            (None, Some(b)) => format!("http-{}", b / 1000),
-                            _ => format!("http-mp4-{idx}"),
-                        };
-
-                        let format_note = match (height, width) {
-                            (Some(h), Some(w)) => format!("{w}x{h} · mp4 (单文件轻量)"),
-                            (Some(h), None) => format!("{h}p · mp4 (单文件轻量)"),
-                            _ => "mp4 (单文件轻量)".to_string(),
-                        };
-
-                        let codecs = native_tracks::read(var, None);
-                        let mut fmt = serde_json::json!({
-                            "format_id": format_id,
-                            "url": url,
-                            "ext": "mp4",
-                            "vcodec": codecs.video,
-                            "acodec": codecs.audio,
-                            "format_note": format_note,
-                            "protocol": "https"
-                        });
-                        if let Some(w) = width {
-                            fmt["width"] = serde_json::Value::from(w);
-                        }
-                        if let Some(h) = height {
-                            fmt["height"] = serde_json::Value::from(h);
-                        }
-                        if let Some(b) = bitrate {
-                            fmt["tbr"] = serde_json::Value::from(b / 1000);
-                        }
-
-                        formats.push(fmt);
-                    }
-                }
-            } else if let Some(media_url) = media.get("media_url_https").and_then(Value::as_str) {
-                photo_count += 1;
-                let orig_url = to_twitter_orig_image_url(media_url);
-                thumbnails.push(serde_json::json!({ "url": orig_url.clone() }));
-
-                let width = media
-                    .get("original_info")
-                    .and_then(|info| info.get("width"))
-                    .or_else(|| {
-                        media
-                            .get("sizes")
-                            .and_then(|s| s.get("large"))
-                            .and_then(|l| l.get("w"))
-                    })
-                    .and_then(Value::as_u64);
-                let height = media
-                    .get("original_info")
-                    .and_then(|info| info.get("height"))
-                    .or_else(|| {
-                        media
-                            .get("sizes")
-                            .and_then(|s| s.get("large"))
-                            .and_then(|l| l.get("h"))
-                    })
-                    .and_then(Value::as_u64);
-
-                let ext = if orig_url.contains("format=png") || media_url.ends_with(".png") {
-                    "png"
-                } else if orig_url.contains("format=webp") || media_url.ends_with(".webp") {
-                    "webp"
-                } else {
-                    "jpg"
-                };
-
-                let format_note = match (width, height) {
-                    (Some(w), Some(h)) => format!("图片 {w}×{h}"),
-                    _ => format!("图片 {photo_count}"),
-                };
-
-                let mut fmt = serde_json::json!({
-                    "format_id": format!("image-{photo_count}"),
-                    "format_note": format_note,
-                    "url": orig_url,
-                    "ext": ext,
-                    "vcodec": "none",
-                    "acodec": "none"
-                });
-                if let Some(w) = width {
-                    fmt["width"] = serde_json::Value::from(w);
-                }
-                if let Some(h) = height {
-                    fmt["height"] = serde_json::Value::from(h);
-                }
-                formats.push(fmt);
-            }
-        }
-    }
-
-    if formats.is_empty() {
-        if let Some(photos_arr) = detail.get("photos").and_then(Value::as_array) {
-            for (idx, p) in photos_arr.iter().enumerate() {
-                let url_str = match p.get("url").and_then(Value::as_str) {
-                    Some(u) => u,
-                    None => continue,
-                };
-                photo_count += 1;
-                let orig_url = to_twitter_orig_image_url(url_str);
-                if thumbnail.is_none() {
-                    thumbnail = Some(orig_url.clone());
-                }
-                thumbnails.push(serde_json::json!({ "url": orig_url.clone() }));
-                let width = p.get("width").and_then(Value::as_u64);
-                let height = p.get("height").and_then(Value::as_u64);
-                let ext = if orig_url.contains("format=png") || url_str.ends_with(".png") {
-                    "png"
-                } else {
-                    "jpg"
-                };
-                let format_note = match (width, height) {
-                    (Some(w), Some(h)) => format!("图片 {w}×{h}"),
-                    _ => format!("图片 {}", idx + 1),
-                };
-                let mut fmt = serde_json::json!({
-                    "format_id": format!("image-{}", idx + 1),
-                    "format_note": format_note,
-                    "url": orig_url,
-                    "ext": ext,
-                    "vcodec": "none",
-                    "acodec": "none"
-                });
-                if let Some(w) = width {
-                    fmt["width"] = serde_json::Value::from(w);
-                }
-                if let Some(h) = height {
-                    fmt["height"] = serde_json::Value::from(h);
-                }
-                formats.push(fmt);
-            }
-        }
-    }
-
-    let is_gallery = photo_count > 0 && !has_video;
-
-    serde_json::json!({
-        "title": title,
-        "extractor": "twitter",
-        "extractor_key": "Twitter",
-        "uploader": uploader,
-        "uploader_id": uploader_id,
-        "thumbnail": thumbnail,
-        "thumbnails": thumbnails,
-        "formats": formats,
-        "_is_twitter_gallery": is_gallery,
-    })
-}
+mod twitter_syndication;
+pub(crate) use twitter_syndication::{
+    convert_twitter_tweet_to_yt_dlp_json, extract_twitter_status_id,
+    fetch_twitter_tweet_detail_with_client, valid_status_id as valid_twitter_status_id,
+    TWITTER_SYNDICATION_EXTRACTOR,
+};
 
 /// 检测 URL 是否为 Twitter Spaces 音频（Task 39.1 / 39.4）。
 ///
@@ -2874,6 +2552,8 @@ mod douyin_guest_proxy;
 mod douyin_guest_live;
 #[cfg(not(target_os = "android"))]
 mod douyin_guest_webview;
+#[cfg(all(test, windows))]
+pub(crate) use douyin_guest_webview::public_dom as test_guest_dom;
 #[cfg(not(target_os = "android"))]
 pub(crate) use douyin_guest::fetch_douyin_public_work;
 pub(crate) use douyin_guest::public_media as douyin_public_media;
@@ -5419,7 +5099,7 @@ mod tests {
                 }
             }]
         });
-        let converted = convert_twitter_tweet_to_yt_dlp_json(&sample);
+        let converted = convert_twitter_tweet_to_yt_dlp_json(&sample).unwrap();
         assert_eq!(converted["title"], "Hello Twitter Video");
         assert_eq!(converted["extractor"], "twitter");
         let formats = converted["formats"].as_array().unwrap();
@@ -5452,7 +5132,7 @@ mod tests {
                 }
             ]
         });
-        let converted = convert_twitter_tweet_to_yt_dlp_json(&sample);
+        let converted = convert_twitter_tweet_to_yt_dlp_json(&sample).unwrap();
         assert_eq!(converted["title"], "Hello Twitter Photos");
         assert_eq!(converted["_is_twitter_gallery"], true);
         let formats = converted["formats"].as_array().unwrap();

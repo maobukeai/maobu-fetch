@@ -4,30 +4,61 @@
   var allowed = /(?:^|\.)(?:douyin|iesdouyin)\.com$/i;
   if (!allowed.test(location.hostname)) return output;
   var workId = /\/(?:video|note|slides)\/(\d+)(?:\/|$)/.exec(location.pathname);
-  var current = (workId && workId[1]) || new URL(location.href).searchParams.get('vid') ||
-      new URL(location.href).searchParams.get('modal_id');
+  var params = new URL(location.href).searchParams;
+  var current = (workId && workId[1]) || params.get('vid') ||
+      params.get('modal_id') || params.get('aweme_id') || params.get('item_id');
   if (current !== expected) return output;
   var embed = location.hostname === 'open.douyin.com' && location.pathname === '/player/video';
-  function address(value) {
-    if (typeof value === 'string') return /^(?:https?:)?\/\//i.test(value) ? (value.indexOf('//') === 0 ? 'https:' : '') + value : '';
+  function normalizeUrl(value) {
+    return typeof value === 'string' && /^(?:https?:)?\/\//i.test(value)
+      ? (value.indexOf('//') === 0 ? 'https:' : '') + value : '';
+  }
+  function addresses(value) {
+    var single = normalizeUrl(value);
+    if (single) return [single];
     var list = value && (value.url_list || value.urlList || value.src_list);
-    for (var i = 0; Array.isArray(list) && i < list.length; i++) {
-      var url = address(list[i]);
-      if (url) return url;
+    var https = [], http = [], seenUrls = new Set();
+    for (var i = 0; Array.isArray(list) && i < list.length && https.length + http.length < 16; i++) {
+      var candidate = list[i];
+      var found = typeof candidate === 'string' ? [normalizeUrl(candidate)] : addresses(candidate);
+      for (var j = 0; j < found.length; j++) {
+        var u = found[j];
+        if (!u || seenUrls.has(u)) continue;
+        seenUrls.add(u);
+        if (/^https:\/\//i.test(u)) https.push(u);
+        else http.push(u);
+      }
     }
-    return '';
+    return https.concat(http).slice(0, 8);
+  }
+  function address(value) {
+    var list = addresses(value);
+    return list.length ? list[0] : '';
   }
   function positive(value) { return typeof value === 'number' && value > 0 ? Math.round(value) : 0; }
   function video(addr, width, height, rate, name, codec, audio) {
-    var url = address(addr);
-    if (!url) return;
+    var list = addresses(addr);
+    if (!list.length) return;
+    var url = list[0], alternates = list.slice(1);
     var known=output.items.find(function (f) {return f.url === url;});
-    if (known) { if (audio && !known.acodec) known.acodec=audio; return; }
+    if (known) {
+      if (audio && !known.acodec) known.acodec=audio;
+      if (alternates.length) {
+        var merged = (known.alternates || []).slice();
+        alternates.forEach(function (alt) {
+          if (alt !== known.url && merged.indexOf(alt) < 0 && merged.length < 7) merged.push(alt);
+        });
+        if (merged.length) known.alternates = merged;
+      }
+      return;
+    }
     var w = positive((addr || {}).width) || positive(width), h = positive((addr || {}).height) || positive(height);
     var label = w && h ? w + '×' + h : (name || '官方播放画质');
     if (codec) label += ' · ' + codec;
     if (rate) label += ' · ' + Math.round(rate / 1000) + ' kbps';
-    output.items.push({url: url, label: label, height: w && h ? Math.min(w,h) : h, bitrate: rate, acodec:audio || null, kind: 'http', ext: 'mp4'});
+    var entry = {url: url, label: label, height: w && h ? Math.min(w,h) : h, bitrate: rate, acodec:audio || null, kind: 'http', ext: 'mp4'};
+    if (alternates.length) entry.alternates = alternates;
+    output.items.push(entry);
   }
   function item(value) {
     if (String(value.aweme_id || value.awemeId || '') !== expected) return;
@@ -70,6 +101,8 @@
       video(f.play_addr || f.playAddr, f.width, f.height, positive(f.bit_rate || f.bitRate), f.gear_name || f.gearName, codec, audio);
     });
     video(v.play_addr || v.playAddr, v.width, v.height, 0);
+    video(v.play_addr_h264 || v.playAddrH264, v.width, v.height, 0, 'H.264', 'H.264');
+    video(v.play_addr_265 || v.playAddr265, v.width, v.height, 0, 'H.265', 'H.265');
     output.structured = output.items.length > 0;
   }
   var seen = new Set();
@@ -114,13 +147,13 @@
       text.split('\n').forEach(function (line) {try {scan(JSON.parse(line.replace(/^[a-f0-9]+:/i,'')),0);} catch (ignored) {}});
     });
   }
-  if (!output.items.length && embed && !output.drm && !output.denied && '__MAOBU_GALLERY__' !== 'yes') {
+  if (!output.items.length && !output.drm && !output.denied && '__MAOBU_GALLERY__' !== 'yes') {
     var el = document.querySelector('video');
     if (el && el.mediaKeys) output.drm = true;
     else if (el) {
       var url = address(el.currentSrc || el.src);
       if (url) video(url, el.videoWidth, el.videoHeight, 0);
-      if (el.paused && !el.ended && !cache.started) {
+      if (embed && el.paused && !el.ended && !cache.started) {
         cache.started = true; el.muted = true;
         var play = el.play(); if (play && play.catch) play.catch(function(){});
       }

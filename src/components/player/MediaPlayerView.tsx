@@ -35,12 +35,17 @@ import { api, isDesktop } from "../../api";
 import { formatDuration } from "../../formatters";
 import type { PlaylistItem, SubtitleStyleConfig } from "../../types";
 import { getActiveCueText } from "./SubtitleParser";
-import type { ChapterMatch, SkipIntroOutroConfig } from "./skip/SkipTypes";
+import type {
+  ChapterMatch,
+  MediaChapterItem,
+  SkipIntroOutroConfig,
+} from "./skip/SkipTypes";
 import {
   canSkipIntro,
   canSkipOutro,
   detectChaptersFromVideo,
   loadSkipConfig,
+  matchChaptersFromList,
   resolveSkipSettings,
   saveSkipConfig,
 } from "./skip/SkipIntroOutroManager";
@@ -159,7 +164,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   // 跳过片头片尾与剧集识别状态
   const [showSkipMenu, setShowSkipMenu] = useState<boolean>(false);
   const [skipConfig, setSkipConfig] = useState<SkipIntroOutroConfig>(loadSkipConfig);
+  const [containerChapters, setContainerChapters] = useState<MediaChapterItem[]>([]);
   const [chapterMarks, setChapterMarks] = useState<ChapterMatch | null>(null);
+  const containerChaptersRef = useRef<MediaChapterItem[]>([]);
+  containerChaptersRef.current = containerChapters;
+  const skipConfigRef = useRef<SkipIntroOutroConfig>(skipConfig);
+  skipConfigRef.current = skipConfig;
   const [skipToast, setSkipToast] = useState<{
     type: "intro" | "outro" | null;
     seconds?: number;
@@ -182,6 +192,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     []
   );
 
+  const effectiveChapterMarks = useMemo(() => {
+    const fromContainer = matchChaptersFromList(containerChapters, duration);
+    return fromContainer ?? chapterMarks;
+  }, [containerChapters, duration, chapterMarks]);
+
   const resolvedSkip = useMemo(
     () =>
       resolveSkipSettings(
@@ -189,9 +204,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         videoTitle,
         skipConfig,
         playlist.length,
-        chapterMarks
+        effectiveChapterMarks
       ),
-    [filePath, videoTitle, skipConfig, playlist.length, chapterMarks]
+    [filePath, videoTitle, skipConfig, playlist.length, effectiveChapterMarks]
   );
   const resolvedSkipRef = useRef(resolvedSkip);
   resolvedSkipRef.current = resolvedSkip;
@@ -201,6 +216,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       if (!resolvedSkip.seriesKey) return;
       updateSkipConfig((prev) => ({
         ...prev,
+        enabled: true,
+        autoDetect: resolvedSkipRef.current.source === "chapter" ? false : prev.autoDetect,
+        defaultIntroSeconds: introSeconds,
+        defaultOutroSeconds: outroSeconds,
         seriesSettings: {
           ...prev.seriesSettings,
           [resolvedSkip.seriesKey]: {
@@ -335,6 +354,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     setBufferedEnd(0);
     hasSkippedIntroRef.current = false;
     hasSkippedOutroRef.current = false;
+    setContainerChapters([]);
     setChapterMarks(null);
     setSkipToast({ type: null });
     if (outroTimerRef.current) clearInterval(outroTimerRef.current);
@@ -343,6 +363,15 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     if (isDesktop()) {
       if (!keepPlaylist) setPlaylist([{ path, name: title || path.split(/[\\/]/).pop() || "视频", size_bytes: 0 }]);
       void scanSubtitles(path);
+      // 异步零外依读取 MKV / MP4 容器内嵌章节（受 revision 守卫防切集串台）
+      void api
+        .playerGetChapters(path)
+        .then((chapters) => {
+          if (revision === fileRevision.current) {
+            setContainerChapters(Array.isArray(chapters) ? chapters : []);
+          }
+        })
+        .catch(() => {});
     }
     if (!keepPlaylist) void refreshFolderPlaylist(path, revision);
   }, [refreshFolderPlaylist, resetSubtitles, scanSubtitles]);
@@ -384,9 +413,18 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     const dur = video.duration;
     setDuration(dur);
 
-    // 探测内嵌章节
-    const marks = detectChaptersFromVideo(video);
-    setChapterMarks(marks);
+    // 探测浏览器内嵌章节并优先结合 Rust 原生解析的 MKV/MP4 容器章节实时决策（避免使用旧 ref）
+    const videoMarks = detectChaptersFromVideo(video);
+    setChapterMarks(videoMarks);
+    const freshChapterMarks =
+      matchChaptersFromList(containerChaptersRef.current, dur) ?? videoMarks;
+    const curResolved = resolveSkipSettings(
+      filePath,
+      videoTitle,
+      skipConfigRef.current,
+      playlist.length,
+      freshChapterMarks
+    );
 
     let willResume = false;
     if (filePath && !isDownloadPreview) {
@@ -399,14 +437,19 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       }
     }
 
-    // 若无需从历史位置继续，且启用了跳过片头，则自动跳过片头
-    const curResolved = resolvedSkipRef.current;
+    // 若无需从历史位置继续，且满足 0s 起点片头跳过（冷开场片头由 timeupdate 播到起点时触发）
     if (
       !isDownloadPreview && !willResume &&
       curResolved.enabled &&
-      canSkipIntro(0, curResolved.introSeconds, dur, hasSkippedIntroRef.current)
+      canSkipIntro(
+        0,
+        curResolved.introSeconds,
+        dur,
+        hasSkippedIntroRef.current,
+        curResolved.introStartSeconds
+      )
     ) {
-      video.currentTime = curResolved.introSeconds;
+      video.currentTime = curResolved.introEndSeconds;
       hasSkippedIntroRef.current = true;
       setSkipToast({ type: "intro", seconds: curResolved.introSeconds });
       if (introToastTimerRef.current) clearTimeout(introToastTimerRef.current);
@@ -416,7 +459,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
 
     video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-  }, [filePath, isDownloadPreview, triggerToast]);
+  }, [filePath, isDownloadPreview, playlist.length, triggerToast, videoTitle]);
 
   // 定时记录播放进度与自动跳过片头片尾
   const handleTimeUpdate = useCallback(() => {
@@ -438,12 +481,18 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
 
     const curResolved = resolvedSkipRef.current;
-    // 片头自动跳过兜底触发（在开头前 3 秒内）
+    // 片头自动跳过触发（支持 0s 片头与冷开场非零起点 OP 区间）
     if (
       curResolved.enabled &&
-      canSkipIntro(ct, curResolved.introSeconds, dur, hasSkippedIntroRef.current)
+      canSkipIntro(
+        ct,
+        curResolved.introSeconds,
+        dur,
+        hasSkippedIntroRef.current,
+        curResolved.introStartSeconds
+      )
     ) {
-      video.currentTime = curResolved.introSeconds;
+      video.currentTime = curResolved.introEndSeconds;
       hasSkippedIntroRef.current = true;
       setSkipToast({ type: "intro", seconds: curResolved.introSeconds });
       if (introToastTimerRef.current) clearTimeout(introToastTimerRef.current);
@@ -452,10 +501,16 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       }, 5000);
     }
 
-    // 片尾自动跳过触发
+    // 片尾自动跳过触发（优先精确章节起点，否则按剩余时长）
     if (
       curResolved.enabled &&
-      canSkipOutro(ct, curResolved.outroSeconds, dur, hasSkippedOutroRef.current)
+      canSkipOutro(
+        ct,
+        curResolved.outroSeconds,
+        dur,
+        hasSkippedOutroRef.current,
+        curResolved.outroStartSeconds
+      )
     ) {
       hasSkippedOutroRef.current = true;
       if (curResolved.autoPlayNextOnOutro && playlist.length > 1) {
@@ -630,16 +685,21 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   const playNextVideoRef = useRef(playNextVideo);
   playNextVideoRef.current = playNextVideo;
 
-  // 撤销跳过片头
+  // 撤销跳过片头（冷开场 OP 返回至 OP 起点，常规片头返回 0s）
   const handleUndoIntro = useCallback(() => {
+    const startPos = Math.max(0, resolvedSkipRef.current.introStartSeconds);
     if (videoRef.current) {
-      videoRef.current.currentTime = 0;
+      videoRef.current.currentTime = startPos;
       videoRef.current.play().catch(() => {});
     }
     hasSkippedIntroRef.current = true;
     if (introToastTimerRef.current) clearTimeout(introToastTimerRef.current);
     setSkipToast({ type: null });
-    triggerToast("已撤销跳过片头，返回开头播放");
+    triggerToast(
+      startPos > 0
+        ? `已撤销跳过片头，返回 ${formatPlayerTime(startPos)} 播放`
+        : "已撤销跳过片头，返回开头播放"
+    );
   }, [triggerToast]);
 
   // 立即跳过片尾
@@ -1370,9 +1430,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
               <div
                 className="maobu-player-progress-intro-marker"
                 style={{
+                  left: `${Math.min(95, (resolvedSkip.introStartSeconds / duration) * 100)}%`,
                   width: `${Math.min(50, (resolvedSkip.introSeconds / duration) * 100)}%`,
                 }}
-                title={`片头跳过区间: 00:00 - ${formatPlayerTime(resolvedSkip.introSeconds)}`}
+                title={`片头跳过区间: ${formatPlayerTime(resolvedSkip.introStartSeconds)} - ${formatPlayerTime(resolvedSkip.introEndSeconds)}`}
               />
             )}
             {resolvedSkip.enabled && duration > 0 && resolvedSkip.outroSeconds > 0 && (
@@ -1381,7 +1442,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 style={{
                   width: `${Math.min(50, (resolvedSkip.outroSeconds / duration) * 100)}%`,
                 }}
-                title={`片尾跳过区间: 倒数 ${formatPlayerTime(resolvedSkip.outroSeconds)}`}
+                title={
+                  resolvedSkip.outroStartSeconds !== null
+                    ? `片尾跳过区间: ${formatPlayerTime(resolvedSkip.outroStartSeconds)} - ${formatPlayerTime(duration)}`
+                    : `片尾跳过区间: 倒数 ${formatPlayerTime(resolvedSkip.outroSeconds)}`
+                }
               />
             )}
             <div
@@ -1409,41 +1474,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           )}
         </div>
 
-        {/* 底部按钮栏两端布局 */}
+        {/* 底部按钮栏三栏居中布局 */}
         <div className="maobu-player-buttons-row">
-          {/* 左侧控制：上一视频、播放/暂停、下一视频、时间 */}
+          {/* 左侧控制：时间码、音量 */}
           <div className="maobu-player-left-group">
-            <button
-              type="button"
-              onClick={playPrevVideo}
-              title="上一个视频 (PageUp / Shift+←)"
-              className="maobu-player-icon-btn"
-            >
-              <SkipBack size={16} />
-            </button>
-
-            <button
-              type="button"
-              onClick={togglePlay}
-              title={isPlaying ? "暂停 (Space)" : "播放 (Space)"}
-              className="maobu-player-main-play-btn"
-            >
-              {isPlaying ? (
-                <Pause size={16} style={{ fill: "#ffffff" }} />
-              ) : (
-                <Play size={16} style={{ fill: "#ffffff", marginLeft: "2px" }} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => playNextVideo(false)}
-              title="下一个视频 (PageDown / Shift+→)"
-              className="maobu-player-icon-btn"
-            >
-              <SkipForward size={16} />
-            </button>
-
             <div className="maobu-player-time-display">
               <span className="maobu-player-time-current">
                 {formatPlayerTime(currentTime, duration >= 3600)}
@@ -1453,10 +1487,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 {formatPlayerTime(duration, duration >= 3600)}
               </span>
             </div>
-          </div>
 
-          {/* 右侧控制：音量、倍速、字幕、截图、画中画、播放列表、外部打开、全屏 */}
-          <div className="maobu-player-right-group" style={{ position: "relative" }}>
             {/* 音量控制组 */}
             <div className="maobu-player-volume-group" style={{ position: "relative" }}>
               <button
@@ -1467,6 +1498,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                   setShowSubtitleMenu(false);
                   setShowPlaylist(false);
                   setShowAspectMenu(false);
+                  setShowSkipMenu(false);
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
@@ -1603,6 +1635,44 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 </div>
               )}
             </div>
+          </div>
+
+          {/* 中央核心播控：上一视频、播放/暂停、下一视频 */}
+          <div className="maobu-player-center-group">
+            <button
+              type="button"
+              onClick={playPrevVideo}
+              title="上一个视频 (PageUp / Shift+←)"
+              className="maobu-player-icon-btn"
+            >
+              <SkipBack size={16} />
+            </button>
+
+            <button
+              type="button"
+              onClick={togglePlay}
+              title={isPlaying ? "暂停 (Space)" : "播放 (Space)"}
+              className="maobu-player-main-play-btn"
+            >
+              {isPlaying ? (
+                <Pause size={16} style={{ fill: "#ffffff" }} />
+              ) : (
+                <Play size={16} style={{ fill: "#ffffff", marginLeft: "2px" }} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => playNextVideo(false)}
+              title="下一个视频 (PageDown / Shift+→)"
+              className="maobu-player-icon-btn"
+            >
+              <SkipForward size={16} />
+            </button>
+          </div>
+
+          {/* 右侧控制：画面比例、倍速、片头尾跳过、字幕、截图、画中画、播放列表、外部打开、全屏 */}
+          <div className="maobu-player-right-group" style={{ position: "relative" }}>
 
             {/* 画面比例选择器 */}
             <div style={{ position: "relative" }}>
@@ -1687,14 +1757,17 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                   setShowVolumeMenu(false);
                   setShowAspectMenu(false);
                 }}
+                aria-label="跳过片头片尾"
+                aria-expanded={showSkipMenu}
                 title={
                   resolvedSkip.enabled
                     ? `跳过片头片尾 (${resolvedSkip.sourceLabel} - 片头 ${resolvedSkip.introSeconds}s / 片尾 ${resolvedSkip.outroSeconds}s)`
                     : "跳过片头片尾设置 (已关闭)"
                 }
-                className={`maobu-player-icon-btn ${resolvedSkip.enabled ? "active" : ""}`}
+                className={`maobu-player-icon-btn maobu-player-skip-btn ${resolvedSkip.enabled ? "active" : ""}`}
               >
-                <FastForward size={16} />
+                <FastForward size={13} />
+                <span>片头尾</span>
               </button>
               {showSkipMenu && (
                 <SkipIntroOutroPanel

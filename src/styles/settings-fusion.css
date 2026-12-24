@@ -447,8 +447,8 @@
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.68);
   background: rgba(248, 250, 255, 0.78);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: var(--glass-backdrop-soft);
+  backdrop-filter: var(--glass-backdrop-soft);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 8px 24px rgba(15, 23, 42, 0.08);
   transition: border-color 160ms ease, background-color 160ms ease;
 }
@@ -456,8 +456,8 @@
 :root[data-theme="dark"] .settings-floating-capsule {
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(26, 28, 36, 0.80);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: var(--glass-backdrop-soft);
+  backdrop-filter: var(--glass-backdrop-soft);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 28px rgba(0, 0, 0, 0.36);
 }
 
@@ -513,13 +513,25 @@
   background: transparent;
 }
 
-:root[data-window-style="frosted"] .settings-fusion-header,
-:root[data-window-style="frosted"] .settings-capsule-dock {
+:root[data-window-style="frosted"] .settings-fusion-header {
+  -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
 
+/* 外层 dock 严禁设置 backdrop-filter，以免形成嵌套 Backdrop Root 阻断内部胶囊的真磨砂 */
+:root[data-window-style="frosted"] .settings-capsule-dock {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 :root[data-window-style="frosted"] .settings-floating-capsule {
-  background: var(--surface);
+  background: rgba(248, 250, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+:root[data-theme="dark"][data-window-style="frosted"] .settings-floating-capsule {
+  background: rgba(26, 28, 36, 0.76);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 :root[data-window-style="frosted"] .settings-anchor-strip {

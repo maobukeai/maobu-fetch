@@ -61,6 +61,17 @@
   border-color: var(--player-accent-border);
 }
 
+.maobu-player-icon-btn:focus:not(:focus-visible),
+.maobu-player-main-play-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.maobu-player-icon-btn:focus-visible,
+.maobu-player-main-play-btn:focus-visible {
+  outline: 2px solid var(--player-accent-fg);
+  outline-offset: 2px;
+}
+
 /* 底部悬浮精密影院控制岛（磨砂玻璃置于 ::before 避免阻塞内部弹出的子菜单 Backdrop Root） */
 .maobu-player-controls-panel {
   left: 16px;
@@ -171,7 +182,7 @@
   background: transparent;
   border: none;
   padding: 0 4px;
-  margin-left: 4px;
+  margin-left: 0;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -180,6 +191,9 @@
   font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 4px 7px;
 }
 

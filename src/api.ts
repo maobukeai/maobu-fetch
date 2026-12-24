@@ -101,6 +101,18 @@ export const api = {
   /** 检查是否为静默启动（开机自启或开启了启动时最小化） */
   isSilentStartup: () =>
     isDesktop() ? call<boolean>("is_silent_startup") : Promise.resolve(false),
+  /** 将主窗口隐藏到托盘并触发后台 WebView2 休眠/内存回收 */
+  hideToTray: (destroyable: boolean) =>
+    isDesktop()
+      ? call<void>("window_hide_to_tray", { destroyable })
+      : Promise.resolve(),
+  /** 消费懒创建主窗口期间暂存的定位任务/深链意图 */
+  drainMainPending: () =>
+    isDesktop()
+      ? call<{ focus_task_id: string | null; deep_link_url: string | null }>(
+          "main_window_drain_pending"
+        )
+      : Promise.resolve({ focus_task_id: null, deep_link_url: null }),
   powerActionState: () => isDesktop() ? call<PowerActionState>("power_action_get") : Promise.resolve({ action: "none", phase: "idle", remaining_seconds: 0, target_count: 0 } as PowerActionState),
   armPowerAction: (action: PowerAction) => call<PowerActionState>("power_action_arm", { action }),
   cancelPowerAction: () => call<PowerActionState>("power_action_cancel"),
@@ -579,6 +591,17 @@ export const api = {
           video_path: videoPath,
           videoPath,
         })
+      : Promise.resolve([]),
+  /** 原生解析本地 MKV / WebM / MP4 / M4V / MOV 容器内嵌章节列表（零外部进程依赖）。 */
+  playerGetChapters: (videoPath: string) =>
+    isDesktop()
+      ? call<Array<{ title: string; start_seconds: number; end_seconds: number | null }>>(
+          "player_get_chapters",
+          {
+            video_path: videoPath,
+            videoPath,
+          }
+        )
       : Promise.resolve([]),
   /** 读取指定本地字幕文件的文本内容。 */
   playerReadSubtitleContent: (subtitlePath: string) =>

@@ -20,13 +20,20 @@ impl Drop for LocalSwarm {
 }
 
 pub(super) async fn local_swarm(root: &Path) -> LocalSwarm {
+    local_swarm_with_path(root, "payload.bin", false).await
+}
+
+async fn local_swarm_with_path(root: &Path, relative: &str, multi_file: bool) -> LocalSwarm {
     let source = root.join("source");
-    tokio::fs::create_dir(&source).await.unwrap();
     let expected = (0..1024 * 1024)
         .map(|i| ((i * 17 + i / 251) % 251) as u8)
         .collect::<Vec<_>>();
-    let file = source.join("payload.bin");
+    let file = source.join(relative);
+    tokio::fs::create_dir_all(file.parent().unwrap()).await.unwrap();
     tokio::fs::write(&file, &expected).await.unwrap();
+    if multi_file {
+        tokio::fs::write(source.join("unselected.bin"), vec![3u8; 16 * 1024]).await.unwrap();
+    }
     let seeder = Session::new_with_opts(
         source.clone(),
         SessionOptions {
@@ -62,7 +69,7 @@ pub(super) async fn local_swarm(root: &Path) -> LocalSwarm {
     });
     let spawner = librqbit::spawn_utils::BlockingSpawner::new(2);
     let torrent = librqbit::create_torrent(
-        &file,
+        if multi_file { &source } else { &file },
         librqbit::CreateTorrentOptions {
             piece_length: Some(16 * 1024),
             trackers: vec![tracker_url],
@@ -102,6 +109,105 @@ pub(super) async fn local_swarm(root: &Path) -> LocalSwarm {
         torrent,
         expected,
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nested_torrent_uses_one_path_for_preview_download_open_and_delete() {
+    use base64::Engine as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let relative = "目录/子目录/payload.bin";
+    let swarm = local_swarm_with_path(temp.path(), relative, true).await;
+    let preview = super::inspect_torrent_bytes(&swarm.torrent).unwrap();
+    let selected = preview.files.iter().find(|file| file.path == relative).unwrap().index;
+    let tracker = librqbit::torrent_from_bytes(&swarm.torrent).unwrap();
+    let announce = tracker.iter_announce().next().unwrap();
+    let magnet = format!("magnet:?xt=urn:btih:{}&tr={}", preview.info_hash,
+        url::form_urlencoded::byte_serialize(announce.as_ref()).collect::<String>());
+
+    let session_dir = temp.path().join("session");
+    let engine = BtEngine::with_data_dir(session_dir.clone());
+    let magnet_preview = engine.inspect_magnet(&magnet, 8).await.unwrap();
+    assert_eq!(magnet_preview.files[(selected - 1) as usize].path, relative);
+    assert_eq!(magnet_preview.info_hash, preview.info_hash);
+    let mut task = bt_task_for_test();
+    task.destination = temp.path().join("downloads").to_string_lossy().into_owned();
+    task.url = "nested.torrent".into();
+    let meta = task.bt_meta.as_mut().unwrap();
+    meta.info_hash = preview.info_hash;
+    meta.torrent_data_base64 = Some(base64::engine::general_purpose::STANDARD.encode(&swarm.torrent));
+    meta.selected_files = vec![selected];
+    super::prepare_task_output(&mut task).await.unwrap();
+    engine.add_task_inner(&AppSettings::default(), &mut task).await.unwrap();
+    let handle = engine.bindings.lock().await.get(&task.id).unwrap().clone();
+    tokio::time::timeout(Duration::from_secs(15), handle.wait_until_completed())
+        .await.unwrap().unwrap();
+    engine.pause_task(&task.id).await.unwrap();
+    drop(handle);
+    engine.shutdown().await.unwrap();
+
+    let engine = BtEngine::with_data_dir(session_dir);
+    let files = engine.files_for_task(&task).await.unwrap();
+    let downloaded = &files[(selected - 1) as usize];
+    assert_eq!(downloaded.path, relative);
+    assert!(downloaded.selected);
+    let path = super::task_content_path(&task, Some(relative)).await.unwrap();
+    let actual = tokio::fs::read(&path).await.unwrap();
+    assert_eq!(Sha256::digest(&actual), Sha256::digest(&swarm.expected));
+    let output = super::task_output_folder(&task).await.unwrap();
+    let unselected = files.iter().find(|file| file.path == "unselected.bin").unwrap();
+    assert!(!unselected.selected);
+    assert_eq!(tokio::fs::metadata(output.join("unselected.bin")).await.unwrap().len(), 0);
+    #[cfg(windows)]
+    {
+        let stored = &mut task.bt_meta.as_mut().unwrap().owned_files[(selected - 1) as usize];
+        *stored = stored.replace('/', "\\");
+        assert_eq!(super::task_content_path(&task, Some(relative)).await.unwrap(), path);
+    }
+    engine.remove_task_for(&task).await.unwrap();
+    assert!(path.exists());
+    super::delete_task_files(&task).await.unwrap();
+    assert!(!path.exists());
+    engine.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn trackerless_magnet_uses_direct_peer_to_preview_and_download_after_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let swarm = local_swarm(temp.path()).await;
+    let info = super::inspect_torrent_bytes(&swarm.torrent).unwrap();
+    let source = format!("magnet:?xt=urn:btih:{}&x.pe=localhost:{}",
+        info.info_hash, swarm.seeder.listen_addr().unwrap().port());
+    let mut task = bt_task_for_test();
+    task.url = super::magnet::normalize_magnet_uri(&source).unwrap();
+    task.destination = temp.path().join("downloads").to_string_lossy().into_owned();
+    let meta = task.bt_meta.as_mut().unwrap();
+    meta.info_hash = info.info_hash.clone();
+    let data_dir = temp.path().join("session");
+    let engine = BtEngine::with_data_dir(data_dir.clone());
+    let preview = engine.inspect_magnet(&task.url, 8).await.unwrap();
+    assert_eq!(preview.info_hash, info.info_hash);
+    assert_eq!(preview.files[0].path, "payload.bin");
+    assert!(engine.bindings.lock().await.is_empty());
+
+    let settings = AppSettings::default();
+    super::prepare_task_output(&mut task).await.unwrap();
+    engine.prepare_task(&settings, &mut task, false).await.unwrap();
+    let handle = engine.bindings.lock().await.get(&task.id).unwrap().clone();
+    assert!(handle.shared().trackers.is_empty());
+    tokio::time::timeout(Duration::from_secs(10), handle.wait_until_initialized()).await.unwrap().unwrap();
+    assert!(handle.is_paused());
+    drop(handle);
+    engine.shutdown().await.unwrap();
+
+    let engine = BtEngine::with_data_dir(data_dir);
+    engine.add_task_inner(&settings, &mut task).await.unwrap();
+    let handle = engine.bindings.lock().await.get(&task.id).unwrap().clone();
+    tokio::time::timeout(Duration::from_secs(15), handle.wait_until_completed()).await.unwrap().unwrap();
+    let path = super::task_content_path(&task, Some("payload.bin")).await.unwrap();
+    let actual = tokio::fs::read(path).await.unwrap();
+    assert_eq!(Sha256::digest(&actual), Sha256::digest(&swarm.expected));
+    engine.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -145,6 +251,14 @@ async fn real_loopback_partial_download_pause_restore_and_sha256() {
     })
     .await
     .expect("loopback seeder 应提供经过真实哈希校验的部分内容");
+    let live = handle.live().unwrap();
+    let before_switch = handle.stats().progress_bytes;
+    let direct = AppSettings { proxy_mode: "none".into(), ..Default::default() };
+    engine.apply_settings(&direct).await.unwrap();
+    assert!(Arc::ptr_eq(&live, &handle.live().unwrap()));
+    assert!(handle.stats().progress_bytes >= before_switch);
+    assert_eq!(handle.ratelimits().get_download_bps().unwrap().get(), 64 * 1024);
+    drop(live);
     engine.pause_task(&task.id).await.unwrap();
     let checkpoint = handle.stats().progress_bytes;
     assert!(checkpoint > 0 && checkpoint < swarm.expected.len() as u64);

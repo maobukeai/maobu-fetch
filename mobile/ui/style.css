@@ -70,9 +70,9 @@ h3 { font-size: 14px; font-weight: 600; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto;
 }
 .speedPill {
-  display: inline-flex; align-items: center; gap: 5px; height: 23px; min-height: 23px; padding: 0 8px 0 7px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; min-height: 22px; padding: 0 8px 0 7px; border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent);
-  background: var(--blueSoft); color: var(--blue); font-size: 11px; font-weight: 650; line-height: 1;
+  background: var(--blueSoft); color: var(--blue); font-size: 11px; font-weight: 600; line-height: 1;
   white-space: nowrap; margin-left: 0; flex-shrink: 0;
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
 }
@@ -151,16 +151,27 @@ h3 { font-size: 14px; font-weight: 600; }
   .topBar .iconGroup .icon[aria-pressed="true"]::before { width: 25px; height: 25px; }
 }
 
+/* Unified white top toolbar chrome (matches .mlToolbarRow and .settingsWorkbench across all 3 tabs) */
+.wsToolbarRow {
+  display: flex; flex-direction: column; gap: 5px; flex-shrink: 0;
+  padding: 3px 8px 5px; background: var(--surface); border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
 /* Search, status tabs, type pills, filter summary */
 .search {
-  display: flex; align-items: center; gap: 6px; height: 35px; min-height: 35px;
-  margin: 3px 8px 2px; padding: 0 4px 0 10px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 6px; height: 32px; min-height: 32px;
+  margin: 0; padding: 0 4px 0 9px;
+  background: var(--soft); border: 1px solid var(--line); border-radius: 9px; flex-shrink: 0;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
+.search:focus-within {
+  background: var(--surface); border-color: var(--blue); box-shadow: 0 0 0 2px var(--blueSoft);
+}
+.search svg { width: 14px; height: 14px; color: var(--muted); }
 @media (max-width: 360px) {
-  .search { margin: 2px 6px 2px; }
+  .wsToolbarRow { padding: 2px 6px 5px; }
 }
-.search input { background: transparent; border: 0; min-width: 0; height: 100%; padding: 0 2px; color: var(--ink); flex: 1; font-size: 13px; }
+.search input { background: transparent; border: 0; min-width: 0; height: 100%; padding: 0 2px; color: var(--ink); flex: 1; font-size: 12.5px; }
 .search input:focus,
 .search input:focus-visible,
 .pageSearchBox input:focus,
@@ -170,29 +181,28 @@ h3 { font-size: 14px; font-weight: 600; }
   outline: none;
   box-shadow: none;
 }
-.searchCount { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.searchCount { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .searchClear { width: 34px; height: 34px; min-height: 34px; }
-.search .searchClear { width: 27px; height: 27px; min-height: 27px; border-radius: 7px; }
+.search .searchClear { width: 26px; height: 26px; min-height: 26px; border-radius: 7px; }
 
 .tabs.mbSeg.mbSeg-pill {
-  flex-shrink: 0; width: auto; margin: 3px 8px 4px; padding: 2px; border-radius: 10px;
+  flex-shrink: 0; width: 100%; margin: 0; padding: 2px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--soft); gap: 2px;
 }
 .tabs.mbSeg.mbSeg-pill .mbSegThumb { top: 2px; bottom: 2px; border-radius: 8px; }
-.tabs.mbSeg.mbSeg-pill .mbSegBtn { min-height: 28px; padding: 3px 4px; gap: 3px; border-radius: 8px; font-size: 12px; }
+.tabs.mbSeg.mbSeg-pill .mbSegBtn { min-height: 26px; padding: 2px 4px; gap: 3px; border-radius: 8px; font-size: 11.5px; }
 .tabs .mbSegBadge { min-width: 15px; padding: 0 4px; font-size: 10px; line-height: 15px; }
 @media (max-width: 390px) {
-  .tabs.mbSeg.mbSeg-pill .mbSegBtn { padding: 3px 2px; gap: 2px; font-size: 11.5px; }
+  .tabs.mbSeg.mbSeg-pill .mbSegBtn { padding: 2px 2px; gap: 2px; font-size: 11.5px; }
   .tabs .mbSegBadge { min-width: 14px; padding: 0 3px; font-size: 9.5px; }
 }
 @media (max-width: 360px) {
-  .tabs.mbSeg.mbSeg-pill { margin: 2px 6px 4px; }
-  .tabs.mbSeg.mbSeg-pill .mbSegBtn { padding: 3px 1px; gap: 1px; font-size: 11px; }
+  .tabs.mbSeg.mbSeg-pill .mbSegBtn { padding: 2px 1px; gap: 1px; font-size: 11px; }
   .tabs .mbSegBadge { min-width: 13px; padding: 0 2px; font-size: 9px; }
 }
 
 .quickStrip {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 3.5px; padding: 2px 8px 5px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3.5px; padding: 6px 8px 4px;
   overflow: visible; background: transparent; flex-shrink: 0;
 }
 .typeStrip { display: contents; }

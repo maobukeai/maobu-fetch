@@ -11,15 +11,19 @@ mod tests;
 const MAX_RESPONSE: usize = 1024 * 1024;
 
 fn endpoint(post_id: &str) -> Result<Url, String> {
-    if post_id.is_empty()
-        || post_id.len() > 20
-        || post_id.starts_with('0')
-        || !post_id.bytes().all(|b| b.is_ascii_digit())
-    {
+    if !crate::media_platforms::valid_twitter_status_id(post_id) {
         return Err("请输入包含有效帖子编号的 X 原帖链接".into());
     }
     Url::parse(&format!("https://api.fxtwitter.com/status/{post_id}"))
         .map_err(|_| "无法构造 FxEmbed 公开查询地址".into())
+}
+
+fn vx_endpoint(post_id: &str) -> Result<Url, String> {
+    if !crate::media_platforms::valid_twitter_status_id(post_id) {
+        return Err("请输入包含有效帖子编号的 X 原帖链接".into());
+    }
+    Url::parse(&format!("https://api.vxtwitter.com/Twitter/status/{post_id}"))
+        .map_err(|_| "无法构造 VxTwitter 公开查询地址".into())
 }
 
 pub(super) async fn probe(
@@ -28,8 +32,26 @@ pub(super) async fn probe(
 ) -> Result<MediaProbeResult, String> {
     let url = endpoint(post_id)?;
     let client = crate::media::metadata_client(settings, url.as_str())?;
-    let json = request(&client, url).await?;
-    parse(&json, post_id)
+    match request(&client, url)
+        .await
+        .and_then(|json| parse(&json, post_id))
+    {
+        Ok(result) => Ok(result),
+        Err(error) if error.starts_with("MEDIA_DRM_PROTECTED:") => Err(error),
+        Err(primary_err) => {
+            let vx_url = vx_endpoint(post_id)?;
+            let vx_client = crate::media::metadata_client(settings, vx_url.as_str())
+                .unwrap_or(client);
+            match request(&vx_client, vx_url)
+                .await
+                .and_then(|json| parse_vxtwitter(&json, post_id))
+            {
+                Ok(result) => Ok(result),
+                Err(error) if error.starts_with("MEDIA_DRM_PROTECTED:") => Err(error),
+                Err(_) => Err(primary_err),
+            }
+        }
+    }
 }
 
 /// The enclosing probe owns the proxy, timeout, bandwidth accounting and cancellation.
@@ -41,55 +63,43 @@ pub(crate) async fn through_proxy(
     Some(async {
         let client = reqwest::Client::builder().no_proxy()
             .proxy(reqwest::Proxy::all(proxy).map_err(|_| "FxEmbed 代理配置无效")?)
+            .connect_timeout(std::time::Duration::from_secs(7))
             .timeout(std::time::Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .build().map_err(|_| "无法创建 FxEmbed 查询连接")?;
-        let json = request(&client, endpoint(&post_id)?).await?;
-        let result = parse(&json, &post_id)?;
-        let tweet = &json["tweet"];
-        let date = tweet["created_timestamp"].as_u64().filter(|s|*s<=253402300799)
-            .and_then(|s|crate::format_unix_seconds(s).get(..10).map(|v|v.replace('-',"")));
-        let metadata=serde_json::json!({"id":post_id,"title":result.title,"uploader":tweet["author"]["name"].as_str(),
-            "channel":tweet["author"]["screen_name"].as_str(),"upload_date":date});
-        Ok((result,metadata))
+        match request(&client, endpoint(&post_id)?).await.and_then(|json| {
+            let result = parse(&json, &post_id)?;
+            let tweet = &json["tweet"];
+            let date = tweet["created_timestamp"].as_u64().filter(|s| *s <= 253402300799)
+                .and_then(|s| crate::format_unix_seconds(s).get(..10).map(|v| v.replace('-', "")));
+            let metadata = serde_json::json!({"id": post_id, "title": result.title, "uploader": tweet["author"]["name"].as_str(),
+                "channel": tweet["author"]["screen_name"].as_str(), "upload_date": date});
+            Ok((result, metadata))
+        }) {
+            Ok(ok) => Ok(ok),
+            Err(error) if error.starts_with("MEDIA_DRM_PROTECTED:") => Err(error),
+            Err(primary_err) => {
+                // FxEmbed 不可用/限流/超时时，使用独立无凭证公共源 VxTwitter 兜底。
+                let vx_url = vx_endpoint(&post_id)?;
+                match request(&client, vx_url).await.and_then(|json| {
+                    let result = parse_vxtwitter(&json, &post_id)?;
+                    let date = json["date_epoch"].as_u64().filter(|s| *s <= 253402300799)
+                        .and_then(|s| crate::format_unix_seconds(s).get(..10).map(|v| v.replace('-', "")));
+                    let metadata = serde_json::json!({"id": post_id, "title": result.title, "uploader": json["user_name"].as_str(),
+                        "channel": json["user_screen_name"].as_str(), "upload_date": date});
+                    Ok((result, metadata))
+                }) {
+                    Ok(ok) => Ok(ok),
+                    Err(error) if error.starts_with("MEDIA_DRM_PROTECTED:") => Err(error),
+                    Err(_) => Err(primary_err),
+                }
+            }
+        }
     }.await)
 }
 
 fn post_id(page: &str) -> Option<String> {
-    let url = Url::parse(page).ok()?;
-    if !matches!(url.scheme(), "https" | "http")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || !matches!(
-            url.host_str()?,
-            "x.com"
-                | "www.x.com"
-                | "mobile.x.com"
-                | "m.x.com"
-                | "twitter.com"
-                | "www.twitter.com"
-                | "mobile.twitter.com"
-                | "m.twitter.com"
-        )
-    {
-        return None;
-    }
-    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
-    let parts = parts.strip_prefix(&["i", "web"]).or_else(|| {
-        let user = parts.first()?;
-        (!user.is_empty() && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-            .then_some(&parts[1..])
-    })?;
-    match parts {
-        ["status" | "statuses", id] if endpoint(id).is_ok() => Some((*id).to_owned()),
-        ["status" | "statuses", id, "photo" | "video", n]
-            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && endpoint(id).is_ok() =>
-        {
-            Some((*id).to_owned())
-        }
-        _ => None,
-    }
+    crate::media_platforms::extract_twitter_status_id(page)
 }
 
 async fn request(client: &reqwest::Client, url: Url) -> Result<Value, String> {
@@ -194,6 +204,78 @@ fn parse(json: &Value, post_id: &str) -> Result<MediaProbeResult, String> {
     }
     let photos = formats.iter().filter(|f| f.image_url.is_some()).count();
     let title = tweet["text"]
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .filter(|s| !s.starts_with("https://") && !s.starts_with("http://"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect::<String>();
+    Ok(MediaProbeResult {
+        is_live: false,
+        ffmpeg_available: false,
+        title: if title.is_empty() {
+            format!("X 帖子 {post_id}")
+        } else {
+            title
+        },
+        thumbnail: None,
+        extractor: Some("FxEmbed".into()),
+        duration,
+        media_type: if photos == formats.len() {
+            MediaType::Gallery
+        } else if photos == 0 {
+            MediaType::Video
+        } else {
+            MediaType::Mixed
+        },
+        formats,
+        subtitles: vec![],
+        drm: false,
+        episodes: vec![],
+    })
+}
+
+pub(crate) fn parse_vxtwitter(json: &Value, post_id: &str) -> Result<MediaProbeResult, String> {
+    if json["tweetID"].as_str() != Some(post_id) {
+        return Err("VxTwitter 返回的信息与所选帖子不一致，请核对原帖".into());
+    }
+    if json["possibly_sensitive"].as_bool() == Some(true)
+        || json["tombstone"].is_object()
+    {
+        return Err("MEDIA_ACCESS_REQUIRED: X 没有公开此帖的媒体，请在 X 原帖确认访问权限".into());
+    }
+    formats::check_drm(json)?;
+    let entries = json["media_extended"]
+        .as_array()
+        .ok_or("VxTwitter 没有返回这条帖子可下载的图片或视频")?;
+    let mut formats = Vec::new();
+    let mut seen = HashSet::new();
+    let mut duration = None;
+    for (index, item) in entries.iter().take(16).enumerate() {
+        let group = index + 1;
+        for (rank, mut format) in formats::for_item(item, group)?.into_iter().enumerate() {
+            if !format.url.as_ref().is_some_and(|u| seen.insert(u.clone())) {
+                continue;
+            }
+            format.id = format!("fx-{group}-{}", rank + 1);
+            formats.push(format);
+        }
+        if entries.len() == 1 {
+            duration = item["duration_millis"]
+                .as_u64()
+                .filter(|ms| *ms > 0)
+                .map(|ms| ms as f64 / 1000.0);
+        }
+    }
+    formats.retain(|f| f.extension.as_deref() != Some("m3u8"));
+    if formats.is_empty() {
+        return Err("VxTwitter 没有返回这条帖子可下载的图片或视频".into());
+    }
+    let photos = formats.iter().filter(|f| f.image_url.is_some()).count();
+    let title = json["text"]
         .as_str()
         .unwrap_or("")
         .split_whitespace()

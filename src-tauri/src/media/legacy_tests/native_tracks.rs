@@ -85,11 +85,11 @@ fn native_twitter_variant_mime_and_url_do_not_prove_audio_or_codec() {
     let mut detail = json!({"mediaDetails":[{"video_info":{
         "acodec":"aac",
         "variants":[
-            {"content_type":"video/mp4","bitrate":5000000,"url":"https://cdn.example.test/avc1/1920x1080/high.mp4"},
-            {"content_type":"video/mp4","bitrate":1000000,"url":"https://cdn.example.test/640x360/low.mp4"}
+            {"content_type":"video/mp4","bitrate":5000000,"url":"https://video.twimg.com/avc1/1920x1080/high.mp4"},
+            {"content_type":"video/mp4","bitrate":1000000,"url":"https://video.twimg.com/640x360/low.mp4"}
         ]
     }}]});
-    let converted = convert_twitter_tweet_to_yt_dlp_json(&detail);
+    let converted = convert_twitter_tweet_to_yt_dlp_json(&detail).unwrap();
     let formats = parse_formats(&converted);
     assert!(formats
         .iter()
@@ -101,11 +101,87 @@ fn native_twitter_variant_mime_and_url_do_not_prove_audio_or_codec() {
     let known = &mut detail["mediaDetails"][0]["video_info"]["variants"][1];
     known["vcodec"] = json!("avc1.640028");
     known["acodec"] = json!("mp4a.40.2");
-    let formats = parse_formats(&convert_twitter_tweet_to_yt_dlp_json(&detail));
+    let formats = parse_formats(&convert_twitter_tweet_to_yt_dlp_json(&detail).unwrap());
     assert_eq!(
         select_default_video_format(&formats, true).unwrap().id,
         "http-360"
     );
+}
+
+#[test]
+fn native_twitter_dimensionless_mp4_is_available_as_original_video() {
+    let post = json!({"video":{"variants":[{
+        "type":"video/mp4","src":"https://video.twimg.com/tweet_video/clip.mp4"
+    }]}});
+    let metadata = convert_twitter_tweet_to_yt_dlp_json(&post).unwrap();
+    let result = probe_result::parse(
+        metadata,
+        "https://x.com/i/status/123",
+        MediaPlatform::Twitter,
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        result.extractor.as_deref(),
+        Some(crate::media_platforms::TWITTER_SYNDICATION_EXTRACTOR)
+    );
+    let format = &result.formats[0];
+    assert!(format.has_video && !format.has_audio && format.audio_unknown);
+    assert!(!format.requires_ffmpeg);
+    assert_eq!(format.height, None);
+}
+
+#[test]
+fn native_twitter_preserves_explicit_track_absence_during_fallback() {
+    let post = json!({"video":{"variants":[
+        {"type":"video/mp4","src":"https://video.twimg.com/tweet_video/no-picture.mp4","vcodec":"none","acodec":"aac"},
+        {"type":"video/mp4","src":"https://video.twimg.com/tweet_video/silent.mp4","acodec":"none"}
+    ]}});
+    let native = convert_twitter_tweet_to_yt_dlp_json(&post).unwrap();
+    let selected = native_probe_fallback::select(native, None, false).unwrap();
+    let formats = parse_formats(&selected);
+    assert_eq!(formats.len(), 1);
+    let video = &formats[0];
+    assert!(video.has_video && !video.has_audio && !video.audio_unknown);
+    assert!(video.url.as_deref().unwrap().ends_with("/silent.mp4"));
+}
+
+#[test]
+fn native_twitter_mixed_post_keeps_groups_instead_of_a_post_level_tool_result() {
+    let video = |id| {
+        json!({"video_info":{"variants":[{
+            "content_type":"video/mp4", "url":format!("https://video.twimg.com/vid/640x360/{id}.mp4")
+        }]}})
+    };
+    let photo = json!({"type":"photo","media_url_https":"https://pbs.twimg.com/media/A.jpg"});
+    let post = json!({"mediaDetails":[video(1), photo, video(2)]});
+    let native = convert_twitter_tweet_to_yt_dlp_json(&post).unwrap();
+    assert!(!native_probe_fallback::needs_tool(&native).unwrap());
+    let tool = json!({"formats":[{
+        "format_id":"muxed", "vcodec":"avc1", "acodec":"aac",
+        "url":"https://video.twimg.com/vid/muxed.mp4"
+    }]});
+    let selected = native_probe_fallback::select(native, Some(Ok(tool)), true).unwrap();
+    let result = probe_result::parse(
+        selected,
+        "https://x.com/i/status/123",
+        MediaPlatform::Twitter,
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(result.media_type, MediaType::Mixed);
+    let formats = &result.formats;
+    assert_eq!(formats.len(), 3);
+    assert_eq!(formats[0].id, "fx-1-1");
+    assert_eq!(formats[1].id, "fx-2-1");
+    assert_eq!(formats[2].id, "fx-3-1");
+    assert_eq!(
+        formats[1].image_url.as_deref(),
+        Some("https://pbs.twimg.com/media/A.jpg?name=orig")
+    );
+    assert!(formats[0].has_video && formats[2].has_video);
 }
 
 #[test]

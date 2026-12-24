@@ -112,7 +112,7 @@ impl BtEngine {
                 .enumerate()
                 .map(|(index, file)| BtFileEntry {
                     index: (index + 1) as u32,
-                    path: file.filename.to_string(),
+                    path: super::metainfo::portable_path(file.filename),
                     length_bytes: file.len,
                     selected: only_files
                         .as_ref()
@@ -254,7 +254,7 @@ impl BtEngine {
             .with_metadata(|m| {
                 m.info
                     .iter_file_details()
-                    .map(|file| file.filename.to_string())
+                    .map(|file| super::metainfo::portable_path(file.filename))
                     .collect()
             })
             .map_err(|e| format!("读取种子文件清单失败：{e}"))?;

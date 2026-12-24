@@ -15,7 +15,7 @@
 //! 将达到 8×limit，测试会明确失败。
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::State,
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::Response,
@@ -27,7 +27,7 @@ use maobu_fetch_lib::RateLimiter;
 use sha2::{Digest, Sha256};
 use std::sync::{
     atomic::{AtomicU64, AtomicU8, Ordering},
-    Arc,
+    Arc, OnceLock,
 };
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -45,11 +45,16 @@ fn fixture_byte(at: u64) -> u8 {
     (at % 256) as u8
 }
 
-/// 生成 fixture 的指定区间内容。
-fn fixture_slice(start: u64, length: usize) -> Vec<u8> {
-    (0..length)
-        .map(|i| fixture_byte(start + i as u64))
-        .collect()
+fn fixture_bytes() -> Bytes {
+    static DATA: OnceLock<Bytes> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Bytes::from(
+            (0..FIXTURE_SIZE)
+                .map(fixture_byte)
+                .collect::<Vec<_>>(),
+        )
+    })
+    .clone()
 }
 
 /// 计算整个 fixture 的 SHA-256，用于完整性校验。
@@ -71,7 +76,7 @@ fn fixture_sha256() -> String {
 
 /// Range 服务器共享状态。
 struct ServerState {
-    fixture_size: u64,
+    fixture: Bytes,
     /// 记录所有收到的 Range 请求 (start, end)，用于验证互不重叠和完整覆盖。
     ranges: Mutex<Vec<(u64, u64)>>,
     /// 服务器累计发出的字节数，用于验证限速。
@@ -89,7 +94,7 @@ impl RangeServer {
     /// 启动一个新的 Range 服务器，监听 127.0.0.1 随机端口。
     pub async fn start() -> Self {
         let state = Arc::new(ServerState {
-            fixture_size: FIXTURE_SIZE,
+            fixture: fixture_bytes(),
             ranges: Mutex::new(Vec::new()),
             bytes_sent: AtomicU64::new(0),
         });
@@ -137,9 +142,10 @@ impl RangeServer {
 /// - 有 Range 头（bytes=start-end）：返回 206 + Content-Range。
 /// - 记录每个 Range 请求用于验证。
 async fn handle_fixture(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Response {
+    let fixture_size = state.fixture.len() as u64;
     let range_header = headers.get(header::RANGE);
     let (start, end, status) = match range_header {
-        None => (0u64, state.fixture_size - 1, StatusCode::OK),
+        None => (0u64, fixture_size - 1, StatusCode::OK),
         Some(value) => {
             let text = value.to_str().expect("Range 头不是合法 ASCII");
             let Some(spec) = text.strip_prefix("bytes=") else {
@@ -148,14 +154,14 @@ async fn handle_fixture(State(state): State<Arc<ServerState>>, headers: HeaderMa
             let (start_str, end_str) = spec.split_once('-').expect("Range 缺少 '-' 分隔符");
             let start: u64 = start_str.parse().expect("Range 起始偏移无效");
             let end: u64 = if end_str.is_empty() {
-                state.fixture_size - 1
+                fixture_size - 1
             } else {
                 end_str.parse().expect("Range 结束偏移无效")
             };
-            if start > end || end >= state.fixture_size {
+            if start > end || end >= fixture_size {
                 return error_response(
                     StatusCode::RANGE_NOT_SATISFIABLE,
-                    &format!("bytes */{}", state.fixture_size),
+                    &format!("bytes */{fixture_size}"),
                 );
             }
             (start, end, StatusCode::PARTIAL_CONTENT)
@@ -170,7 +176,7 @@ async fn handle_fixture(State(state): State<Arc<ServerState>>, headers: HeaderMa
     let length = end - start + 1;
     state.bytes_sent.fetch_add(length, Ordering::Relaxed);
 
-    let body = fixture_slice(start, length as usize);
+    let body = state.fixture.slice(start as usize..end as usize + 1);
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = status;
     response
@@ -187,7 +193,7 @@ async fn handle_fixture(State(state): State<Arc<ServerState>>, headers: HeaderMa
     if status == StatusCode::PARTIAL_CONTENT {
         response.headers_mut().insert(
             header::CONTENT_RANGE,
-            HeaderValue::from_str(&format!("bytes {start}-{end}/{}", state.fixture_size))
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{fixture_size}"))
                 .expect("Content-Range 转换失败"),
         );
     }
@@ -227,40 +233,44 @@ async fn download_with_limits(
     let total_bytes = Arc::new(AtomicU64::new(0));
     let cancel = CancellationToken::new();
     let client = reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(5))
         .build()
         .expect("构建 reqwest 客户端失败");
 
     let segment_size = FIXTURE_SIZE / connections as u64;
-    let mut handles = Vec::with_capacity(connections as usize);
-
-    for index in 0..connections {
+    let requests = (0..connections).map(|index| {
         let url = format!("{base_url}/fixture.bin");
-        let global = global_limiter.clone();
-        let task = task_limiter.clone();
-        let total = total_bytes.clone();
-        let cancel = cancel.clone();
-        let client = client.clone();
         let start = index as u64 * segment_size;
         let end = if index == connections - 1 {
             FIXTURE_SIZE - 1
         } else {
             start + segment_size - 1
         };
+        client
+            .get(url)
+            .header("Range", format!("bytes={start}-{end}"))
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+    });
+    // Open every connection before timing the transfer. Connection setup and fixture
+    // allocation otherwise consume part of the five-second sampling window.
+    let responses = tokio::time::timeout(
+        Duration::from_secs(15),
+        futures_util::future::try_join_all(requests),
+    )
+    .await
+    .expect("测试分片响应超时")
+    .expect("无法读取测试分片响应");
+    assert!(responses.iter().all(|response| response.status() == StatusCode::PARTIAL_CONTENT));
+    let mut handles = Vec::with_capacity(responses.len());
+    let start = Instant::now();
+    for response in responses {
+        let global = global_limiter.clone();
+        let task = task_limiter.clone();
+        let total = total_bytes.clone();
+        let cancel = cancel.clone();
         handles.push(tokio::spawn(async move {
-            let response = match client
-                .get(&url)
-                .header("Range", format!("bytes={start}-{end}"))
-                .header(header::ACCEPT_ENCODING, "identity")
-                .send()
-                .await
-            {
-                Ok(response) => response,
-                Err(_) => return,
-            };
-            if response.status() != StatusCode::PARTIAL_CONTENT {
-                return;
-            }
             let mut stream = response.bytes_stream();
             loop {
                 tokio::select! {
@@ -290,7 +300,6 @@ async fn download_with_limits(
         }));
     }
 
-    let start = Instant::now();
     tokio::time::sleep(duration).await;
     cancel.cancel();
     for handle in handles {
@@ -389,7 +398,7 @@ async fn download_full_fixture(base_url: &str, connections: u8) -> Vec<u8> {
 
 #[tokio::test]
 async fn test_global_speed_limit_covers_all_connections() {
-    // 8 连接任务 + 全局限速 1MB/s，运行 5 秒，期望总下行 ≈ 5MB（±25% 容差）。
+    // 8 连接任务 + 全局限速 1MB/s，运行 5 秒，期望总下行 ≈ 5MB。
     //
     // 如果限速实现错误（每条连接独立 RateLimiter），8 条连接的总带宽将达到 8MB/s，
     // 5 秒内将下载 ~40MB，远超容差上限，测试会明确失败。
@@ -408,7 +417,7 @@ async fn test_global_speed_limit_covers_all_connections() {
     .await;
 
     let expected_bytes = global_limit * duration.as_secs();
-    let tolerance = 0.45; // ±45% 容差，兼顾限速器 0.15s 缓冲和 GitHub Actions Windows CI 虚拟化网络抖动
+    let tolerance = 0.45; // 保留 Windows CI 虚拟化网络抖动的原有容差
     let lower = (expected_bytes as f64 * (1.0 - tolerance)) as u64;
     let upper = (expected_bytes as f64 * (1.0 + tolerance)) as u64;
 
@@ -423,8 +432,7 @@ async fn test_global_speed_limit_covers_all_connections() {
 
     assert!(
         actual >= lower && actual <= upper,
-        "全局限速未覆盖所有连接：5 秒内下载 {} 字节 ({:.2} MB)，期望 ≈{} 字节 (±25%)。\
-         如果实际 ≈ 8MB 说明限速只作用在单条连接（每连接 1MB/s × 8 = 8MB/s）。",
+        "8 条连接的实测总下行速率偏离限速：5 秒内下载 {} 字节 ({:.2} MB)，目标 {} 字节，范围 {lower}–{upper} 字节。",
         actual,
         actual_mb,
         expected_bytes

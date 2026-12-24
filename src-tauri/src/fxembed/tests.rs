@@ -49,6 +49,66 @@ fn photo() -> Value {
 }
 
 #[test]
+fn vxtwitter_fallback_parses_own_media_and_enforces_security_boundaries() {
+    let body = json!({
+        "tweetID": POST,
+        "text": "Demo clip https://t.co/abc",
+        "possibly_sensitive": false,
+        "media_extended": [
+            {
+                "id_str": "13_345",
+                "type": "video",
+                "url": "https://video.twimg.com/amplify_video/345/vid/1280x720/file.mp4",
+                "size": {"width": 1280, "height": 720},
+                "duration_millis": 15200
+            },
+            {
+                "type": "image",
+                "url": "https://pbs.twimg.com/media/pic.jpg?name=orig",
+                "size": {"width": 800, "height": 600}
+            }
+        ],
+        "qrt": {
+            "media_extended": [{"type": "image", "url": "https://pbs.twimg.com/media/quoted.jpg"}]
+        }
+    });
+    let parsed = parse_vxtwitter(&body, POST).unwrap();
+    assert_eq!(parsed.media_type, MediaType::Mixed);
+    assert_eq!(parsed.formats.len(), 2);
+    assert_eq!(parsed.formats[0].width, Some(1280));
+    assert_eq!(parsed.formats[0].height, Some(720));
+    assert_eq!(parsed.formats[1].image_url.as_deref(), Some("https://pbs.twimg.com/media/pic.jpg?name=orig"));
+    assert!(parse_vxtwitter(&body, "999").is_err());
+
+    let mut sensitive = body.clone();
+    sensitive["possibly_sensitive"] = json!(true);
+    assert!(parse_vxtwitter(&sensitive, POST).unwrap_err().starts_with("MEDIA_ACCESS_REQUIRED:"));
+
+    let mut drm = body;
+    drm["media_extended"][0]["has_drm"] = json!(true);
+    assert!(parse_vxtwitter(&drm, POST).unwrap_err().contains("DRM"));
+}
+
+#[test]
+fn fxembed_accepts_media_key_prefixed_video_id_and_rejects_mismatch() {
+    let valid = payload(json!([{
+        "id": "13_345",
+        "type": "video",
+        "url": "https://video.twimg.com/amplify_video/345/vid/1280x720/file.mp4",
+        "width": 1280,
+        "height": 720
+    }]));
+    let parsed = parse(&valid, POST).unwrap();
+    assert_eq!(parsed.formats.len(), 1);
+    let wrong = payload(json!([{
+        "id": "13_999",
+        "type": "video",
+        "url": "https://video.twimg.com/amplify_video/345/vid/1280x720/file.mp4"
+    }]));
+    assert!(parse(&wrong, POST).is_err());
+}
+
+#[test]
 fn sends_only_numeric_status_id() {
     assert_eq!(
         endpoint(POST).unwrap().as_str(),

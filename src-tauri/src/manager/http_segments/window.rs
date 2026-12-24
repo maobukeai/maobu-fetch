@@ -62,8 +62,15 @@ async fn transfer_steps(
         if cursor > handle.current_end() {
             return Ok(());
         }
-        let step = response::receive(session, handle, runtime, file, &mut cursor).await;
-        retries.check_progress(session, handle, runtime, cursor, &step)?;
+        let resuming_window = cursor > window.start_byte;
+        if resuming_window && session.config.if_range.is_none() {
+            return Err(format!(
+                "{REMOTE_CHANGED_PREFIX}分片连接中断且缺少可核验的资源标识，已保留原数据，请确认后重新下载"
+            ));
+        }
+        let resume = session.plan.initial > 0 || resuming_window;
+        let step = response::receive(session, handle, runtime, file, &mut cursor, resume).await;
+        retries.check_progress(session, handle, runtime, &step)?;
         // Flush before sleeping/reconnecting, and never replace a file error with an apparent retry success.
         file.flush().await.map_err(|error| error.to_string())?;
         let successful = step.result.is_ok();

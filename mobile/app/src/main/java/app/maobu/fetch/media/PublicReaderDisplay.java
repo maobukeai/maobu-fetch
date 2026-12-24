@@ -53,9 +53,24 @@ final class PublicReaderDisplay implements AutoCloseable {
         if(url==null || !id.matches("[0-9]{1,22}") || !"https".equals(url.getScheme())
                 || url.getRawFragment()!=null || (url.getPort()!=-1 && url.getPort()!=443))return false;
         String host=url.getHost(),path=url.getRawPath();
-        if("open.douyin.com".equals(host))return "/player/video".equals(path) && ("vid="+id).equals(url.getRawQuery());
-        if("www.douyin.com".equals(host))return path.matches("/(?:note|slides|video)/"+id+"/?");
-        return "www.iesdouyin.com".equals(host) && path.matches("/share/(?:note|video)/"+id+"/?");
+        if(host==null || path==null)return false;
+        if("open.douyin.com".equals(host)) {
+            if(!"/player/video".equals(path))return false;
+            String query=url.getRawQuery();
+            if(query==null || query.isEmpty())return false;
+            int vidMatches=0;
+            for(String part:query.split("&")) {
+                if(part.startsWith("vid=")) {
+                    if(!("vid="+id).equals(part))return false;
+                    vidMatches++;
+                }
+            }
+            return vidMatches==1;
+        }
+        if("www.douyin.com".equals(host) || "m.douyin.com".equals(host))
+            return path.matches("/(?:share/)?(?:note|slides|video)/"+id+"/?");
+        return ("www.iesdouyin.com".equals(host) || "iesdouyin.com".equals(host))
+                && path.matches("/share/(?:note|slides|video)/"+id+"/?");
     }
     void open(Context context,Handler main,String site,String page,String expected){
         pixels=ImageReader.newInstance(640,800,PixelFormat.RGBA_8888,2);

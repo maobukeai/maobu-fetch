@@ -1,7 +1,16 @@
 use super::{
-    batch::{parse_chat_target, parse_date_bounds, parse_media_filter, ChatTarget, MediaFilterKind},
-    download::{effective_workers, plan_chunks, remaining_chunks, ResumeState, CHUNK_SIZE},
-    inspect::{check_peer_noforwards, check_raw_message_noforwards, parse_target_link, TargetLink, PROTECTED_ERROR},
+    attachment_identity::{fixture_item, AttachmentIdentity},
+    batch::{
+        parse_chat_target, parse_date_bounds, parse_media_filter, ChatTarget, MediaFilterKind,
+    },
+    download::{
+        checkpoint::{plan_chunks, remaining_chunks, ResumeState},
+        effective_workers, CHUNK_SIZE,
+    },
+    inspect::{
+        check_peer_noforwards, check_raw_message_noforwards, parse_target_link, same_attachment,
+        ResolvedItem, TargetLink, PROTECTED_ERROR,
+    },
     mtproto_socks_proxy,
     session_store::{self, EncryptedSession},
 };
@@ -9,6 +18,40 @@ use crate::models::AppSettings;
 use grammers_client::peer::Peer;
 use grammers_tl_types as tl;
 use tempfile::tempdir;
+
+#[test]
+fn reference_refresh_only_accepts_the_original_attachment() {
+    let document = |id, bytes, file_reference| ResolvedItem {
+        id: 0,
+        message_id: 91,
+        message_url: "https://t.me/TelegramTips/91".into(),
+        peer_ref: None,
+        kind: "document",
+        filename: "report.pdf".into(),
+        mime: "application/pdf".into(),
+        bytes,
+        dc_id: Some(2),
+        location: tl::types::InputDocumentFileLocation {
+            id,
+            access_hash: 0,
+            file_reference,
+            thumb_size: String::new(),
+        }
+        .into(),
+        embedded_bytes: None,
+        date: None,
+    };
+    let original = document(1, 1_204_100, vec![1]);
+    assert!(same_attachment(&original, &document(1, 1_204_100, vec![2])));
+    assert!(!same_attachment(
+        &original,
+        &document(2, 1_204_100, vec![2])
+    ));
+    assert!(!same_attachment(
+        &original,
+        &document(1, 1_204_110, vec![2])
+    ));
+}
 
 #[test]
 fn parses_public_private_topic_and_tg_scheme_links() {
@@ -109,10 +152,22 @@ fn validates_batch_date_bounds_and_media_filters() {
     assert!(parse_date_bounds(None, None, 9999).is_err());
 
     assert_eq!(parse_media_filter(None).unwrap(), MediaFilterKind::All);
-    assert_eq!(parse_media_filter(Some("video")).unwrap(), MediaFilterKind::Video);
-    assert_eq!(parse_media_filter(Some("image")).unwrap(), MediaFilterKind::Image);
-    assert_eq!(parse_media_filter(Some("audio")).unwrap(), MediaFilterKind::Audio);
-    assert_eq!(parse_media_filter(Some("document")).unwrap(), MediaFilterKind::Document);
+    assert_eq!(
+        parse_media_filter(Some("video")).unwrap(),
+        MediaFilterKind::Video
+    );
+    assert_eq!(
+        parse_media_filter(Some("image")).unwrap(),
+        MediaFilterKind::Image
+    );
+    assert_eq!(
+        parse_media_filter(Some("audio")).unwrap(),
+        MediaFilterKind::Audio
+    );
+    assert_eq!(
+        parse_media_filter(Some("document")).unwrap(),
+        MediaFilterKind::Document
+    );
     assert!(parse_media_filter(Some("exe")).is_err());
     assert!(MediaFilterKind::Video.matches("video"));
     assert!(!MediaFilterKind::Video.matches("image"));
@@ -273,13 +328,10 @@ fn plans_parallel_chunks_and_skips_completed_on_resume() {
     assert_eq!(plan[3].expected_len, 12345);
     assert_eq!(plan.iter().map(|c| c.expected_len).sum::<u64>(), total);
 
-    let mut state = ResumeState {
-        total_bytes: total,
-        chunk_size: CHUNK_SIZE,
-        completed_chunks: Default::default(),
-    };
-    state.completed_chunks.insert(0);
-    state.completed_chunks.insert(2);
+    let identity = AttachmentIdentity::extract(&fixture_item(total)).unwrap();
+    let mut state = ResumeState::new(uuid::Uuid::new_v4(), identity);
+    state.record_chunk(0, &[1]);
+    state.record_chunk(2, &[2]);
     let left = remaining_chunks(&plan, &state);
     assert_eq!(left.len(), 2);
     assert_eq!(left[0].index, 1);
@@ -309,7 +361,9 @@ fn encrypted_config_and_session_never_store_plaintext_and_wipe_cleanly() {
     assert!(session_store::has_saved_session(dir.path()));
     session_store::wipe_all(dir.path()).unwrap();
     assert!(!session_store::has_saved_session(dir.path()));
-    assert!(session_store::load_api_config(dir.path()).unwrap().is_none());
+    assert!(session_store::load_api_config(dir.path())
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -328,14 +382,8 @@ fn socks5_proxy_normalization_only_accepts_socks_and_preserves_auth() {
 }
 
 #[test]
-fn multi_tcp_pool_lanes_and_adaptive_flood_gate_behave_deterministically() {
-    use super::pool::{lane_count_for_workers, AdaptiveFloodGate, FLOOD_RECOVERY_CHUNKS, MAX_MEDIA_LANES};
-
-    assert_eq!(lane_count_for_workers(0), 1);
-    assert_eq!(lane_count_for_workers(1), 1);
-    assert_eq!(lane_count_for_workers(2), 2);
-    assert_eq!(lane_count_for_workers(4), 4);
-    assert_eq!(lane_count_for_workers(8), MAX_MEDIA_LANES);
+fn adaptive_flood_gate_recovers_parallel_requests_gradually() {
+    use super::pool::{AdaptiveFloodGate, FLOOD_RECOVERY_CHUNKS};
 
     let gate = AdaptiveFloodGate::new(8);
     assert_eq!(gate.allowed_workers(), 8);

@@ -748,10 +748,30 @@ export default function App() {
       void listen<string>("progress-window-error", (event) => {
         notifyRef.current(event.payload, "error");
       }).then(keep);
+      void api
+        .drainMainPending()
+        .then((pending) => {
+          if (disposed) return;
+          if (pending.focus_task_id) {
+            focusWorkspaceTask(pending.focus_task_id);
+          }
+          if (pending.deep_link_url) {
+            setSettingsOpen(false);
+            setInitialUrlFromClipboard(pending.deep_link_url);
+            setNewOpen(true);
+          }
+        })
+        .catch(() => {});
     }
+    const syncVisibility = () => {
+      document.documentElement.classList.toggle("window-hidden", document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
     return () => {
       disposed = true;
       document.removeEventListener("contextmenu", handleContextMenu);
+      document.removeEventListener("visibilitychange", syncVisibility);
       unlisten.forEach((item) => item());
     };
   }, []);
@@ -829,10 +849,23 @@ export default function App() {
       );
     };
     applyColorScheme();
-    if (settings.color_scheme !== "system") return;
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    media.addEventListener("change", applyColorScheme);
-    return () => media.removeEventListener("change", applyColorScheme);
+    let unlistenRestore: (() => void) | undefined;
+    if (isDesktop()) {
+      void listen("main-window-restored", () => {
+        applyColorScheme();
+      }).then((fn) => {
+        unlistenRestore = fn;
+      });
+    }
+    const media =
+      settings.color_scheme === "system"
+        ? matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    media?.addEventListener("change", applyColorScheme);
+    return () => {
+      media?.removeEventListener("change", applyColorScheme);
+      if (unlistenRestore) unlistenRestore();
+    };
   }, [settings.color_scheme, settings.accent_color, settings.frosted_glass]);
 
   useEffect(() => {
@@ -888,6 +921,27 @@ export default function App() {
   closeToTrayRef.current = settings.close_to_tray;
   const btInterceptMagnetRef = useRef(settings.bt_intercept_magnet);
   btInterceptMagnetRef.current = settings.bt_intercept_magnet;
+  const canDestroyOnHideRef = useRef(true);
+  canDestroyOnHideRef.current = !(
+    newOpen ||
+    settingsOpen ||
+    lanDropOpen ||
+    refreshUrlTarget ||
+    updateModalOpen ||
+    youtubeModalTaskId ||
+    renameTarget ||
+    speedLimitTarget ||
+    aboutOpen ||
+    deleteConfirm
+  );
+
+  const hideMainToTray = async () => {
+    try {
+      await api.hideToTray(canDestroyOnHideRef.current);
+    } catch {
+      await appWindow?.hide();
+    }
+  };
 
   useEffect(() => {
     if (!appWindow) return;
@@ -898,11 +952,11 @@ export default function App() {
       event.preventDefault();
       const rememberAction = localStorage.getItem("remember_close_action");
       if (rememberAction === "tray") {
-        await appWindow.hide();
+        await hideMainToTray();
       } else if (rememberAction === "exit") {
         await invoke("app_exit");
       } else if (closeToTrayRef.current) {
-        await appWindow.hide();
+        await hideMainToTray();
       } else {
         setShowCloseConfirm(true);
       }
@@ -921,7 +975,7 @@ export default function App() {
       localStorage.setItem("remember_close_action", action);
     }
     if (action === "tray") {
-      await appWindow?.hide();
+      await hideMainToTray();
     } else {
       await invoke("app_exit");
     }
@@ -1910,7 +1964,14 @@ export default function App() {
     bulk,
   ]);
 
-  const titlebar = isDesktop() ? <Titlebar minimizeToTray={Boolean(settings.minimize_to_tray)} /> : null;
+  const titlebar = isDesktop() ? (
+    <Titlebar
+      minimizeToTray={Boolean(settings.minimize_to_tray)}
+      onHideToTray={() => {
+        void hideMainToTray();
+      }}
+    />
+  ) : null;
 
   const globalToastLayer = (
     <div className="toast-stack">

@@ -16,6 +16,38 @@ export function filterSubtitles(subtitles, preference = "all") {
   return list;
 }
 
+export function isPublicXExtractor(extractor) {
+  return extractor === "FxEmbed" || extractor === "TwitterSyndication";
+}
+
+function xAttachmentKey(format) {
+  const group = /^fx-([1-9]\d*)-[1-9]\d*$/.exec(format?.id)?.[1];
+  if (group) return group;
+  // 旧版官方解析仅给出清晰度 ID。只有 CDN 路径能确认同一附件时才比较画质。
+  return /^https:\/\/video\.twimg\.com\/((?:ext_tw_video|amplify_video)\/\d+)\//i.exec(format?.url)?.[1];
+}
+
+function requiresXAttachmentChoice(mediaType, formats) {
+  if (mediaType === "mixed") return true;
+  if (formats.length < 2) return false;
+  if (mediaType === "gallery" || formats.some((item) => item?.image_url)) return true;
+  const first = xAttachmentKey(formats[0]);
+  return !first || formats.some((item) => xAttachmentKey(item) !== first);
+}
+
+function isXProgressiveMp4(format) {
+  const raw = format?.url;
+  if (!format?.has_video || format.image_url || format.requires_ffmpeg || typeof raw !== "string"
+    || !/^https:\/\//i.test(raw) || /[\\\p{White_Space}\p{Cc}]/u.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && url.hostname === "video.twimg.com" && /\.mp4$/i.test(url.pathname)
+      && !url.username && !url.password && !url.port && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
 /// 按用户清晰度偏好挑选格式（P3-17）。
 ///
 /// `preference`：
@@ -24,7 +56,13 @@ export function filterSubtitles(subtitles, preference = "all") {
 ///   - "audio"：明确选择音频，优先纯音频流，无则使用带音轨的格式。
 /// FFmpeg 可用时优先最佳有声画质；旧桌面响应缺能力字段时保守选择单文件。
 export function selectBridgeMediaFormat(result, preference = "best") {
-  const formats = Array.isArray(result?.formats) ? result.formats : [];
+  const rawFormats = Array.isArray(result?.formats) ? result.formats : [];
+  const publicX = isPublicXExtractor(result?.extractor);
+  if (publicX && requiresXAttachmentChoice(result.media_type, rawFormats)) {
+    throw new Error("请在猫步下载器桌面端分析 X 原帖，手动选择要下载的附件");
+  }
+  const formats = publicX && result?.media_type !== "gallery" ? rawFormats.filter(isXProgressiveMp4) : rawFormats;
+  if (publicX && rawFormats.length && !formats.length) throw new Error("X 未返回可下载的原始 MP4，请在桌面端重新分析原帖");
   const originals = formats.filter((item) => item.original_file);
   if (originals.length) {
     if (String(result?.extractor || "").toLowerCase() !== "pikpak" || originals.length !== 1) throw new Error("请在桌面网盘文件选择器中明确选择原文件");
@@ -67,7 +105,7 @@ export function selectBridgeMediaFormat(result, preference = "best") {
     if (withinCap.length) return withinCap[0];
   }
   if (candidates.length) return candidates[0];
-  if (PUBLIC_DIRECT_AUDIO_UNKNOWN_EXTRACTORS.has(String(result?.extractor || ""))) {
+  if (publicX || PUBLIC_DIRECT_AUDIO_UNKNOWN_EXTRACTORS.has(String(result?.extractor || ""))) {
     const publicDirect = formats
       .filter((item) => item.has_video && item.audio_unknown && !item.requires_ffmpeg && item.url)
       .sort(quality);

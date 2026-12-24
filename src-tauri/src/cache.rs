@@ -299,6 +299,28 @@ mod tests {
     }
 
     #[test]
+    fn orphan_review_accepts_exact_stream_sidecars_in_owned_workspaces() {
+        let dir = tempdir().unwrap();
+        let download_dir = dir.path().join("downloads");
+        let owned = owned_workspace(&download_dir, &Uuid::new_v4().to_string());
+        let unknown = owned_workspace(&download_dir, &Uuid::new_v4().to_string());
+        fs::write(owned.join("http-stream.pending"), b"").unwrap();
+        fs::write(owned.join(format!("http-stream.rejected-{}", Uuid::new_v4().simple())), b"body").unwrap();
+        fs::write(unknown.join("http-stream.pending"), b"unrecognized data").unwrap();
+        let store = Store::open(dir.path().to_path_buf()).unwrap();
+
+        let reviewed = orphan_cache::inspect(&download_dir, &HashSet::new()).unwrap();
+        assert_eq!(reviewed.len(), 1);
+        assert_eq!(reviewed[0].file_count(), 3);
+        let expected = reviewed[0].total_bytes();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let result = runtime.block_on(orphan_cache::clear(&store, reviewed)).unwrap();
+        assert_eq!((result.deleted_files_count, result.freed_bytes), (3, expected));
+        assert!(!owned.exists());
+        assert_eq!(fs::read(unknown.join("http-stream.pending")).unwrap(), b"unrecognized data");
+    }
+
+    #[test]
     fn inspect_cache_preserves_active_task_temp_files() {
         let dir = tempdir().unwrap();
         let app_data_dir = dir.path().to_path_buf();

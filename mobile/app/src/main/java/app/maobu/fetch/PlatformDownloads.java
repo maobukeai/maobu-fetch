@@ -142,9 +142,11 @@ final class PlatformDownloads {
                 op.cancel=BiliDirect.resolve(activity,page,episode,session.accountConfirmed,callback);
             else if (!args.optBoolean("enhanced") && (domain(page,"douyin.com") || domain(page,"iesdouyin.com") ||
                     domain(page,"douyinliving.com") || domain(page,"webcast.amemv.com")))
-                op.cancel=DouyinDirect.resolve(activity,page,episode,session.accountConfirmed,callback);
+                resolveWithAppProxy(request, op, proxy ->
+                        DouyinDirect.resolve(activity,page,episode,session.accountConfirmed,proxy,callback));
             else if (!args.optBoolean("enhanced") && x(page) && !xSpace(page))
-                resolveXWithAppProxy(page, episode, request, op, callback);
+                resolveWithAppProxy(request, op, proxy ->
+                        XDirect.resolve(activity,page,episode,proxy,callback));
             else if (!args.optBoolean("enhanced") && RedNotePage.isPost(page)) {
                 op.cancel=inspectXhs(page,null,callback,reason->readRedNoteGuest(page,request,op,reason,callback));
             }
@@ -214,7 +216,8 @@ final class PlatformDownloads {
         });
     }
 
-    private void resolveXWithAppProxy(String page, String episode, String request, Operation op, PlatformMedia.Callback callback) {
+    private void resolveWithAppProxy(String request, Operation op,
+                                     java.util.function.Function<java.net.Proxy, PlatformMedia.Cancel> starter) {
         java.util.concurrent.Future<?> pending = activity.io.submit(() -> {
             java.net.Proxy proxy = null;
             try {
@@ -224,7 +227,7 @@ final class PlatformDownloads {
             final java.net.Proxy resolvedProxy = proxy;
             activity.runOnUiThread(() -> {
                 if (operations.get(request) == op && !activity.isDestroyed()) {
-                    op.cancel = XDirect.resolve(activity, page, episode, resolvedProxy, callback);
+                    op.cancel = starter.apply(resolvedProxy);
                 }
             });
         });
@@ -394,44 +397,123 @@ final class PlatformDownloads {
             int index=args.getInt("format");
             if (s==null || s.result==null || index<0 || index>=s.result.formats.size())
                 throw new Exception("媒体选项已过期，请重新解析");
-            if (s.added.contains(index)) { activity.done(reply,true); return; }
+            synchronized (s) {
+                if (s.added.contains(index)) { activity.done(reply,true); return; }
+            }
             PlatformMedia.Format f=s.result.formats.get(index);
-            JSONObject task=buildTask(s.result,f,args.optJSONObject("options"),WebSettings.getDefaultUserAgent(activity));
-            if(task.optLong("scheduled_at")<=System.currentTimeMillis()) activity.runOnUiThread(activity::startTransfer);
-            MobileCommands.add(activity,task);
-            s.added.add(index);
-            activity.done(reply,true);
+            String defaultUa=WebSettings.getDefaultUserAgent(activity);
+            String chosenUrl=chooseReachableDouyinUrl(s.result,f,defaultUa);
+            JSONObject task=buildTask(s.result,f,args.optJSONObject("options"),defaultUa,chosenUrl);
+            TransferRuntime.commands.execute(() -> {
+                try {
+                    synchronized (s) {
+                        if (s.added.contains(index)) { activity.done(reply,true); return; }
+                    }
+                    if(task.optLong("scheduled_at")<=System.currentTimeMillis()) activity.runOnUiThread(activity::startTransfer);
+                    MobileCommands.add(activity,task);
+                    synchronized (s) { s.added.add(index); }
+                    activity.done(reply,true);
+                } catch (Exception e) {
+                    activity.fail(reply,e.getMessage()==null?"无法创建媒体任务":e.getMessage());
+                }
+            });
         } catch (Exception e) { activity.fail(reply,e.getMessage()==null?"无法创建媒体任务":e.getMessage()); }
     }
 
+    private static String chooseReachableDouyinUrl(PlatformMedia.Result result,PlatformMedia.Format f,String defaultUa) {
+        if (!"http".equals(f.kind) || !DouyinDirect.isMediaUrl(f.url)) return f.url;
+        boolean needsRedirectExpand = f.url.contains("snssdk.com/") || f.url.contains("/aweme/v1/play");
+        if (f.videoAlternates().isEmpty() && !needsRedirectExpand) return f.url;
+        java.net.Proxy proxy=null;
+        try {
+            JSONObject settings=(JSONObject)NativeEngine.run("settings_get",new JSONObject());
+            if ("none".equals(settings.optString("proxy_mode","system"))) proxy=java.net.Proxy.NO_PROXY;
+            else proxy=configuredJavaProxy(settings.optString("proxy_mode","system"),settings.optString("proxy_url",""));
+        } catch (Exception ignored) { /* 回退系统默认路由 */ }
+        String ua=f.userAgent==null || f.userAgent.isEmpty()?defaultUa:f.userAgent;
+        String ref=f.referer==null || f.referer.isEmpty()?result.page:f.referer;
+        java.util.List<String> candidates=new java.util.ArrayList<>();
+        candidates.add(f.url);
+        for (String alt : f.videoAlternates()) {
+            if (DouyinDirect.isMediaUrl(alt) && !candidates.contains(alt) && candidates.size() < 4) candidates.add(alt);
+        }
+        long deadline = android.os.SystemClock.elapsedRealtime() + 7000L;
+        for (String candidate : candidates) {
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) break;
+            String resolved = resolveReachableDouyinUrl(candidate,ref,ua,proxy);
+            if (resolved != null) return resolved;
+        }
+        return f.url;
+    }
+
+    private static String resolveReachableDouyinUrl(String rawUrl,String pageRef,String ua,java.net.Proxy proxy) {
+        String current=rawUrl;
+        for (int hop=0;hop<6;hop++) {
+            if (!DouyinDirect.isMediaUrl(current)) return null;
+            java.net.HttpURLConnection conn=null;
+            try {
+                java.net.URL url=new java.net.URL(current);
+                conn=(java.net.HttpURLConnection)(proxy==null?url.openConnection():url.openConnection(proxy));
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent",ua);
+                conn.setRequestProperty("Accept-Encoding","identity");
+                conn.setRequestProperty("Range","bytes=0-0");
+                String scopedRef=MediaResolver.refererFor(pageRef,current);
+                if (!scopedRef.isEmpty()) conn.setRequestProperty("Referer",scopedRef);
+                int code=conn.getResponseCode();
+                if (code==200 || code==206) return current;
+                if (code>=300 && code<400) {
+                    String location=conn.getHeaderField("Location");
+                    if (location==null || location.isEmpty()) return null;
+                    String next=URI.create(current).resolve(location).toString();
+                    current=next.regionMatches(true,0,"http://",0,7)?"https://"+next.substring(7):next;
+                    continue;
+                }
+                return null;
+            } catch (Exception ignored) {
+                return null;
+            } finally {
+                if (conn!=null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     static JSONObject buildTask(PlatformMedia.Result result,PlatformMedia.Format f,JSONObject options,String defaultUa) throws Exception {
-        JSONObject task = buildTaskForFormat(result, f, options, defaultUa);
+        return buildTask(result,f,options,defaultUa,f.url);
+    }
+
+    static JSONObject buildTask(PlatformMedia.Result result,PlatformMedia.Format f,JSONObject options,String defaultUa,String selectedUrl) throws Exception {
+        JSONObject task = buildTaskForFormat(result, f, options, defaultUa, selectedUrl);
         JSONObject metadata = f.namingMetadata == null ? result.namingMetadata : f.namingMetadata;
         String title = "image".equals(f.kind) ? MediaNaming.stem(task.optString("filename"))
                 : metadata == null ? result.title : metadata.optString("title", result.title);
         return MediaNaming.attach(task, options, result.page, title, metadata);
     }
 
-    private static JSONObject buildTaskForFormat(PlatformMedia.Result result,PlatformMedia.Format f,JSONObject options,String defaultUa) throws Exception {
+    private static JSONObject buildTaskForFormat(PlatformMedia.Result result,PlatformMedia.Format f,JSONObject options,String defaultUa,String selectedUrl) throws Exception {
+        String targetUrl=selectedUrl==null || selectedUrl.isEmpty()?f.url:selectedUrl;
         String kind="image".equals(f.kind)?"http":f.kind;
         JSONObject taskOptions=options==null?new JSONObject():options;
         if(result.omitAccountHeaders) {
             JSONObject headers=NativeEngine.args("User-Agent","MaobuFetch/Android");
-            if(RedNotePage.isPost(result.page) && RedNotePage.isMedia(f.url)) {
+            if(RedNotePage.isPost(result.page) && RedNotePage.isMedia(targetUrl)) {
                 if("image".equals(f.kind)) return redNoteImageTask(f,taskOptions);
                 headers.put("Referer",RedNotePage.ORIGIN);
             }
-            return MobileCommands.mediaTask(taskOptions,f.url,f.filename,kind,headers);
+            return MobileCommands.mediaTask(taskOptions,targetUrl,f.filename,kind,headers);
         }
         String ref=f.referer==null || f.referer.isEmpty()?result.page:f.referer;
         String ua=f.userAgent==null || f.userAgent.isEmpty()?defaultUa:f.userAgent;
-        boolean includeAccount=!result.anonymous;
-        JSONObject headers=MobileCommands.mediaHeaders(f.url,MediaResolver.refererFor(ref,f.url),ua,includeAccount);
-        JSONObject task=MobileCommands.mediaTask(taskOptions,f.url,f.filename,kind,headers);
+        boolean includeAccount=!result.anonymous && !DouyinDirect.isMediaUrl(targetUrl);
+        JSONObject headers=MobileCommands.mediaHeaders(targetUrl,MediaResolver.refererFor(ref,targetUrl),ua,includeAccount);
+        JSONObject task=MobileCommands.mediaTask(taskOptions,targetUrl,f.filename,kind,headers);
         if (TelegramPosts.PLATFORM.equals(result.source) && "http".equals(kind)) task.put("source",TelegramPosts.SOURCE);
         if ("tracks".equals(f.kind)) {
             JSONObject audioHeaders=MobileCommands.mediaHeaders(f.audioUrl,MediaResolver.refererFor(ref,f.audioUrl),ua,includeAccount);
-            JSONObject tracks=NativeEngine.args("video",track(f.url,headers,f.videoAlternates(),ref,ua,includeAccount),
+            JSONObject tracks=NativeEngine.args("video",track(targetUrl,headers,f.videoAlternates(),ref,ua,includeAccount),
                     "audio",track(f.audioUrl,audioHeaders,f.audioAlternates(),ref,ua,includeAccount));
             task.remove("headers");
             task.put("url",result.page).put("tracks",tracks);

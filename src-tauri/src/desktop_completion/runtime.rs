@@ -61,9 +61,38 @@ pub(crate) fn register(app: &AppHandle) {
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        const IDLE_DESTROY_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+        let mut idle_destroy_at: Option<std::time::Instant> = None;
         loop {
-            state.notify.notified().await;
+            match idle_destroy_at {
+                Some(deadline) => tokio::select! {
+                    _ = state.notify.notified() => {},
+                    _ = tokio::time::sleep_until(deadline.into()) => {},
+                },
+                None => state.notify.notified().await,
+            }
             let _operation = state.operation.lock().await;
+            let has_notice = state.snapshot().is_ok_and(|snap| snap.notice.is_some());
+            if !has_notice {
+                if app.get_webview_window(LABEL).is_some() {
+                    let now = std::time::Instant::now();
+                    let deadline = *idle_destroy_at.get_or_insert(now + IDLE_DESTROY_DELAY);
+                    if now >= deadline {
+                        idle_destroy_at = None;
+                        let destroy_app = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(window) = destroy_app.get_webview_window(LABEL) {
+                                let _ = window.destroy();
+                            }
+                        });
+                        continue;
+                    }
+                } else {
+                    idle_destroy_at = None;
+                }
+            } else {
+                idle_destroy_at = None;
+            }
             if let Err(error) = window::prepare(&app, &state).await {
                 report(&app, &error);
                 continue;
