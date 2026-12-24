@@ -21,9 +21,11 @@ import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -51,6 +53,8 @@ final class XPostView {
     private Dialog dialog;
     private TextView origin, status;
     private String script;
+    private String scriptSource;
+    private final CopyOnWriteArrayList<String> observedMedia = new CopyOnWriteArrayList<>();
     private Supplier<String> currentUrl;
     private BiConsumer<String,ValueCallback<String>> evaluate;
     private long started, documentStarted, evaluationStarted;
@@ -70,7 +74,8 @@ final class XPostView {
     void start() {
         String source;
         try(InputStream in=activity.getAssets().open("x-post.js")) {
-            source=MediaResolver.text(in,64*1024)+"("+JSONObject.quote(XDirect.id(page))+")";
+            scriptSource=MediaResolver.text(in,64*1024);
+            source=scriptSource+"("+JSONObject.quote(XDirect.id(page))+")";
             web=new WebView(activity);
         } catch(Exception error) {
             listener.blocked("系统网页组件无法打开 X，请更新 Android System WebView 后重试");return;
@@ -79,8 +84,9 @@ final class XPostView {
         settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // Interactive login/confirmation needs third-party cookies across x.com/twitter.com/api.x.com.
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web,interactive);
+        // Enable third-party cookies in both preview and interactive modes so already signed-in
+        // x.com/twitter.com/api.x.com sessions work without forcing an extra manual prompt.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web,true);
         web.setWebViewClient(new Browser());
         if(interactive) showOfficialPage();
         else {
@@ -191,7 +197,10 @@ final class XPostView {
         evaluating=true;
         evaluationStarted=now;
         later(650);
-        evaluate.accept(script,value->{
+        String call = scriptSource != null && !observedMedia.isEmpty()
+                ? scriptSource + "(" + JSONObject.quote(XDirect.id(page)) + "," + new JSONArray(observedMedia) + ")"
+                : script;
+        evaluate.accept(call,value->{
             if(closed || revision!=generation)return;
             evaluating=false;
             if(documentError)return;
@@ -246,9 +255,23 @@ final class XPostView {
             // The optional interactive view may follow X's HTTPS federated sign-in page.
             return !interactive && !MediaLinks.domain(url,"x.com") && !MediaLinks.domain(url,"twitter.com");
         }
+        @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request) {
+            if(!closed && request!=null && request.getUrl()!=null) {
+                URI uri=MediaLinks.web(request.getUrl().toString());
+                if(uri!=null && "https".equalsIgnoreCase(uri.getScheme()) && "video.twimg.com".equalsIgnoreCase(uri.getHost())) {
+                    String path=uri.getPath();
+                    if(path!=null && (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".M3U8") || path.endsWith(".MP4"))) {
+                        String raw=uri.toString();
+                        if(observedMedia.size()<64 && !observedMedia.contains(raw)) observedMedia.add(raw);
+                    }
+                }
+            }
+            return null;
+        }
         @Override public void onPageStarted(WebView v,String url,Bitmap icon) {
             if(closed)return;
             revision++;evaluating=false;documentError=false;pageFinished=false;documentStarted=clock.getAsLong();last="";
+            observedMedia.clear();
             URI site=MediaLinks.web(url);
             if(interactive && site!=null) {
                 origin.setText(site.getHost());

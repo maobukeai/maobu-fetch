@@ -490,7 +490,17 @@ final class MobileCommands {
             }
         };
         if (args.optBoolean("enhanced")) enhanced(id, page, listener);
-        else MediaResolver.open(activity, page, listener);
+        else activity.io.execute(() -> {
+            java.net.Proxy proxy = null;
+            try {
+                JSONObject settings = (JSONObject) NativeEngine.run("settings_get", new JSONObject());
+                proxy = PlatformDownloads.configuredJavaProxy(settings.optString("proxy_mode", "system"), settings.optString("proxy_url", ""));
+            } catch (Exception ignored) { /* 回退系统默认路由 */ }
+            final java.net.Proxy resolvedProxy = proxy;
+            activity.runOnUiThread(() -> {
+                if (!activity.isDestroyed() && !activity.isFinishing()) MediaResolver.open(activity, page, resolvedProxy, listener);
+            });
+        });
     }
 
     private void enhanced(int id, String page, MediaResolver.Listener listener) {

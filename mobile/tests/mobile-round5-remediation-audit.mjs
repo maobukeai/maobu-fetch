@@ -631,10 +631,11 @@ async function checkResponsiveAuditMatrix(page, showcaseDir) {
       fabGaps.push({ tag, gap: Number(fab.gap.toFixed(1)) });
       const dockInfo = await page.evaluate(() => {
         const app = document.querySelector(".app")?.getBoundingClientRect();
+        const panel = document.querySelector(".mainTabPanel")?.getBoundingClientRect();
         const nav = document.querySelector(".bottomNav");
         const slider = nav?.querySelector(".navSlider");
         const activeBtn = nav?.querySelector(".navItem.active");
-        if (!app || !nav || !slider || !activeBtn) return null;
+        if (!app || !panel || !nav || !slider || !activeBtn) return null;
         const nr = nav.getBoundingClientRect();
         const sr = slider.getBoundingClientRect();
         const ar = activeBtn.getBoundingClientRect();
@@ -642,6 +643,7 @@ async function checkResponsiveAuditMatrix(page, showcaseDir) {
         return {
           leftInset: nr.left - app.left,
           rightInset: app.right - nr.right,
+          panelBottomGap: Math.abs(app.bottom - panel.bottom),
           borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
           backdropFilter: cs.backdropFilter || cs.webkitBackdropFilter || "",
           sliderWidthDiff: Math.abs(sr.width - ar.width),
@@ -649,6 +651,7 @@ async function checkResponsiveAuditMatrix(page, showcaseDir) {
       });
       assert.ok(dockInfo, `Floating dock metrics must exist (${tag})`);
       assert.ok(dockInfo.leftInset >= 10 && dockInfo.rightInset >= 10, `Floating dock must have >= 10px side insets (${tag}, got L=${dockInfo.leftInset}, R=${dockInfo.rightInset})`);
+      assert.ok(dockInfo.panelBottomGap <= 1, `Task panel must extend behind floating dock without opaque bottom cut-off (${tag}, gap=${dockInfo.panelBottomGap})`);
       assert.ok(dockInfo.borderRadius >= 20, `Floating dock must be capsule-rounded (${tag}, got ${dockInfo.borderRadius}px)`);
       assert.ok(dockInfo.backdropFilter.includes("blur("), `Floating dock must have real backdrop blur (${tag}, got ${dockInfo.backdropFilter})`);
       assert.ok(dockInfo.sliderWidthDiff <= 1.5, `Dock slider must wrap full active tab width (${tag}, diff=${dockInfo.sliderWidthDiff})`);

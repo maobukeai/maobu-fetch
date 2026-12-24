@@ -28,7 +28,7 @@ public final class XDirect implements PlatformMedia.Cancel {
     private static final Pattern SPACE=Pattern.compile("^/i/spaces/([A-Za-z0-9]{13,64})(?:/peek)?/?$");
     private static final Pattern META=Pattern.compile("(?i)<meta\\s+[^>]{1,2048}>");
     private static final Pattern REFRESH=Pattern.compile("(?i)\\shttp-equiv\\s*=\\s*[\"']?refresh(?:[\"']|\\s|>)");
-    private static final Pattern TARGET=Pattern.compile("(?i)\\scontent\\s*=\\s*[\"']\\s*0\\s*;\\s*url\\s*=\\s*([^\"'<>]+)[\"']");
+    private static final Pattern TARGET=Pattern.compile("(?i)\\scontent\\s*=\\s*(?:\"\\s*0\\s*;\\s*url\\s*=\\s*([^\"<>]+)\"|'\\s*0\\s*;\\s*url\\s*=\\s*([^'<>]+)')");
     private static final WeakHashMap<Activity,Once> approved=new WeakHashMap<>();
     private final Activity activity;
     private final PlatformMedia.Callback cb;
@@ -125,12 +125,12 @@ public final class XDirect implements PlatformMedia.Cancel {
     }
 
     private PlatformMedia.Result readFxEmbed(URI official) throws IOException,org.json.JSONException {
-        String json = readPublicJson(fxEndpoint(official), "MaobuFetch/Android", FxEmbedPost::status);
+        String json = readPublicJson(fxEndpoint(official), "MaobuFetch/Android", FxEmbedPost::status, 2, 4500, 6000);
         return FxEmbedPost.parse(new JSONObject(json), id(official), official.toString());
     }
 
     private PlatformMedia.Result readVxTwitter(URI official) throws IOException,org.json.JSONException {
-        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status);
+        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status, 1, 4500, 6000);
         return VxTwitterPost.parse(new JSONObject(json), id(official), official.toString());
     }
 
@@ -254,7 +254,7 @@ public final class XDirect implements PlatformMedia.Cancel {
             if(!REFRESH.matcher(tag).find()) continue;
             Matcher target=TARGET.matcher(tag);
             if(target.find()) {
-                String raw=target.group(1).trim().replace("&amp;","&");
+                String raw=(target.group(1)!=null?target.group(1):target.group(2)).trim().replace("&amp;","&");
                 if(raw.length()>=2 && ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")))) {
                     raw=raw.substring(1,raw.length()-1).trim();
                 }
@@ -265,10 +265,14 @@ public final class XDirect implements PlatformMedia.Cancel {
     }
 
     private HttpURLConnection open(URL url) throws IOException {
+        return open(url, 5000, 7000);
+    }
+
+    private HttpURLConnection open(URL url, int connectMs, int readMs) throws IOException {
         HttpURLConnection http=connections.open(url);
         connection=http;
         if(closed) { http.disconnect();throw new IOException("已取消"); }
-        http.setConnectTimeout(8000);http.setReadTimeout(10000);
+        http.setConnectTimeout(connectMs);http.setReadTimeout(readMs);
         http.setInstanceFollowRedirects(false);http.setUseCaches(false);
         http.setRequestProperty("User-Agent",userAgent);
         return http;
@@ -277,17 +281,18 @@ public final class XDirect implements PlatformMedia.Cancel {
     private String publicJson(String statusId) throws IOException {
         URL endpoint = new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + statusId
                 + "&lang=en&token=" + syndicationToken(statusId));
-        return readPublicJson(endpoint, userAgent, code -> "X 公开接口返回 HTTP " + code);
+        return readPublicJson(endpoint, userAgent, code -> "X 公开接口返回 HTTP " + code, 1, 3500, 4500);
     }
 
-    private String readPublicJson(URL endpoint, String agent, IntFunction<String> statusMessage) throws IOException {
+    private String readPublicJson(URL endpoint, String agent, IntFunction<String> statusMessage,
+                                  int maxAttempts, int connectMs, int readMs) throws IOException {
         IOException lastError = new IOException("已取消 X 帖子解析");
-        for (int attempt = 0; attempt < 2 && !closed; attempt++) {
+        for (int attempt = 0; attempt < maxAttempts && !closed; attempt++) {
             HttpURLConnection http = null;
             int code = 0;
             String retryAfter = null;
             try {
-                http = open(endpoint);
+                http = open(endpoint, connectMs, readMs);
                 http.setRequestProperty("User-Agent", agent);
                 http.setRequestProperty("Accept", "application/json");
                 code = http.getResponseCode();
@@ -311,9 +316,65 @@ public final class XDirect implements PlatformMedia.Cancel {
             if (retryAfter != null && !retryAfter.trim().isEmpty()) throw lastError;
             // A network interruption (including an incomplete 200) can be retried once.
             if (code >= 300 && code < 500 && code != 429) throw lastError;
-            if (attempt == 0 && !closed) sleepQuietly(400);
+            if (attempt + 1 < maxAttempts && !closed) sleepQuietly(200);
         }
         throw lastError;
+    }
+
+    static java.util.List<MediaChoice> fetchPublicChoices(URI page, String statusId, String ua, Proxy proxy) {
+        java.util.List<MediaChoice> choices = new java.util.ArrayList<>();
+        URI official = canonical(page);
+        if (official == null) return choices;
+        PlatformMedia.Result parsed = fetchStaticResult(official, statusId, ua, proxy);
+        if (parsed != null) {
+            for (PlatformMedia.Format f : parsed.formats) {
+                MediaChoice.add(choices, f.url, f.filename, f.label, "image".equals(f.kind) ? "http" : f.kind);
+            }
+        }
+        return choices;
+    }
+
+    private static PlatformMedia.Result fetchStaticResult(URI official, String statusId, String ua, Proxy proxy) {
+        try {
+            String fx = fetchStaticJson(fxEndpoint(official), "MaobuFetch/Android", proxy, 4500, 6000);
+            return FxEmbedPost.parse(new JSONObject(fx), statusId, official.toString());
+        } catch (XMediaAccess.Drm drm) {
+            throw drm;
+        } catch (Exception ignored) {}
+        try {
+            String vx = fetchStaticJson(vxEndpoint(official), "MaobuFetch/Android", proxy, 4500, 6000);
+            return VxTwitterPost.parse(new JSONObject(vx), statusId, official.toString());
+        } catch (XMediaAccess.Drm drm) {
+            throw drm;
+        } catch (Exception ignored) {}
+        try {
+            URL synd = new URL("https://cdn.syndication.twimg.com/tweet-result?id=" + statusId
+                    + "&lang=en&token=" + syndicationToken(statusId));
+            String body = fetchStaticJson(synd, ua, proxy, 3500, 4500);
+            PlatformMedia.Result res = TweetMedia.publicPost(new JSONObject(body), statusId, official.toString());
+            if (!res.formats.isEmpty()) return res;
+        } catch (XMediaAccess.Drm drm) {
+            throw drm;
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String fetchStaticJson(URL endpoint, String agent, Proxy proxy, int connectMs, int readMs) throws IOException {
+        HttpURLConnection http = (HttpURLConnection) (proxy == null ? endpoint.openConnection() : endpoint.openConnection(proxy));
+        try {
+            http.setConnectTimeout(connectMs);
+            http.setReadTimeout(readMs);
+            http.setInstanceFollowRedirects(false);
+            http.setUseCaches(false);
+            http.setRequestProperty("User-Agent", agent);
+            http.setRequestProperty("Accept", "application/json");
+            if (http.getResponseCode() != 200) throw new IOException("HTTP " + http.getResponseCode());
+            try (InputStream in = http.getInputStream()) {
+                return MediaResolver.text(in, 2 * 1024 * 1024);
+            }
+        } finally {
+            http.disconnect();
+        }
     }
 
     private static void sleepQuietly(long millis) {

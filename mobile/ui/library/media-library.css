@@ -241,7 +241,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px 8px 18px;
+  padding: 6px 8px calc(74px + env(safe-area-inset-bottom, 0px));
   background: var(--page);
 }
 

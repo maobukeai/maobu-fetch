@@ -310,12 +310,12 @@ export function AboutPage({
             <p><strong>{t("about.btPrivacyLabel")}</strong>{t("about.btPrivacyText")}</p>
             <p><strong>{t("about.telegramLabel")}</strong>{t("about.telegramText")}</p>
           </div>
-          <div className="pair">
+          <div className="aboutLinks">
             <button type="button" onClick={() => void openExternal(RELEASES_PAGE_URL)}>
-              <ExternalLink />{t("about.githubReleases")}
+              <ExternalLink aria-hidden="true" /><span>{t("about.githubReleases")}</span>
             </button>
             <button type="button" onClick={() => void openExternal(REPO_PAGE_URL)}>
-              <ExternalLink />{t("about.repository")}
+              <ExternalLink aria-hidden="true" /><span>{t("about.repository")}</span>
             </button>
           </div>
         </div>

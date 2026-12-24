@@ -877,44 +877,93 @@
   font-weight: 600;
 }
 
-/* Smart floating save bar: quiet idle vs highlighted dirty with one-click reset */
+/* Smart floating save pill: slim centered capsule above BottomNav on phone portrait */
 .settingsPage .settingsSaveBar {
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(26, 29, 34, 0.09);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
   transition: min-height 180ms ease, padding 180ms ease, border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
 .settingsPage .settingsSaveBar.isIdle {
-  min-height: 36px;
-  padding: 4px 10px;
-  box-shadow: none;
-  background: var(--surface);
+  min-height: 30px;
+  padding: 3px 3px 3px 11px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.settingsPage .settingsSaveBar.isIdle .settingsSaveStatus {
+  font-size: 11px;
 }
 .settingsPage .settingsSaveBar.isIdle .settingsSaveBtn {
-  min-height: 28px;
-  padding: 3px 10px;
-  font-size: 11.5px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 9px;
+  gap: 4px;
+  border-radius: 999px;
+  font-size: 11px;
   background: var(--soft);
   border-color: transparent;
   color: var(--muted);
 }
+.settingsPage .settingsSaveBar.isIdle .settingsSaveBtn svg {
+  width: 12px;
+  height: 12px;
+}
 .settingsPage .settingsSaveBar.isDirty {
-  min-height: 44px;
-  padding: 6px 10px;
-  border-top: 1.5px solid var(--blue);
-  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1);
+  min-height: 38px;
+  padding: 4px 5px 4px 12px;
+  border: 1px solid rgba(26, 29, 34, 0.11);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.15), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 .settingsPage .settingsSaveBar.isDirty .settingsSaveBtn {
-  min-height: 30px;
-  height: 30px;
+  min-height: 28px;
+  height: 28px;
   padding: 0 11px;
-  font-size: 12px;
+  gap: 4px;
+  border-radius: 999px;
+  font-size: 11.5px;
 }
-:root[data-theme="dark"] .settingsPage .settingsSaveBar.isDirty,
+.settingsPage .settingsSaveBar.isDirty .settingsSaveBtn svg {
+  width: 13px;
+  height: 13px;
+}
+:root[data-theme="dark"] .settingsPage .settingsSaveBar {
+  background: rgba(26, 31, 40, 0.84);
+  border-color: rgba(255, 255, 255, 0.11);
+}
+:root[data-theme="dark"] .settingsPage .settingsSaveBar.isIdle {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="dark"] .settingsPage .settingsSaveBar.isDirty {
+  background: rgba(28, 33, 43, 0.92);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), 0 2px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
 :root[data-theme="dark"] .settingsWorkbench {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.44);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .settingsPage .settingsSaveBar.isDirty,
+  :root:not([data-theme="light"]) .settingsPage .settingsSaveBar {
+    background: rgba(26, 31, 40, 0.84);
+    border-color: rgba(255, 255, 255, 0.11);
+  }
+  :root:not([data-theme="light"]) .settingsPage .settingsSaveBar.isIdle {
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  :root:not([data-theme="light"]) .settingsPage .settingsSaveBar.isDirty {
+    background: rgba(28, 33, 43, 0.92);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), 0 2px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  }
   :root:not([data-theme="light"]) .settingsWorkbench {
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.44);
   }
 }
 .settingsSaveStatus {
@@ -947,12 +996,12 @@
   flex-shrink: 0;
 }
 .settingsResetBtn {
-  min-height: 30px;
-  height: 30px;
-  padding: 0 10px;
-  gap: 4px;
-  font-size: 12px;
-  border-radius: 8px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  gap: 3.5px;
+  font-size: 11.5px;
+  border-radius: 999px;
   background: var(--soft);
   border-color: var(--line);
   color: var(--ink);
@@ -960,8 +1009,8 @@
   flex-shrink: 0;
 }
 .settingsResetBtn svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 @media (max-width: 340px) {
@@ -1020,16 +1069,16 @@
     height: 12px;
   }
   .settingsPage .settingsSaveBar.isDirty {
-    padding: 6px 8px;
-    gap: 6px;
+    padding: 4px 4px 4px 10px;
+    gap: 5px;
   }
   .settingsResetBtn {
-    padding: 4px 8px;
-    font-size: 12px;
+    padding: 0 8px;
+    font-size: 11px;
   }
-  .settingsPage .settingsSaveBtn {
-    padding: 4px 10px;
-    font-size: 12px;
+  .settingsPage .settingsSaveBar.isDirty .settingsSaveBtn {
+    padding: 0 9px;
+    font-size: 11px;
   }
 }
 

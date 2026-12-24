@@ -253,7 +253,8 @@ button.icon:not(:disabled):active,
 .chipBtn:not(:disabled):active,
 .speedPresetBtn:not(:disabled):active,
 .typePill:not(:disabled):active,
-.savedViewPill:not(:disabled):active {
+.savedViewPill:not(:disabled):active,
+.quickSortBtn:not(:disabled):active {
   transform: scale(0.94);
 }
 

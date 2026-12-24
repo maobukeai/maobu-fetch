@@ -72,9 +72,11 @@ final class XPublicPageCheck {
     }
 
     private static String playerControl() {
-        return "(function(){var a=Array.from(document.querySelectorAll('article')).find(function(e){"+
-            "return Array.from(e.querySelectorAll('a[href] time')).some(function(t){return t.closest('article')===e && "+
-            "/\\/status\\/1349794411333394432(?:\\/|$)/.test(new URL(t.closest('a').href).pathname);});});"+
+        return "(function(){var articles=Array.from(document.querySelectorAll('article'));"+
+            "var a=articles.find(function(e){return Array.from(e.querySelectorAll('a[href] time')).some(function(t){return t.closest('article')===e && "+
+            "/\\/status\\/1349794411333394432(?:\\/|$)/.test(new URL(t.closest('a').href).pathname);});}) || "+
+            "articles.find(function(e){return Array.from(e.querySelectorAll('a[href]')).some(function(l){return l.closest('article')===e && !l.closest('[data-testid=quoteTweet],div[role=link]') && "+
+            "/\\/status\\/1349794411333394432(?:\\/|$)/.test(new URL(l.href).pathname);});});"+
             "if(!a)return {login:!!document.querySelector('main [data-testid=loginButton],main input[autocomplete=username]')};"+
             "var s={article:true,videos:a.querySelectorAll('video').length};"+
             "var btn=Array.from(a.querySelectorAll('button,[role=button]')).find(function(b){"+

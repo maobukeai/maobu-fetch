@@ -363,6 +363,34 @@
 .aboutLegalList strong {
   color: var(--ink);
 }
+.aboutLinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+}
+.aboutLinks button {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.aboutLinks button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.aboutLinks button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* UpdateModal */
 .updateHeaderCard {
@@ -868,6 +896,18 @@
   .compatVerifyBtn {
     padding: 2px 6px;
     font-size: 11px;
+  }
+  .aboutLinks {
+    gap: 6px;
+  }
+  .aboutLinks button {
+    padding: 6px 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .aboutLinks button svg {
+    width: 13px;
+    height: 13px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -234,7 +234,7 @@ final class PlatformDownloads {
         op.cancel = () -> pending.cancel(true);
     }
 
-    private static java.net.Proxy configuredJavaProxy(String mode, String rawUrl) {
+    static java.net.Proxy configuredJavaProxy(String mode, String rawUrl) {
         if ("none".equals(mode)) return java.net.Proxy.NO_PROXY;
         if (!"manual".equals(mode) || rawUrl == null || rawUrl.trim().isEmpty()) return null;
         try {

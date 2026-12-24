@@ -1140,9 +1140,16 @@ try {
   await click("在 Telegram 中打开"); await page.waitForFunction(() => window.lastCall?.name === "telegram_open");
   await click("选择已保存附件"); await page.waitForSelector(".sheet", { hidden: true });
 
-  // X FxEmbed & cancel
+  // X FxEmbed, fallback access CTA & cancel
   await page.evaluate(() => window.maobuIncoming({ text: "https://x.com/demo/status/123456" }));
   await has("FxEmbed 免登录"); await click("开始下载"); await page.waitForSelector(".sheet", { hidden: true });
+  await page.evaluate(() => { window.fxUnavailable = true; window.authenticated = false; window.maobuIncoming({ text: "https://x.com/demo/status/123457" }); });
+  await click("开始下载"); await has("请在 X 中确认");
+  assert.deepEqual(await page.$eval(".composerSubmitBtn", btn => ({ disabled: btn.disabled, text: btn.innerText.trim() })),
+    { disabled: false, text: "打开 X 原帖" }, "X access fallback must keep primary footer action actionable");
+  await page.click(".composerSubmitBtn");
+  await page.waitForSelector(".sheet", { hidden: true });
+  await page.evaluate(() => { window.fxUnavailable = false; window.authenticated = false; });
   await page.evaluate(() => { window.holdX = true; window.maobuIncoming({ text: "https://x.com/demo/status/2" }); });
   await has("画质与选集"); await click("开始下载"); await has("正在读取画质");
   await click("关闭"); await page.waitForSelector(".sheet", { hidden: true });
@@ -1267,10 +1274,16 @@ try {
     await page.screenshot({ path: join(out, `v2-tasks-${theme}.png`) });
   }
 
-  // Type pill filter & InlineFilterDrawer (zero modal sheet)
+  // Type pill filter, quick sort & InlineFilterDrawer (zero modal sheet)
   await click("视频");
   assert.equal(await page.$$eval(".taskRow", r => r.length), 2);
   await page.click('.typeStrip button:first-child');
+  assert.equal(await page.$eval('[data-task-sort]', b => b.getAttribute('data-task-sort')), "最新添加");
+  await page.click('[data-task-sort]');
+  assert.equal(await page.$eval('[data-task-sort]', b => b.getAttribute('data-task-sort')), "文件名");
+  await has("排序：文件名");
+  await click("清除筛选");
+  assert.equal(await page.$eval('[data-task-sort]', b => b.getAttribute('data-task-sort')), "最新添加");
   await click("排序与筛选");
   await page.waitForSelector(".inlineFilterDrawer");
   assert.equal(await page.$(".sheet"), null, "Inline filter drawer must not open a modal sheet");
@@ -2391,6 +2404,16 @@ try {
       return section.scrollWidth <= section.clientWidth
         && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
     }), true);
+    assert.equal(await page.$eval(".aboutLinks", row => {
+      const buttons = Array.from(row.querySelectorAll("button"));
+      if (buttons.length !== 2) return false;
+      const rects = buttons.map(b => b.getBoundingClientRect());
+      const spans = buttons.map(b => b.querySelector("span"));
+      return Math.abs(rects[0].top - rects[1].top) <= 1
+        && Math.abs(rects[0].height - rects[1].height) <= 1
+        && rects.every(r => r.height <= 42)
+        && spans.every(s => s && s.scrollWidth <= s.clientWidth + 1);
+    }), true, `AboutPage links must stay single-line on 320px (${theme})`);
     await page.screenshot({ path: join(out, `about-diagnostics-320-${theme}.png`) });
   }
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });

@@ -41,6 +41,10 @@ public final class MediaResolver {
     public static String refererFor(String page, String target) { return MediaLinks.referer(page,target); }
 
     public static void open(Activity activity, String url, Listener listener) {
+        open(activity, url, null, listener);
+    }
+
+    public static void open(Activity activity, String url, java.net.Proxy proxy, Listener listener) {
         URI page = MediaLinks.web(url);
         if (page == null) {
             String prompt = AndroidUiLanguage.resources(activity).getString(R.string.media_web_address_required);
@@ -52,11 +56,11 @@ public final class MediaResolver {
         boolean tweet = MediaLinks.domain(page, "twitter.com") || MediaLinks.domain(page, "x.com") || XDirect.isMirror(page);
         if (tweet && !id.isEmpty()) {
             URI canonical = XDirect.canonical(page);
-            resolveTweet(activity, canonical != null ? canonical : page, id, listener);
+            resolveTweet(activity, canonical != null ? canonical : page, id, proxy, listener);
         } else new SourcePage(activity, page, listener).show();
     }
 
-    private static void resolveTweet(Activity activity, URI page, String id, Listener listener) {
+    private static void resolveTweet(Activity activity, URI page, String id, java.net.Proxy proxy, Listener listener) {
         String userAgent = WebSettings.getDefaultUserAgent(activity);
         AtomicBoolean closed = new AtomicBoolean();
         Resources strings = AndroidUiLanguage.resources(activity);
@@ -67,7 +71,7 @@ public final class MediaResolver {
         dialog.show();
         Thread reader = new Thread(() -> {
             List<MediaChoice> choices;
-            try { choices = TweetMedia.parse(fetchTweet(id, userAgent), id); }
+            try { choices = XDirect.fetchPublicChoices(page, id, userAgent, proxy); }
             catch (XMediaAccess.Drm drm) {
                 activity.runOnUiThread(() -> {
                     if (closed.get() || activity.isFinishing() || activity.isDestroyed()) return;

@@ -95,6 +95,8 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const [historyOpen, setHistoryOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const advRef = useRef<HTMLDivElement>(null);
+  const mediaRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const [sel, setSel] = useState<Selection>();
   const [pageLinks, setPageLinks] = useState<PageFileLinks>();
   const [exactLinks, setExactLinks] = useState<string[]>();
@@ -128,6 +130,22 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     && !enterpriseBaiduPage && mode !== "page" && (!isDrive || !!sel);
   const canPrecheck = !sel && urls.length === 1 && !telegramFlow && !isDrive && !allBt && !enterpriseBaiduPage && !provider
     && /^https?:\/\//i.test(urls[0]) && (mode === "auto" || mode === "file");
+
+  useEffect(() => {
+    if (!media.view) return;
+    const raf = requestAnimationFrame(() => {
+      mediaRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [media.view]);
+
+  useEffect(() => {
+    if (!error) return;
+    const raf = requestAnimationFrame(() => {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [error]);
 
   function openAdvancedSection() {
     setAdvOpen(true);
@@ -545,6 +563,14 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   const btControls = <ComposerBtOptions limit={limit} collision={collision} paused={btPaused} streaming={btStreaming}
     busy={busy} onLimit={setLimit} onCollision={setCollision} onPaused={setBtPaused} onStreaming={setBtStreaming} />;
 
+  const needsMediaAuthorize = !sel && !!media.view && !media.view.formats.length && !!media.view.canAuthorize
+    && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || ""));
+  const authorizeLabel = provider === "X / Twitter"
+    ? tr("picker.openX")
+    : media.view?.source === "Telegram"
+      ? tr("picker.openTelegram")
+      : tr("picker.retryOfficial");
+
   const footerAction = confirmingDisk && diskShortage ? (
     <div className="composerConfirmation">
       <p role="status">{tr("diskConfirm", {
@@ -566,10 +592,10 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
   ) : (sel || !telegramFlow) ? (
     <div className="composerFooterRow">
       <button className="primary full composerSubmitBtn" disabled={busy || prechecking || waitingForCompletionDefault || (sel ? !indices.length : !text.trim()) ||
-        (!!media.view && (!media.episodes.length || (!media.view.formats.length && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || "")))))}
-        onClick={() => submit()}>
+        (!needsMediaAuthorize && !!media.view && (!media.episodes.length || (!media.view.formats.length && media.episodes.every(id => id === (media.view?.episodes.find(e => e.current)?.id || "")))))}
+        onClick={() => needsMediaAuthorize ? void work(confirmAccess) : submit()}>
         {busy ? <LoaderCircle className="spin" /> : <ArrowDownToLine />}
-        {busy ? media.stage || tr("working") : tr(
+        {busy ? media.stage || tr("working") : needsMediaAuthorize ? authorizeLabel : tr(
           allBt && btPaused && (sel || urls.some(isMagnetUrl)) ? "addPaused" :
             sel ? (allBt || !schedule ? "downloadSelected" : "scheduleDownload") :
             enterpriseBaiduPage ? "openShare" : isDrive ? "viewShare" :
@@ -799,10 +825,10 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
           {provider === "X / Twitter" && mode === "auto" ? `${tr("fxembed")} · ` : ""}
           {qualityLimit() ? tr("qualityPreference", { height: qualityLimit() }) : tr("bestQuality")}</small>
           <button className="textBtn" disabled={busy} onClick={() => void work(() => chooseMedia())}>{tr("mediaOptions")}</button></div>}
-        {media.view && <MediaPicker media={media.view} picks={media.picks} choose={media.setPicks}
+        {media.view && <div ref={mediaRef}><MediaPicker media={media.view} picks={media.picks} choose={media.setPicks}
           ids={media.episodes} select={media.setEpisodes} busy={busy}
           isX={provider === "X / Twitter"} resume={resumeAfterLogin.current} authorize={() => void work(confirmAccess)}
-          preview={id => void work(() => chooseMedia(id))} />}
+          preview={id => void work(() => chooseMedia(id))} /></div>}
         {isDrive && (
           <div className="field composerPasscodeField">
             <div className="composerPasscodeHead">
@@ -828,7 +854,7 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
       {showMedia && !telegram && provider !== "X / Twitter" && (error || media.view?.access && !media.view.formats.length) &&
         <button className="textBtn" disabled={busy} onClick={() => void work(openSourcePage)}>{tr("chooseFromSource")}</button>}
     </>}
-    {error && <p role="alert" className="error">{error instanceof ComposerError ? error.localized(tr) : error}</p>}
+    {error && <p ref={errorRef} role="alert" className="error">{error instanceof ComposerError ? error.localized(tr) : error}</p>}
     {!sel && canViewReturned && <button type="button" className="textBtn" disabled={busy}
       onClick={() => void work(() => inspectDrive(urls[0], "quark", true))}>{tr("viewPartialQuark")}</button>}
     {!sel && telegramFlow && <TelegramBatch key={urls.join("\n")} urls={urls} busy={busy} work={work} options={options}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AlertCircle, ArrowUpCircle, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, FolderOpen, History, Image as ImageIcon, Inbox, Info, Laptop, LayoutGrid, List,
+  AlertCircle, ArrowUpCircle, ArrowUpDown, CheckCircle2, ChevronDown, ClipboardPaste, CopyCheck, Filter, FolderOpen, History, Image as ImageIcon, Inbox, Info, Laptop, LayoutGrid, List,
   MoreVertical, Plus, RotateCcw, Search, SearchX, X,
 } from "lucide-react";
 import icon from "../../src-tauri/icons/app-icon.svg";
@@ -25,7 +25,7 @@ import { HistoryRedownloadSheet, canBatchRedownloadHistoryTask } from "./History
 import { saveTaskListJson } from "./task-list-files";
 import { loadTaskLinks } from "./task-links";
 import { ActiveFilterBar, InlineFilterDrawer, SavedViewsStrip } from "./FilterSheet";
-import { countActiveFilters, EMPTY_FILTER, matchesMobileMetadataFilter, normalizeSavedFilter, sameFilter, taskDateField, taskDateMatcher, type MobileFilter } from "./task-filter-model";
+import { countActiveFilters, EMPTY_FILTER, matchesMobileMetadataFilter, normalizeSavedFilter, sameFilter, SORTS, taskDateField, taskDateMatcher, type MobileFilter } from "./task-filter-model";
 import { completedHistoryIds, loadCompletedHistoryPolicy, saveCompletedHistoryPolicy, type CompletedHistoryPolicy } from "./completed-history";
 import { Composer } from "./Composer";
 import { useComposerQueue } from "./useComposerQueue";
@@ -53,7 +53,7 @@ import { RulesAndPresetsPage } from "./settings-sub/RulesAndPresetsPage";
 import { CategoryAndTemplatesPage } from "./settings-sub/CategoryAndTemplatesPage";
 import { ScheduleAndStatsPage } from "./settings-sub/ScheduleAndStatsPage";
 import { setMobileLocale, useMobileLocale } from "./locale";
-import { FILE_TYPE_LABELS, PAGE_LABELS, STATUS_LABELS, useWorkspaceText, workspaceText } from "./workspace-text";
+import { FILE_TYPE_LABELS, PAGE_LABELS, SHORT_SORT_LABELS, SORT_LABELS, STATUS_LABELS, useWorkspaceText, workspaceText } from "./workspace-text";
 import "./style.css";
 import "./tablet.css";
 
@@ -436,6 +436,14 @@ function App() {
   const speed = activeTasks.reduce((sum, t) => sum + t.speed, 0);
   const meteredPaused = tasks.filter(t => t.status === "paused-by-metered").map(t => t.id);
   const activeFilterCount = countActiveFilters(filter);
+  const isCustomSort = filter.sort !== EMPTY_FILTER.sort || filter.sortDirection !== "default";
+  const quickSortDirMark = filter.sortDirection === "asc" ? " ↑" : filter.sortDirection === "desc" ? " ↓" : "";
+  const cycleTaskSort = () => {
+    const idx = SORTS.indexOf(filter.sort);
+    const nextSort = SORTS[(idx + 1) % SORTS.length];
+    setListRevealTick(tick => tick + 1);
+    setFilter(current => ({ ...current, sort: nextSort, sortDirection: "default" }));
+  };
   const hasUpdate = Boolean(updateResult?.has_update && updateResult.latest && updateResult.selected_apk);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedTasks = selecting ? visible.filter(task => selectedSet.has(task.id)) : [];
@@ -874,14 +882,30 @@ function App() {
           onChange={item => { if (item !== statusTab) setListRevealTick(tick => tick + 1); setStatusTab(item); closeSelection(); }} />
       </div>
       {(tasks.length > 0 || savedViews.length > 0) && <div className="quickStrip">
-        {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
-          {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
-            aria-pressed={typeTab === item} onClick={() => { if (item !== typeTab) setListRevealTick(tick => tick + 1); setTypeTab(item); }}>{t(FILE_TYPE_LABELS[item])}</button>)}
-        </div>}
-        <SavedViewsStrip views={savedViews} filter={filter} onApply={v => {
-          const next = normalizeSavedFilter(v.filter);
-          setFilter(sameFilter(filter, next) ? EMPTY_FILTER : next);
-        }} />
+        <div className="quickStripScroll">
+          {tasks.length > 0 && <div className="typeStrip" role="group" aria-label={t("fileTypeFilters")}>
+            {FILE_TYPE_TABS.map(item => <button key={item} type="button" className={"typePill" + (typeTab === item ? " active" : "")}
+              aria-pressed={typeTab === item} onClick={() => { if (item !== typeTab) setListRevealTick(tick => tick + 1); setTypeTab(item); }}>{t(FILE_TYPE_LABELS[item])}</button>)}
+          </div>}
+          <SavedViewsStrip views={savedViews} filter={filter} onApply={v => {
+            const next = normalizeSavedFilter(v.filter);
+            setFilter(sameFilter(filter, next) ? EMPTY_FILTER : next);
+          }} />
+        </div>
+        {tasks.length > 0 && <>
+          <span className="quickStripDivider" aria-hidden="true" />
+          <button
+            type="button"
+            className={"quickSortBtn" + (isCustomSort ? " active" : "")}
+            data-task-sort={filter.sort}
+            aria-label={`${t("taskSort")} · ${t(SORT_LABELS[filter.sort])}`}
+            title={`${t("taskSort")} · ${t(SORT_LABELS[filter.sort])}`}
+            onClick={cycleTaskSort}
+          >
+            <span>{t(SHORT_SORT_LABELS[filter.sort])}{quickSortDirMark}</span>
+            <ArrowUpDown aria-hidden="true" />
+          </button>
+        </>}
       </div>}
       {filterOpen && <InlineFilterDrawer filter={filter} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />}
       {!filterOpen && <ActiveFilterBar filter={filter} dateField={dateField} tags={tags} onChange={setFilter} onClear={() => setFilter(EMPTY_FILTER)} />}
@@ -973,7 +997,7 @@ function App() {
       <button className="fab" aria-label={t("newDownload")} onClick={() => presentComposer({}, "open")}>
         <span className="fabEmblem" aria-hidden="true"><FabCatMark /></span>
         <span className="fabLabel">{t("newDownloadShort")}</span>
-        <span className="fabPlus" aria-hidden="true"><Plus size={12} strokeWidth={2.6} /></span>
+        <span className="fabPlus" aria-hidden="true"><Plus size={14} strokeWidth={2.6} /></span>
       </button>
     )}
 
@@ -1104,7 +1128,7 @@ function mediaQueueFor(file: TaskMediaFile, explicit: TaskMediaFile[] | undefine
 
 function FabCatMark() {
   return (
-    <svg viewBox="160 150 704 740" width="22" height="22" aria-hidden="true">
+    <svg viewBox="210 190 604 660" width="28" height="28" aria-hidden="true">
       <path className="fabCatBody" d="M512 822C356 822 244 714 244 554V444C244 366 258 292 284 242C298 216 328 216 354 238C384 264 408 294 434 292C460 290 486 284 512 284C538 284 564 290 590 292C616 294 640 264 670 238C696 216 726 216 740 242C766 292 780 366 780 444V554C780 714 668 822 512 822Z" />
       <path className="fabCatInner" d="M512 384v220m-86-84 86 86 86-86" fill="none" strokeWidth="64" strokeLinecap="round" strokeLinejoin="round" />
       <path className="fabCatBar" d="M398 692h228" fill="none" strokeWidth="64" strokeLinecap="round" />
