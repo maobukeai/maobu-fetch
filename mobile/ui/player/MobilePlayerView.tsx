@@ -8,9 +8,11 @@ import {
 } from "../../../src/components/player/skip/SkipIntroOutroManager";
 import type { ChapterMatch, SkipIntroOutroConfig } from "../../../src/components/player/skip/SkipTypes";
 import {
-  computeNextIndex, loadSavedPosition, nextPlayMode,
-  playModeLabel, savePlaybackPosition,
+  computeNextIndex, computeQueueGroupKey, loadAllSavedPositions, loadQueueLastPlayed,
+  loadSavedPosition, nextPlayMode, playModeLabel, savePlaybackPosition, saveQueueLastPlayed,
+  type MobilePlaybackProgress, type MobileQueueLastPlayed,
 } from "./player-storage";
+import { computeProgressPercent, isProgressCompleted } from "../../../src/components/player/playback-progress";
 import {
   isNativePlayerBridgeAvailable, nativePlayerEnterPip, nativePlayerGetAudioState, nativePlayerPause,
   nativePlayerPlay, nativePlayerRelease, nativePlayerSeek, nativePlayerSetBrightness,
@@ -89,6 +91,23 @@ export function MobilePlayerView({
   const [skipConfig, setSkipConfig] = useState<SkipIntroOutroConfig>(() => loadSkipConfig());
   const [chapterMatch, setChapterMatch] = useState<ChapterMatch | null>(null);
   const [toast, setToast] = useState<{ text: string; priority: boolean } | null>(null);
+  const [progressMap, setProgressMap] = useState<Record<string, MobilePlaybackProgress>>(() => loadAllSavedPositions());
+  const queueGroupKey = useMemo(() => {
+    if (downloadPreview) return "";
+    const keys = originalQueue.filter(item => !isLocalVideo(item)).map(item => taskMediaKey(item.id, item.fileRelative));
+    return computeQueueGroupKey(keys);
+  }, [downloadPreview, originalQueue]);
+  const [queueResumeHint, setQueueResumeHint] = useState<MobileQueueLastPlayed | null>(() => {
+    if (downloadPreview) return null;
+    const initQueue = playlist && playlist.length ? playlist : [task];
+    const keys = initQueue.filter(item => !isLocalVideo(item)).map(item => taskMediaKey(item.id, item.fileRelative));
+    const groupKey = computeQueueGroupKey(keys);
+    const saved = loadQueueLastPlayed(groupKey);
+    const initKey = taskMediaKey(task.id, task.fileRelative);
+    return saved && saved.key !== initKey && keys.includes(saved.key) ? saved : null;
+  });
+  const [queueResumeDismissed, setQueueResumeDismissed] = useState(false);
+  const queueResumePendingRef = useRef(Boolean(queueResumeHint));
 
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -142,9 +161,25 @@ export function MobilePlayerView({
   }
 
   const currentIndex = queue.findIndex(item => taskMediaKey(item.id, item.fileRelative) === currentKey);
-  const recordPosition = useCallback((position: number, total: number) => {
-    if (!downloadPreview && !isLocalVideo(current)) savePlaybackPosition(currentKey, position, total);
-  }, [downloadPreview, current]);
+  const recordPosition = useCallback((position: number, total: number, completedOverride = false, forceQueueSave = false) => {
+    if (downloadPreview || isLocalVideo(current)) return;
+    const saved = savePlaybackPosition(currentKey, position, total, completedOverride);
+    if (saved) {
+      setProgressMap(prev => ({ ...prev, [currentKey]: saved }));
+    }
+    const completed = completedOverride || isProgressCompleted(position, total);
+    if (queueGroupKey && (forceQueueSave || completed || position > 5 || !queueResumePendingRef.current)) {
+      queueResumePendingRef.current = false;
+      saveQueueLastPlayed(queueGroupKey, {
+        key: currentKey,
+        name: current.file_name,
+        time: completed && total > 0 ? Math.floor(total) : Math.floor(Math.max(0, position)),
+        duration: total > 0 ? Math.floor(total) : 0,
+        percent: computeProgressPercent(position, total, completed),
+        completed,
+      });
+    }
+  }, [downloadPreview, current, currentKey, queueGroupKey]);
 
   useEffect(() => {
     const onResize = () => setIsLandscape(readViewportLandscape());
@@ -187,14 +222,31 @@ export function MobilePlayerView({
 
   const switchTask = useCallback((next: PlayerItem) => {
     clearNotice();
-    if (taskMediaKey(next.id, next.fileRelative) === currentKey) return;
+    const nextKey = taskMediaKey(next.id, next.fileRelative);
+    if (nextKey === currentKey) return;
     playback.current.ready = false;
     nativeSeekSequence.current++;
     nativePlaySequence.current++;
     recordPosition(currentTime, duration);
+    queueResumePendingRef.current = false;
+    if (queueResumeHint && queueResumeHint.key === nextKey) {
+      setQueueResumeHint(null);
+      setQueueResumeDismissed(false);
+    }
+    if (!downloadPreview && !isLocalVideo(next) && queueGroupKey) {
+      const existing = loadAllSavedPositions()[nextKey];
+      saveQueueLastPlayed(queueGroupKey, {
+        key: nextKey,
+        name: next.file_name,
+        time: existing?.time ?? 0,
+        duration: existing?.duration ?? 0,
+        percent: existing?.percent ?? 0,
+        completed: existing?.completed ?? false,
+      });
+    }
     setCurrent(next);
     if (!isLocalVideo(next)) onSelectTask?.(next);
-  }, [clearNotice, currentKey, recordPosition, currentTime, duration, onSelectTask]);
+  }, [clearNotice, currentKey, recordPosition, currentTime, duration, onSelectTask, queueResumeHint, downloadPreview, queueGroupKey]);
 
   const seekToSeconds = useCallback((target: number) => {
     const safe = Math.max(0, duration > 0 ? Math.min(duration, target) : target);
@@ -240,7 +292,7 @@ export function MobilePlayerView({
     endedHandledRef.current = true;
     state.running = false;
     clearNotice();
-    recordPosition(duration, duration);
+    recordPosition(duration, duration, true, true);
     const nextIdx = computeNextIndex(currentIndex, queue.length, playMode, 1);
     if (nextIdx === currentIndex) {
       endedHandledRef.current = false;
@@ -693,6 +745,10 @@ export function MobilePlayerView({
         drawer={drawer} origin={drawerOrigin} isLandscape={landscapeLayout} overlayRef={rootRef}
         close={() => setDrawer(null)}
         playlist={queue} currentKey={currentKey} playMode={playMode}
+        progressMap={progressMap}
+        queueResumeHint={queueResumeDismissed ? null : (queueResumeHint && queueResumeHint.key !== currentKey && queue.some(item => taskMediaKey(item.id, item.fileRelative) === queueResumeHint.key) ? queueResumeHint : null)}
+        lastPlayedKey={queueResumeHint && queueResumeHint.key !== currentKey ? queueResumeHint.key : ""}
+        onDismissResume={() => setQueueResumeDismissed(true)}
         onPickLocalVideos={canPickLocalVideos ? () => void addLocalVideos() : undefined} pickingLocalVideos={pickingLocalVideos}
         queueActions={canEditQueue ? {
           remove: key => setExcludedQueueKeys(previous => new Set([...previous, key])),

@@ -71,9 +71,23 @@ import {
   computeSeekHover,
   formatPlaybackRateLabel,
   formatPlayerTime,
+  splitMediaFilename,
   type PlayMode,
   type PlaylistSortType,
 } from "./player-ui-model";
+import {
+  extractFolderKey,
+  formatProgressSummary,
+  loadAllVideoProgress,
+  loadFolderLastPlayed,
+  loadVideoProgress,
+  normalizeMediaPathKey,
+  resolveResumeSeconds,
+  saveFolderLastPlayed,
+  saveVideoProgress,
+  type FolderLastPlayedRecord,
+  type VideoProgressMap,
+} from "./playback-progress";
 import "./MediaPlayer.css";
 import "./player-cinema-dock.css";
 
@@ -138,6 +152,13 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   const [searchKeyword, setSearchKeyword] = useState<string>("");
   const [sortType, setSortType] = useState<PlaylistSortType>("default");
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
+  const [locateNonce, setLocateNonce] = useState<number>(0);
+  const [progressMap, setProgressMap] = useState<VideoProgressMap>(() => loadAllVideoProgress());
+  const [folderResumeHint, setFolderResumeHint] = useState<FolderLastPlayedRecord | null>(null);
+  const [folderResumeDismissed, setFolderResumeDismissed] = useState<boolean>(false);
+  const [folderResumeToast, setFolderResumeToast] = useState<FolderLastPlayedRecord | null>(null);
+  const folderResumeToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const folderResumePendingKeyRef = useRef<string>("");
   const activeItemRef = useRef<HTMLDivElement | null>(null);
 
   // 字幕状态与样式偏好 (持久化到 localStorage)
@@ -379,15 +400,23 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     return list;
   }, [playlist, searchKeyword, sortType, compareNatural]);
 
-  // 定位到当前播放项
+  // 定位到当前播放项（若被搜索词过滤隐藏则自动清除筛选再居中）
   const scrollToActiveItem = useCallback(() => {
-    if (activeItemRef.current) {
-      activeItemRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-      triggerToast("已定位到当前播放视频");
-    } else {
+    const activeKey = normalizeMediaPathKey(filePath);
+    if (!activeKey || !playlist.some((it) => normalizeMediaPathKey(it.path) === activeKey)) {
       triggerToast("当前视频不在列表中");
+      return;
     }
-  }, [triggerToast]);
+    const visibleMatch = displayPlaylist.some((it) => normalizeMediaPathKey(it.path) === activeKey);
+    if (!visibleMatch && searchKeyword.trim()) {
+      setSearchKeyword("");
+      setLocateNonce((n) => n + 1);
+      triggerToast("已清除筛选并定位到当前视频");
+      return;
+    }
+    setLocateNonce((n) => n + 1);
+    triggerToast("已定位到当前播放视频");
+  }, [displayPlaylist, filePath, playlist, searchKeyword, triggerToast]);
 
   // 复制路径
   const copyItemPath = useCallback((e: React.MouseEvent, path: string) => {
@@ -420,6 +449,51 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
   }, []);
 
+  // 记录单视频播放进度与所在目录的“上次播放视频”
+  const persistPlaybackProgress = useCallback(
+    (
+      targetPath: string,
+      targetName: string,
+      time: number,
+      dur: number,
+      options?: { completed?: boolean; forceFolderUpdate?: boolean },
+    ) => {
+      if (!targetPath || isHttpDownloadPreviewSource(targetPath) || targetPath.startsWith("blob:")) {
+        return;
+      }
+      const saved = saveVideoProgress(targetPath, time, dur, {
+        completed: options?.completed,
+      });
+      if (saved) {
+        const key = normalizeMediaPathKey(targetPath);
+        if (key) {
+          setProgressMap((prev) => ({ ...prev, [key]: saved }));
+        }
+      }
+
+      const folderKey = extractFolderKey(targetPath);
+      const pendingFolder = folderResumePendingKeyRef.current;
+      const shouldRecordFolder =
+        options?.forceFolderUpdate === true ||
+        options?.completed === true ||
+        time > 5 ||
+        !pendingFolder ||
+        pendingFolder !== folderKey;
+
+      if (shouldRecordFolder) {
+        if (pendingFolder && pendingFolder === folderKey) {
+          folderResumePendingKeyRef.current = "";
+        }
+        saveFolderLastPlayed(targetPath, targetName, time, dur, {
+          completed: options?.completed,
+        });
+      }
+    },
+    [],
+  );
+
+  const flushResumePositionRef = useRef<() => void>(() => {});
+
   // 自动载入视频所在目录的所有视频构建播放列表
   const refreshFolderPlaylist = useCallback(async (targetPath: string, revision: number) => {
     if (!targetPath) return;
@@ -444,14 +518,62 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   // 加载指定视频并播放
   const loadAndPlayVideo = useCallback((path: string, title?: string, keepPlaylist = false) => {
+    flushResumePositionRef.current();
     const revision = ++fileRevision.current;
     const preview = isHttpDownloadPreviewSource(path);
     if (previewSourceRef.current && previewSourceRef.current !== path) {
       void api.releaseHttpDownloadPreview(previewSourceRef.current).catch(() => {});
     }
     previewSourceRef.current = preview ? path : "";
+    const resolvedTitle = title || path.split(/[\\/]/).pop() || "视频播放";
+
+    if (folderResumeToastTimerRef.current) {
+      clearTimeout(folderResumeToastTimerRef.current);
+      folderResumeToastTimerRef.current = null;
+    }
+
+    if (!preview && !path.startsWith("blob:")) {
+      const folderKey = extractFolderKey(path);
+      const savedLast = loadFolderLastPlayed(path);
+      const isDifferentLast =
+        Boolean(savedLast) &&
+        normalizeMediaPathKey(savedLast!.path) !== normalizeMediaPathKey(path);
+
+      if (!keepPlaylist && isDifferentLast && savedLast) {
+        folderResumePendingKeyRef.current = folderKey;
+        setFolderResumeHint(savedLast);
+        setFolderResumeDismissed(false);
+        setFolderResumeToast(savedLast);
+        folderResumeToastTimerRef.current = setTimeout(() => {
+          folderResumeToastTimerRef.current = null;
+          setFolderResumeToast(null);
+        }, 8000);
+      } else {
+        folderResumePendingKeyRef.current = "";
+        setFolderResumeToast(null);
+        if (!keepPlaylist) {
+          setFolderResumeHint(null);
+          setFolderResumeDismissed(false);
+        } else if (savedLast && normalizeMediaPathKey(savedLast.path) === normalizeMediaPathKey(path)) {
+          setFolderResumeHint(null);
+        }
+        const existingProgress = loadVideoProgress(path);
+        saveFolderLastPlayed(
+          path,
+          resolvedTitle,
+          existingProgress?.time ?? 0,
+          existingProgress?.duration ?? 0,
+          { completed: existingProgress?.completed },
+        );
+      }
+    } else {
+      folderResumePendingKeyRef.current = "";
+      setFolderResumeHint(null);
+      setFolderResumeToast(null);
+    }
+
     setFilePath(path);
-    setVideoTitle(title || path.split(/[\\/]/).pop() || "视频播放");
+    setVideoTitle(resolvedTitle);
     resetSubtitles();
     setDuration(0);
     setIsPlaying(false);
@@ -466,7 +588,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     if (introToastTimerRef.current) clearTimeout(introToastTimerRef.current);
     if (preview) { setPlaylist([]); return; }
     if (isDesktop()) {
-      if (!keepPlaylist) setPlaylist([{ path, name: title || path.split(/[\\/]/).pop() || "视频", size_bytes: 0 }]);
+      if (!keepPlaylist) setPlaylist([{ path, name: resolvedTitle, size_bytes: 0 }]);
       void scanSubtitles(path);
       // 异步零外依读取 MKV / MP4 容器内嵌章节（受 revision 守卫防切集串台）
       void api
@@ -533,12 +655,21 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
     let willResume = false;
     if (filePath && !isDownloadPreview) {
-      const resumeKey = `maobu_resume_${filePath}`;
-      const savedTime = parseFloat(localStorage.getItem(resumeKey) || "0");
-      if (savedTime > 5 && savedTime < dur - 5) {
+      const savedRecord = loadVideoProgress(filePath);
+      const savedTime = resolveResumeSeconds(savedRecord, dur);
+      if (savedTime > 0) {
         video.currentTime = savedTime;
+        setCurrentTime(savedTime);
+        persistPlaybackProgress(filePath, videoTitle, savedTime, dur);
         triggerToast(`已从上次记忆位置 ${formatDuration(Math.floor(savedTime))} 继续`);
         willResume = true;
+      } else if (dur > 0) {
+        const folderKey = extractFolderKey(filePath);
+        if (!folderResumePendingKeyRef.current || folderResumePendingKeyRef.current !== folderKey) {
+          saveFolderLastPlayed(filePath, videoTitle, 0, dur, {
+            completed: savedRecord?.completed,
+          });
+        }
       }
     }
 
@@ -564,7 +695,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
 
     video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-  }, [filePath, isDownloadPreview, playlist.length, triggerToast, videoTitle]);
+  }, [filePath, isDownloadPreview, persistPlaybackProgress, playlist.length, triggerToast, videoTitle]);
 
   // 定时记录播放进度与自动跳过片头片尾
   const handleTimeUpdate = useCallback(() => {
@@ -581,16 +712,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
     if (isDownloadPreview) return;
 
-    if (filePath && ct > 3 && (!dur || ct < dur - 5)) {
+    if (filePath && ct > 3) {
       const now = Date.now();
       if (
         lastSavedResumeRef.current.path !== filePath ||
         now - lastSavedResumeRef.current.at >= 4000
       ) {
         lastSavedResumeRef.current = { path: filePath, at: now };
-        try {
-          localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
-        } catch {}
+        persistPlaybackProgress(filePath, videoTitle, ct, dur);
       }
     }
 
@@ -932,6 +1061,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       unlisten?.();
       if (scrubRafRef.current !== null) cancelAnimationFrame(scrubRafRef.current);
       if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
+      if (folderResumeToastTimerRef.current) clearTimeout(folderResumeToastTimerRef.current);
       for (const url of blobUrlsRef.current) {
         URL.revokeObjectURL(url);
       }
@@ -939,22 +1069,19 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     };
   }, []);
 
-  // 暂停或关闭窗口前立即保存播放断点
+  // 暂停、切集或关闭窗口前立即保存播放进度与目录“上次播放”记录
   const flushResumePosition = useCallback(() => {
     if (isDownloadPreview || !filePath) return;
     const video = videoRef.current;
     if (!video) return;
     const ct = video.currentTime;
     const dur = video.duration || duration;
-    try {
-      if (dur > 0 && ct >= dur - 5) {
-        localStorage.removeItem(`maobu_resume_${filePath}`);
-      } else if (ct > 3) {
-        localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
-        lastSavedResumeRef.current = { path: filePath, at: Date.now() };
-      }
-    } catch {}
-  }, [duration, filePath, isDownloadPreview]);
+    if (ct > 3 || (dur > 0 && ct >= dur - 5)) {
+      persistPlaybackProgress(filePath, videoTitle, ct, dur);
+      lastSavedResumeRef.current = { path: filePath, at: Date.now() };
+    }
+  }, [duration, filePath, isDownloadPreview, persistPlaybackProgress, videoTitle]);
+  flushResumePositionRef.current = flushResumePosition;
 
   useEffect(() => {
     const onBeforeUnload = () => flushResumePosition();
@@ -1516,6 +1643,37 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     shuffle: "随机播放",
   };
 
+  const validatedFolderResumeHint = useMemo(() => {
+    if (!folderResumeHint) return null;
+    const targetKey = normalizeMediaPathKey(folderResumeHint.path);
+    if (!targetKey || targetKey === normalizeMediaPathKey(filePath)) return null;
+    const matched = playlist.find((it) => normalizeMediaPathKey(it.path) === targetKey);
+    if (!matched) return null;
+    return { ...folderResumeHint, path: matched.path, name: matched.name };
+  }, [folderResumeHint, filePath, playlist]);
+
+  const activeFolderResumeToast = useMemo(() => {
+    if (!folderResumeToast || !validatedFolderResumeHint) return null;
+    return normalizeMediaPathKey(folderResumeToast.path) ===
+      normalizeMediaPathKey(validatedFolderResumeHint.path)
+      ? validatedFolderResumeHint
+      : null;
+  }, [folderResumeToast, validatedFolderResumeHint]);
+
+  const handleResumeFolderLast = useCallback(() => {
+    if (!validatedFolderResumeHint) return;
+    const target = validatedFolderResumeHint;
+    folderResumePendingKeyRef.current = "";
+    if (folderResumeToastTimerRef.current) {
+      clearTimeout(folderResumeToastTimerRef.current);
+      folderResumeToastTimerRef.current = null;
+    }
+    setFolderResumeToast(null);
+    setFolderResumeHint(null);
+    setFolderResumeDismissed(false);
+    playPlaylistItem(target.path, target.name);
+  }, [playPlaylistItem, validatedFolderResumeHint]);
+
   const holdSpeedPresence = useTransientPresence(holdSpeedRate, 160);
   const overlayPresence = useTransientPresence(overlayFeedback, 180);
   const activeHoldSpeed = holdSpeedPresence.shown;
@@ -1634,10 +1792,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             onTimeUpdate={handleTimeUpdate}
             onEnded={() => {
               stopHoldSpeed();
+              const dur = videoRef.current?.duration || duration;
               if (filePath && !isDownloadPreview && !filePath.startsWith("blob:")) {
-                try {
-                  localStorage.removeItem(`maobu_resume_${filePath}`);
-                } catch {}
+                persistPlaybackProgress(filePath, videoTitle, dur, dur, {
+                  completed: true,
+                  forceFolderUpdate: true,
+                });
               }
               playNextVideo(true);
             }}
@@ -2300,9 +2460,16 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         drawerRef={drawerRef}
         activeItemRef={activeItemRef}
         open={showPlaylist}
+        isPlaying={isPlaying}
         playlist={playlist}
         displayPlaylist={displayPlaylist}
         filePath={filePath}
+        liveCurrentTime={Math.floor(currentTime)}
+        liveDuration={Math.floor(duration)}
+        progressMap={progressMap}
+        folderResumeHint={folderResumeDismissed ? null : validatedFolderResumeHint}
+        lastPlayedPath={validatedFolderResumeHint?.path || ""}
+        locateNonce={locateNonce}
         searchKeyword={searchKeyword}
         playMode={playMode}
         sortType={sortType}
@@ -2328,6 +2495,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           setShowSortMenu(false);
         }}
         onPlayItem={playPlaylistItem}
+        onResumeFolderLast={handleResumeFolderLast}
+        onDismissFolderResume={() => {
+          setFolderResumeDismissed(true);
+          setFolderResumeToast(null);
+        }}
         onCopyItemPath={copyItemPath}
         onOpenItemFolder={(e, path) => {
           e.stopPropagation();
@@ -2340,24 +2512,52 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         onRemoveItem={handleRemovePlaylistItem}
       />
 
-      {/* 轻量浮动 Toast 提示 */}
-      {(toastMessage || undoPlaylist) && (
+      {/* 轻量浮动 Toast 提示（支持撤销清空与一键续看上次播放视频） */}
+      {(toastMessage || undoPlaylist || activeFolderResumeToast) && (
         <div className="maobu-player-toast">
-          <span>{toastMessage || `已清空 ${undoPlaylist?.length ?? 0} 个视频`}</span>
-          {undoPlaylist && (
-            <button
-              type="button"
-              className="maobu-player-toast-undo"
-              onClick={() => {
-                setPlaylist(undoPlaylist);
-                setUndoPlaylist(null);
-                if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
-                triggerToast("已恢复播放列表");
-              }}
-            >
-              撤销
-            </button>
-          )}
+          {undoPlaylist ? (
+            <>
+              <span>{toastMessage || `已清空 ${undoPlaylist.length} 个视频`}</span>
+              <button
+                type="button"
+                className="maobu-player-toast-undo"
+                onClick={() => {
+                  setPlaylist(undoPlaylist);
+                  setUndoPlaylist(null);
+                  if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
+                  triggerToast("已恢复播放列表");
+                }}
+              >
+                撤销
+              </button>
+            </>
+          ) : toastMessage ? (
+            <span>{toastMessage}</span>
+          ) : activeFolderResumeToast ? (
+            <>
+              <span>
+                上次看到 {splitMediaFilename(activeFolderResumeToast.name).stem || activeFolderResumeToast.name}
+                {formatProgressSummary(activeFolderResumeToast)
+                  ? ` · ${formatProgressSummary(activeFolderResumeToast)}`
+                  : ""}
+              </span>
+              <button
+                type="button"
+                className="maobu-player-toast-undo"
+                onClick={handleResumeFolderLast}
+              >
+                继续播放
+              </button>
+              <button
+                type="button"
+                className="maobu-player-toast-close"
+                aria-label="关闭上次播放提醒"
+                onClick={() => setFolderResumeToast(null)}
+              >
+                <X size={12} />
+              </button>
+            </>
+          ) : null}
         </div>
       )}
     </div>

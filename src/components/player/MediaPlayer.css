@@ -1153,7 +1153,7 @@
 .maobu-player-playlist-items {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px 8px;
+  padding: 2px 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1173,12 +1173,13 @@
 }
 
 .maobu-player-playlist-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 46px;
-  padding: 6px 10px;
+  min-height: 48px;
+  padding: 7px 10px 7px 12px;
   border-radius: 9px;
   background: transparent;
   border: none;
@@ -1187,12 +1188,44 @@
 }
 
 .maobu-player-playlist-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.065);
 }
 
 .maobu-player-playlist-item.active {
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.28);
+}
+
+.maobu-player-playlist-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 11px;
+  bottom: 11px;
+  width: 3px;
+  border-radius: 999px;
+  background: #60a5fa;
+}
+
+.maobu-player-playlist-item.is-last-played {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.16);
+}
+
+.maobu-player-playlist-item.is-locate-pulse {
+  animation: maobuPlaylistLocatePulse 760ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes maobuPlaylistLocatePulse {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.35), 0 0 0 0 rgba(96, 165, 250, 0.38);
+  }
+  45% {
+    box-shadow: inset 0 0 0 1.5px rgba(96, 165, 250, 0.72), 0 0 0 4px rgba(96, 165, 250, 0.16);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.28), 0 0 0 0 rgba(96, 165, 250, 0);
+  }
 }
 
 .maobu-player-item-left {
@@ -1204,35 +1237,50 @@
 }
 
 .maobu-player-item-badge {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .maobu-player-item-index {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: rgba(148, 163, 184, 0.85);
+  color: rgba(148, 163, 184, 0.84);
 }
 
 .maobu-player-item-details {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  flex: 1;
+  gap: 3px;
+}
+
+.maobu-player-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .maobu-player-item-name {
   font-size: 12.5px;
+  font-weight: 500;
   color: rgba(241, 245, 249, 0.94);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 1.3;
+  min-width: 0;
+}
+
+.maobu-player-playlist-item.is-watched .maobu-player-item-name {
+  color: rgba(203, 213, 225, 0.76);
 }
 
 .maobu-player-playlist-item.active .maobu-player-item-name {
@@ -1240,40 +1288,223 @@
   font-weight: 600;
 }
 
-.maobu-player-item-meta {
-  font-size: 11px;
-  color: rgba(148, 163, 184, 0.82);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+.maobu-player-item-last-tag {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(96, 165, 250, 0.28);
 }
 
-.maobu-player-item-ext {
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.03em;
-  color: rgba(148, 163, 184, 0.72);
+.maobu-player-item-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.maobu-player-item-meta {
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.78);
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.maobu-player-item-progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: rgba(147, 197, 253, 0.92);
+  white-space: nowrap;
+}
+
+.maobu-player-item-progress-label.is-active {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.maobu-player-item-progress-label.is-completed {
+  color: rgba(134, 239, 172, 0.78);
+}
+
+.maobu-player-item-progress-track {
+  width: 100%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  overflow: hidden;
+  margin-top: 1px;
+}
+
+.maobu-player-item-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.74);
+  transition: width 220ms ease;
+}
+
+.maobu-player-item-progress-fill.is-active {
+  background: #60a5fa;
+}
+
+.maobu-player-item-progress-fill.is-completed {
+  background: rgba(74, 222, 128, 0.38);
 }
 
 .maobu-player-item-actions {
-  display: none;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
+  padding: 2px 3px 2px 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, transparent 0%, rgba(16, 19, 26, 0.94) 24%, rgba(16, 19, 26, 0.96) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease;
 }
 
 .maobu-player-playlist-item:hover .maobu-player-item-actions,
-.maobu-player-playlist-item:focus-within .maobu-player-item-actions {
+.maobu-player-playlist-item:focus-visible .maobu-player-item-actions,
+.maobu-player-item-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 上次看到快捷续播横幅 */
+.maobu-player-resume-card {
+  margin: 0 10px 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+  flex-shrink: 0;
+}
+
+.maobu-player-resume-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.maobu-player-resume-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.2);
 }
 
-.maobu-player-playlist-item:hover .maobu-player-item-ext,
-.maobu-player-playlist-item:focus-within .maobu-player-item-ext {
-  display: none;
+.maobu-player-resume-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
-/* 底部控制微条（循环模式 + 排序 + 弱化清空） */
+.maobu-player-resume-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.maobu-player-resume-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.maobu-player-resume-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.maobu-player-resume-meta {
+  font-size: 10.5px;
+  color: rgba(191, 219, 254, 0.82);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.maobu-player-resume-cta {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #3b82f6;
+  transition: background-color 140ms ease;
+}
+
+.maobu-player-resume-card-main:hover .maobu-player-resume-cta {
+  background: #2563eb;
+}
+
+.maobu-player-resume-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.maobu-player-resume-dismiss:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* 底部控制微条（循环模式 + 已看统计 + 排序 + 弱化清空） */
 .maobu-player-playlist-footer {
   padding: 8px 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
@@ -1284,6 +1515,20 @@
   gap: 6px;
   background: rgba(0, 0, 0, 0.22);
   flex-shrink: 0;
+}
+
+.maobu-player-playlist-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.maobu-player-playlist-watched {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(148, 163, 184, 0.82);
+  white-space: nowrap;
 }
 
 .maobu-player-playlist-footer-right {
@@ -1358,6 +1603,11 @@
 .maobu-wave-bar:nth-child(1) { height: 40%; animation-delay: 0.1s; }
 .maobu-wave-bar:nth-child(2) { height: 90%; animation-delay: 0.3s; }
 .maobu-wave-bar:nth-child(3) { height: 60%; animation-delay: 0.5s; }
+
+.maobu-wave-icon.is-paused .maobu-wave-bar {
+  animation-play-state: paused;
+  opacity: 0.72;
+}
 
 @keyframes maobuWaveJump {
   0% { height: 25%; }

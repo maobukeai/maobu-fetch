@@ -1,18 +1,19 @@
 import { useMediaText } from "../media-text";
 import { CustomSelect } from "../components/CustomSelect";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Bookmark, Camera, Copy, Download, ExternalLink, ListFilter, Minus, Plus, Repeat, Repeat1, Search, Shuffle, SkipForward, Upload, X } from "lucide-react";
+import { Bookmark, Camera, Check, Copy, Download, ExternalLink, History, ListFilter, Minus, Plus, Repeat, Repeat1, Search, Shuffle, SkipForward, Upload, X } from "lucide-react";
 import type { PlayerItem } from "./local-videos";
 import { mediaFileFolder, taskMediaKey } from "../task-media-file";
 import { bytes } from "../model";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { formatPlayerTime, PLAYBACK_RATES, type PlaylistSortType, type PlayMode } from "../../../src/components/player/player-ui-model";
+import { computeProgressPercent, isProgressCompleted } from "../../../src/components/player/playback-progress";
 import { clampSkipSeconds, parseSkipDurationInput } from "../../../src/components/player/skip/SkipIntroOutroManager";
 import type { SubtitleStyleConfig } from "../../../src/types";
 import type { ResolvedSkipSettings, SkipIntroOutroConfig } from "../../../src/components/player/skip/SkipTypes";
 import {
   filterPlayerQueue, groupNativeTracks, hasSwitchableNativeTracks,
-  playModeLabel, type MobileSubtitleTrack, type NativeMediaTrack,
+  playModeLabel, type MobilePlaybackProgress, type MobileQueueLastPlayed, type MobileSubtitleTrack, type NativeMediaTrack,
 } from "./player-storage";
 import type { PopoverOrigin } from "./PlayerControls";
 import { SubtitleAppearance } from "./SubtitleAppearance";
@@ -42,6 +43,10 @@ export function PlayerDrawers({
   close,
   playlist,
   currentKey,
+  progressMap = {},
+  queueResumeHint = null,
+  lastPlayedKey = "",
+  onDismissResume,
   queueActions,
   onPickLocalVideos,
   pickingLocalVideos,
@@ -81,6 +86,10 @@ export function PlayerDrawers({
   close: () => void;
   playlist: PlayerItem[];
   currentKey: string;
+  progressMap?: Record<string, MobilePlaybackProgress>;
+  queueResumeHint?: MobileQueueLastPlayed | null;
+  lastPlayedKey?: string;
+  onDismissResume?: () => void;
   queueActions?: { remove: (key: string) => void; keepCurrent: () => void; restore?: () => void };
   onPickLocalVideos?: () => void;
   pickingLocalVideos?: boolean;
@@ -210,9 +219,23 @@ export function PlayerDrawers({
 
   useLayoutEffect(() => {
     if (drawer !== "playlist") return;
-    const active = overlayRef?.current?.querySelector<HTMLElement>(".mpQueueItem.active");
-    active?.scrollIntoView({ block: "nearest" });
-  }, [drawer, currentKey, overlayRef]);
+    const centerActive = () => {
+      const active = popRef.current?.querySelector<HTMLElement>(".mpQueueItem.active")
+        ?? overlayRef?.current?.querySelector<HTMLElement>(".mpQueueItem.active");
+      const scroller = popRef.current?.querySelector<HTMLElement>(".mpDrawerBody");
+      if (active && scroller && scroller.clientHeight > 0) {
+        const sRect = scroller.getBoundingClientRect();
+        const aRect = active.getBoundingClientRect();
+        const target = scroller.scrollTop + (aRect.top - sRect.top) - (scroller.clientHeight - aRect.height) / 2;
+        scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, Math.round(target)));
+      } else {
+        active?.scrollIntoView({ block: "center" });
+      }
+    };
+    centerActive();
+    const raf = window.requestAnimationFrame(centerActive);
+    return () => window.cancelAnimationFrame(raf);
+  }, [drawer, currentKey, overlayRef, visibleQueue.length]);
 
   if (!drawer) return null;
 
@@ -447,6 +470,44 @@ export function PlayerDrawers({
             </div>
           )}
           {drawer === "playlist" && <>
+            {queueResumeHint && (() => {
+              const targetItem = playlist.find(it => taskMediaKey(it.id, it.fileRelative) === queueResumeHint.key);
+              if (!targetItem) return null;
+              const liveSaved = progressMap[queueResumeHint.key] ?? queueResumeHint;
+              const detail = liveSaved.completed
+                ? viewText("drawer.watched")
+                : liveSaved.duration > 0
+                  ? `${Math.max(1, liveSaved.percent)}% · ${formatPlayerTime(liveSaved.time)}`
+                  : liveSaved.time > 0
+                    ? formatPlayerTime(liveSaved.time)
+                    : "";
+              return (
+                <div className="mpQueueResumeCard" role="region" aria-label={viewText("drawer.lastPlayed")}>
+                  <button
+                    type="button"
+                    className="mpQueueResumeMain"
+                    onClick={() => { onPickTask(targetItem); close(); }}
+                  >
+                    <History size={12.5} aria-hidden="true" />
+                    <div className="mpQueueResumeInfo">
+                      <strong>{viewText("drawer.lastPlayed")} · {targetItem.file_name}</strong>
+                      {detail && <small>{detail}</small>}
+                    </div>
+                    <em className="mpQueueResumeBtn">{viewText("drawer.continueShort")}</em>
+                  </button>
+                  {onDismissResume && (
+                    <button
+                      type="button"
+                      className="mpQueueResumeDismiss"
+                      aria-label={viewText("drawer.close")}
+                      onClick={onDismissResume}
+                    >
+                      <X size={11.5} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             {queueFilterOpen && (
               <div className="mpQueueFilters">
                 <div className="mpQueueSearchBox">
@@ -481,10 +542,36 @@ export function PlayerDrawers({
                 {visibleQueue.map((item, idx) => {
                   const key = taskMediaKey(item.id, item.fileRelative);
                   const current = key === currentKey;
+                  const isLast = !current && Boolean(lastPlayedKey) && key === lastPlayedKey;
                   const size = item.total_bytes || item.downloaded_bytes;
                   const folder = mediaFileFolder(item.fileRelative);
+                  const saved = progressMap[key];
+                  let progressPct = 0;
+                  let progressLabel = "";
+                  let completed = false;
+                  if (current && duration > 0) {
+                    completed = isProgressCompleted(currentTime, duration);
+                    progressPct = computeProgressPercent(currentTime, duration, completed);
+                    progressLabel = completed
+                      ? viewText("drawer.watched")
+                      : currentTime > 0
+                        ? `${Math.max(1, progressPct)}% · ${formatPlayerTime(currentTime)}`
+                        : "";
+                  } else if (saved) {
+                    completed = saved.completed;
+                    progressPct = saved.completed ? 100 : saved.percent;
+                    progressLabel = saved.completed
+                      ? viewText("drawer.watched")
+                      : saved.duration > 0
+                        ? `${Math.max(1, saved.percent)}% · ${formatPlayerTime(saved.time)}`
+                        : saved.time > 0
+                          ? formatPlayerTime(saved.time)
+                          : "";
+                  }
+                  const metaLine = [folder, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ");
+                  const showBar = (current && duration > 0) || completed || progressPct > 0;
                   return (
-                    <div className={`mpQueueRow${current ? " isCurrent" : ""}`} key={key}>
+                    <div className={`mpQueueRow${current ? " isCurrent" : ""}${completed && !current ? " isWatched" : ""}`} key={key}>
                       <button
                         type="button"
                         className={`mpQueueItem${current ? " active" : ""}`}
@@ -493,11 +580,33 @@ export function PlayerDrawers({
                         onClick={() => { onPickTask(item); close(); }}
                       >
                         <span className="mpQueueIndex" aria-hidden="true">{String(idx + 1).padStart(2, "0")}</span>
-                        <span className="mpQueueText">
+                        <div className="mpQueueText">
                           <span>{item.file_name}</span>
-                          {(folder || size > 0) && <small>{[folder, size > 0 ? bytes(size) : ""].filter(Boolean).join(" · ")}</small>}
-                        </span>
-                        {current && <small className="mpQueueNow">{viewText("drawer.nowPlaying")}</small>}
+                          {(metaLine || progressLabel) && (
+                            <div className="mpQueueSubRow">
+                              {metaLine && <small>{metaLine}</small>}
+                              {progressLabel && (
+                                <small className={`mpQueueProgressText${current ? " isCurrent" : ""}${completed ? " isCompleted" : ""}`}>
+                                  {completed && <Check size={9.5} strokeWidth={2.6} aria-hidden="true" />}
+                                  {progressLabel}
+                                </small>
+                              )}
+                            </div>
+                          )}
+                          {showBar && (
+                            <div className="mpQueueProgressTrack" aria-hidden="true">
+                              <div
+                                className={`mpQueueProgressFill${current ? " isCurrent" : ""}${completed ? " isCompleted" : ""}`}
+                                style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        {current ? (
+                          <small className="mpQueueNow">{viewText("drawer.nowPlaying")}</small>
+                        ) : isLast ? (
+                          <small className="mpQueueLastTag">{viewText("drawer.lastPlayedShort")}</small>
+                        ) : null}
                       </button>
                       {queueActions && !current && (
                         <button

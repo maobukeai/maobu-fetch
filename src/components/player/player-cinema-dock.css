@@ -175,7 +175,8 @@
   outline-offset: -2px;
 }
 
-.maobu-player-playlist-item:focus-within .maobu-player-item-actions {
+.maobu-player-playlist-item:focus-visible .maobu-player-item-actions,
+.maobu-player-item-actions:focus-within {
   display: inline-flex;
 }
 
@@ -199,6 +200,27 @@
 
 .maobu-player-toast-undo:hover {
   background: rgba(59, 130, 246, 0.30);
+}
+
+.maobu-player-toast-close {
+  pointer-events: auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: -4px;
+}
+
+.maobu-player-toast-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
 
 /* 方案 B：晃动鼠标时在最底边露出的极细进度线（0px 遮挡字幕） */
@@ -682,7 +704,7 @@
   top: 12px;
   right: 12px;
   bottom: 12px;
-  width: 300px;
+  width: 324px;
   max-width: calc(100% - 24px);
   border-radius: 14px;
   background: transparent;
@@ -701,7 +723,7 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: rgba(16, 19, 26, 0.78);
+  background: rgba(15, 18, 25, 0.84);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   backdrop-filter: blur(28px) saturate(180%);
 }
@@ -729,12 +751,16 @@
 }
 
 .maobu-player-playlist-item.active {
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.28);
 }
 
 .maobu-player-playlist-item.active .maobu-player-item-badge {
   background: var(--player-accent-soft);
+}
+
+.maobu-player-playlist-item.active .maobu-player-item-actions {
+  background: linear-gradient(90deg, transparent 0%, rgba(22, 34, 54, 0.94) 24%, rgba(22, 34, 54, 0.98) 100%);
 }
 
 .maobu-player-playlist-item.active .maobu-player-item-name {
@@ -864,6 +890,8 @@
   .maobu-player-controls-panel,
   .maobu-player-peek-bar,
   .maobu-player-playlist-drawer,
+  .maobu-player-playlist-item.is-locate-pulse,
+  .maobu-player-item-progress-fill,
   .maobu-player-icon-btn,
   .maobu-player-hud,
   .maobu-player-hud.is-leaving,

@@ -968,15 +968,19 @@ body.native-player-active .app > :not(.mpOverlay) {
   transition: background-color 130ms ease;
 }
 .mpQueueRow:last-child { border-bottom: 0; }
-.mpQueueRow.isCurrent { background: rgba(59, 130, 246, 0.17); }
+.mpQueueRow.isCurrent {
+  background: rgba(59, 130, 246, 0.16);
+  box-shadow: inset 2.5px 0 0 #60a5fa;
+}
+.mpQueueRow.isWatched .mpQueueText > span { color: rgba(203, 213, 225, 0.74); }
 .mpOverlay .mpQueueItem {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: 46px;
   gap: 8px;
   justify-content: flex-start;
   text-align: left;
-  padding: 5px 8px 5px 10px;
+  padding: 6px 8px 6px 10px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -995,9 +999,41 @@ body.native-player-active .app > :not(.mpOverlay) {
   color: #7487a1;
 }
 .mpQueueRow.isCurrent .mpQueueIndex { color: #60a5fa; }
-.mpQueueText { display: grid; gap: 1px; min-width: 0; flex: 1; }
-.mpQueueText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.mpQueueText { display: grid; gap: 2.5px; min-width: 0; flex: 1; }
+.mpQueueText > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.mpQueueSubRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
 .mpQueueText small { color: #8c9db5; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.mpQueueProgressText {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+  color: rgba(147, 197, 253, 0.92) !important;
+  font-weight: 600;
+}
+.mpQueueProgressText.isCurrent { color: #93c5fd !important; }
+.mpQueueProgressText.isCompleted { color: rgba(134, 239, 172, 0.8) !important; }
+.mpQueueProgressTrack {
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  overflow: hidden;
+}
+.mpQueueProgressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.72);
+  transition: width 200ms ease;
+}
+.mpQueueProgressFill.isCurrent { background: #60a5fa; }
+.mpQueueProgressFill.isCompleted { background: rgba(74, 222, 128, 0.4); }
 .mpQueueNow {
   flex-shrink: 0;
   font-size: 9.5px;
@@ -1006,6 +1042,63 @@ body.native-player-active .app > :not(.mpOverlay) {
   padding: 2px 6px;
   border-radius: 999px;
   background: rgba(59, 130, 246, 0.22);
+}
+.mpQueueLastTag {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 650;
+  color: #93c5fd;
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+}
+.mpQueueResumeCard {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 4px 5px 4px 8px;
+  border-radius: 9px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+}
+.mpOverlay .mpQueueResumeMain {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: #eff6ff;
+  justify-content: flex-start;
+  gap: 7px;
+  text-align: left;
+}
+.mpQueueResumeMain svg { color: #93c5fd; flex-shrink: 0; }
+.mpQueueResumeInfo { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.mpQueueResumeInfo strong { font-size: 11px; font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpQueueResumeInfo small { font-size: 9.5px; color: rgba(191, 219, 254, 0.85); font-variant-numeric: tabular-nums; }
+.mpQueueResumeBtn {
+  font-style: normal;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 650;
+}
+.mpOverlay .mpQueueResumeDismiss {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(148, 163, 184, 0.85);
 }
 .mpOverlay .mpQueueRemove {
   flex: 0 0 44px;
@@ -1618,6 +1711,7 @@ body.native-player-active .app > :not(.mpOverlay) {
   .mpChip,
   .mpSpeedThumb,
   .mpSubTabThumb,
+  .mpQueueProgressFill,
   .mpQueueItem {
     transition: none !important;
   }
