@@ -108,6 +108,14 @@ final class FxEmbedChecks {
                 "VxTwitter 公开非 DRM 敏感媒体不应误弹年龄限制");
         check(!TweetMedia.blocksPublicFallback(new JSONObject().put("possibly_sensitive",true)),
                 "possibly_sensitive 不应阻断 VxTwitter 公开兜底");
+        check(!TweetMedia.blocksPublicFallback(new JSONObject()
+                        .put("__typename","TweetTombstone")
+                        .put("tombstone",new JSONObject().put("text",new JSONObject().put("text","Age-restricted adult content")))),
+                "年龄限制提示不应阻断 VxTwitter 公开非 DRM 兜底");
+        check(TweetMedia.blocksPublicFallback(new JSONObject()
+                        .put("__typename","TweetTombstone")
+                        .put("tombstone",new JSONObject().put("text",new JSONObject().put("text","This Post was deleted by the Post author.")))),
+                "已删除帖子必须阻断公开兜底");
         check(TweetMedia.blocksPublicFallback(new JSONObject().put("isProtected",true)),
                 "受保护账号必须阻断公开兜底");
         boolean rejectedTombstone=false;

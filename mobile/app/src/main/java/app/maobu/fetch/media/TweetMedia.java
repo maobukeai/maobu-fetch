@@ -88,14 +88,23 @@ final class TweetMedia {
         return tweet.optBoolean("possibly_sensitive") || blocksPublicFallback(tweet);
     }
 
-    /** True only when the official post is protected, deleted, withheld, or unavailable (not merely sensitive). */
+    /** True only when the official post is protected, deleted, withheld, or unavailable (not merely sensitive/age-gated). */
     static boolean blocksPublicFallback(JSONObject tweet) {
         JSONArray regions=tweet.optJSONArray("withheld_in_countries");
         JSONObject user=tweet.optJSONObject("user");
-        return tweet.optBoolean("isProtected")
+        if (tweet.optBoolean("isProtected")
                 || user!=null && user.optBoolean("protected")
-                || !tweet.isNull("tombstone") || regions!=null && regions.length()>0
+                || regions!=null && regions.length()>0) {
+            return true;
+        }
+        boolean hasTombstone = !tweet.isNull("tombstone")
                 || tweet.optString("__typename").matches("(?i).*Tombstone.*|.*Unavailable.*");
+        if (!hasTombstone) return false;
+        JSONObject tomb = tweet.optJSONObject("tombstone");
+        String tombText = tomb == null ? "" : tomb.toString().toLowerCase(Locale.ROOT);
+        // Age-restriction tombstones on anonymous syndication may still have public non-DRM media via VxTwitter.
+        return !(tombText.contains("age-restricted") || tombText.contains("age restricted")
+                || tombText.contains("adult content") || tombText.contains("18 years old"));
     }
 
     static PlatformMedia.Result visiblePost(JSONObject data, String id, String page) {

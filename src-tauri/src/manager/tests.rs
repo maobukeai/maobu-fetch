@@ -50,7 +50,35 @@ pub(super) fn test_task(directory: &Path, file_name: &str, policy: CollisionPoli
 #[test]
 fn sanitizes_windows_names() {
     assert_eq!(safe_name("a<b>c.zip"), "a_b_c.zip");
-    assert_eq!(safe_name("..."), "download")
+    assert_eq!(safe_name("..."), "download");
+    let cjk_video = format!("{} 2136285884093976578.mp4", "中文长标题内容测试".repeat(12));
+    let bounded = safe_name(&cjk_video);
+    assert!(bounded.ends_with(".mp4"), "must preserve extension: {bounded}");
+    assert!(
+        bounded.len() <= MAX_SAFE_FILENAME_BYTES,
+        "UTF-8 byte length must fit safely within NAME_MAX headroom: {}",
+        bounded.len()
+    );
+    let cjk_stem = "超长中文文件名测试".repeat(20);
+    assert!(safe_name(&cjk_stem).len() <= MAX_SAFE_FILENAME_BYTES);
+}
+
+#[test]
+fn collision_rename_caps_oversized_legacy_cjk_filenames() {
+    let dir = tempfile::tempdir().unwrap();
+    let long_name = format!("{}.mp4", "长".repeat(78));
+    let mut task = test_task(dir.path(), &long_name, CollisionPolicy::Rename);
+    task.file_name = long_name.clone();
+    let mut reserved = HashSet::new();
+    reserved.insert(path_key(&dir.path().join(&long_name)));
+    let candidate = resolve_output_path(&task, &reserved).unwrap();
+    let name = candidate.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with(" (1).mp4"), "unexpected candidate: {name}");
+    assert!(
+        name.len() <= 220,
+        "collision rename must leave MediaStore/ext4 headroom: {}",
+        name.len()
+    );
 }
 #[test]
 fn rename_validation_rejects_empty_invalid_and_traversal() {

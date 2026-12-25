@@ -163,6 +163,6 @@ pub(super) async fn apply(
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("mp4");
-    task.file_name = format!("{next}.{extension}");
+    task.file_name = crate::manager::safe_name(&format!("{next}.{extension}"));
     Ok(())
 }

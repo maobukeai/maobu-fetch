@@ -428,9 +428,37 @@ final class DownloadDirectories {
         return sub.isEmpty() ? (base + "/" + name) : (base + "/" + sub + "/" + name);
     }
 
-    private static String sanitizeName(String name) {
+    static String sanitizeName(String name) {
         String clean = name == null ? "download.bin" : name.replaceAll("[/\\\\:*?\"<>|\\p{Cntrl}]", "_").trim();
-        return clean.isEmpty() || ".".equals(clean) || "..".equals(clean) ? "download.bin" : clean;
+        if (clean.isEmpty() || ".".equals(clean) || "..".equals(clean)) return "download.bin";
+        return truncateUtf8FileName(clean, 180);
+    }
+
+    private static String truncateUtf8FileName(String name, int maxBytes) {
+        if (name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= maxBytes) return name;
+        int dot = name.lastIndexOf('.');
+        String stem = name, ext = "";
+        if (dot > 0 && dot + 1 < name.length() && name.length() - dot - 1 <= 10) {
+            String candidateExt = name.substring(dot + 1);
+            if (candidateExt.matches("[A-Za-z0-9]+")) {
+                stem = name.substring(0, dot);
+                ext = "." + candidateExt;
+            }
+        }
+        int budget = Math.max(16, maxBytes - ext.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        StringBuilder out = new StringBuilder();
+        int used = 0;
+        for (int i = 0; i < stem.length(); ) {
+            int cp = stem.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            int bytes = new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (used + bytes > budget) break;
+            out.appendCodePoint(cp);
+            used += bytes;
+            i += charCount;
+        }
+        String trimmed = out.toString().replaceAll("[ .]+$", "");
+        return (trimmed.isEmpty() ? "download" : trimmed) + ext;
     }
 
     private static String sanitizeSubdir(String raw) {

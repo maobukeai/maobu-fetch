@@ -130,7 +130,7 @@ public final class XDirect implements PlatformMedia.Cancel {
     }
 
     private PlatformMedia.Result readVxTwitter(URI official) throws IOException,org.json.JSONException {
-        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status, 2, 4500, 6000);
+        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status, 2, 5000, 9000);
         return VxTwitterPost.parse(new JSONObject(json), id(official), official.toString());
     }
 
@@ -342,7 +342,7 @@ public final class XDirect implements PlatformMedia.Cancel {
             throw drm;
         } catch (Exception ignored) {}
         try {
-            String vx = fetchStaticJson(vxEndpoint(official), "MaobuFetch/Android", proxy, 4500, 6000);
+            String vx = fetchStaticJson(vxEndpoint(official), "MaobuFetch/Android", proxy, 5000, 9000);
             return VxTwitterPost.parse(new JSONObject(vx), statusId, official.toString());
         } catch (XMediaAccess.Drm drm) {
             throw drm;

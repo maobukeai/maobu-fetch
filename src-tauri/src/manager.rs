@@ -5300,6 +5300,33 @@ fn task_client_builder(
     }
     Ok(builder)
 }
+const MAX_SAFE_FILENAME_BYTES: usize = 180;
+
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let end = value
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .take_while(|&offset| offset <= max_bytes)
+        .last()
+        .unwrap_or(0);
+    &value[..end]
+}
+
+fn split_safe_extension(value: &str) -> Option<(&str, &str)> {
+    let (stem, ext) = value.rsplit_once('.')?;
+    if stem.is_empty()
+        || ext.is_empty()
+        || ext.len() > 10
+        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some((stem, ext))
+}
+
 pub(crate) fn safe_name(input: &str) -> String {
     let value: String = input
         .chars()
@@ -5313,9 +5340,26 @@ pub(crate) fn safe_name(input: &str) -> String {
         .collect();
     let value = value.trim_matches([' ', '.']);
     if value.is_empty() {
+        return "download".into();
+    }
+    if value.len() <= MAX_SAFE_FILENAME_BYTES {
+        return value.to_owned();
+    }
+    if let Some((stem, ext)) = split_safe_extension(value) {
+        let budget = MAX_SAFE_FILENAME_BYTES.saturating_sub(ext.len() + 1);
+        let truncated = truncate_utf8_bytes(stem, budget).trim_end_matches([' ', '.']);
+        let stem = if truncated.is_empty() {
+            "download"
+        } else {
+            truncated
+        };
+        return format!("{stem}.{ext}");
+    }
+    let truncated = truncate_utf8_bytes(value, MAX_SAFE_FILENAME_BYTES).trim_end_matches([' ', '.']);
+    if truncated.is_empty() {
         "download".into()
     } else {
-        value.chars().take(180).collect()
+        truncated.to_owned()
     }
 }
 
@@ -5805,11 +5849,16 @@ fn resolve_output_path(
         CollisionPolicy::Overwrite => Ok(base),
         CollisionPolicy::Skip => Err("目标文件已存在，任务已跳过".into()),
         CollisionPolicy::Rename => {
-            let stem = base
+            let raw_stem = base
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .unwrap_or("download");
             let ext = base.extension().and_then(|v| v.to_str());
+            let ext_bytes = ext.map_or(0, |e| e.len() + 1);
+            // 预留空间给 " (9999)"（7 字节）与 Android MediaStore `.pending-<ts>-`（20 字节）
+            let stem_budget = 210usize.saturating_sub(ext_bytes);
+            let stem = truncate_utf8_bytes(raw_stem, stem_budget).trim_end_matches([' ', '.']);
+            let stem = if stem.is_empty() { "download" } else { stem };
             for index in 1..10_000 {
                 let name = match ext {
                     Some(ext) => format!("{stem} ({index}).{ext}"),

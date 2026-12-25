@@ -26,6 +26,92 @@ async fn output_name_changes_do_not_orphan_existing_recovery_data() {
     assert!(resolve(&task).await.is_err());
 }
 
+#[tokio::test]
+async fn long_utf8_filename_compacts_private_temp_layout_and_recovers_empty_oversized_layout() {
+    let (root, store, mut task) = owned_fixture().await;
+    task.id = Uuid::new_v4().to_string();
+    // 70 CJK chars (210 UTF-8 bytes) + suffix -> 234 bytes, which previously triggered
+    // ENAMETOOLONG (os error 36) when stacked with .lumaget.part0.w0.pending-<uuid>.
+    let long_name = format!("{} 2136285884093976578.mp4", "长".repeat(70));
+    task.file_name = long_name.clone();
+    store.upsert_task(&task).await.unwrap();
+
+    // 1. Fresh task compacts source_name in private _maobu_tmp/{task_id}/
+    let source = ensure_owned(&task, &store).await.unwrap();
+    let base = source.file_name().unwrap().to_str().unwrap();
+    assert!(
+        base.starts_with("payload-") && base.ends_with(".lumaget"),
+        "expected compact private temp name, got {base}"
+    );
+    let worst_sidecar = format!(
+        "{base}.part31.w18446744073709551615.rejected-{}",
+        Uuid::new_v4().simple()
+    );
+    assert!(
+        worst_sidecar.len() < 160,
+        "worst-case sidecar must stay well under 255 bytes: {}",
+        worst_sidecar.len()
+    );
+    // orphan_cache recognizes compacted layout
+    fs::write(&source, b"shard").await.unwrap();
+    let residue = crate::manager::orphan_cache::inspect(root.path(), &HashSet::new()).unwrap();
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].file_count(), 1);
+
+    // 2. Existing failed task from older version with oversized temp-layout.json and ZERO shards
+    //    is safely compacted on retry without manual deletion.
+    let mut legacy_failed = task.clone();
+    legacy_failed.id = Uuid::new_v4().to_string();
+    store.upsert_task(&legacy_failed).await.unwrap();
+    let legacy_dir = ensure_task_temp_dir(&legacy_failed.destination, &legacy_failed.id)
+        .await
+        .unwrap();
+    fs::write(
+        legacy_dir.join(LAYOUT),
+        serde_json::to_vec(&Layout {
+            version: 1,
+            task_id: legacy_failed.id.clone(),
+            source_name: long_name.clone(),
+            legacy_root: false,
+        })
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let recovered = ensure_owned(&legacy_failed, &store).await.unwrap();
+    assert_eq!(recovered.file_name().unwrap().to_str().unwrap(), base);
+
+    // 3. Existing task that ALREADY has shard bytes under a long name keeps its layout intact.
+    let mut with_shard = task.clone();
+    with_shard.id = Uuid::new_v4().to_string();
+    let mid_long = format!("{}.mp4", "中".repeat(40)); // 124 bytes (> 96, fits on NTFS/ext4)
+    with_shard.file_name = mid_long.clone();
+    store.upsert_task(&with_shard).await.unwrap();
+    let shard_dir = ensure_task_temp_dir(&with_shard.destination, &with_shard.id)
+        .await
+        .unwrap();
+    fs::write(
+        shard_dir.join(LAYOUT),
+        serde_json::to_vec(&Layout {
+            version: 1,
+            task_id: with_shard.id.clone(),
+            source_name: mid_long.clone(),
+            legacy_root: false,
+        })
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let existing_shard = shard_dir.join(format!("{mid_long}.lumaget.part0.w0"));
+    fs::write(&existing_shard, b"keep-me").await.unwrap();
+    let kept = ensure_owned(&with_shard, &store).await.unwrap();
+    assert_eq!(
+        kept.file_name().unwrap().to_str().unwrap(),
+        format!("{mid_long}.lumaget")
+    );
+    assert_eq!(fs::read(&existing_shard).await.unwrap(), b"keep-me");
+}
+
 async fn owned_fixture() -> (tempfile::TempDir, Store, DownloadTask) {
     let directory = tempfile::tempdir().unwrap();
     let data = directory.path().join("data");

@@ -36,6 +36,17 @@ public final class EngineSmokeRunner extends Instrumentation {
                 MobileParityChecks.run(getTargetContext(), http, result);
                 finish(Activity.RESULT_OK, result); return;
             }
+            if ("platform_naming".equals(mode)) {
+                File namingRoot = new File(getTargetContext().getCacheDir(), "platform-naming-" + UUID.randomUUID());
+                NativeEngine.initTrust(getTargetContext());
+                NativeEngine.run("init", NativeEngine.args("dataDir", namingRoot.getPath(),
+                        "downloadDir", new File(namingRoot, "downloads").getPath()));
+                try {
+                    MobilePlatformNamingChecks.run(http);
+                    result.putString("result", "Platform naming templates, UTF-8 byte cap and long CJK multi-segment download verified");
+                } finally { NativeEngine.run("shutdown", new JSONObject()); }
+                finish(Activity.RESULT_OK, result); return;
+            }
             if ("open_task_source".equals(mode)) {
                 TaskSourceChecks.verifyDispatch(this, result);
                 finish(Activity.RESULT_OK, result); return;

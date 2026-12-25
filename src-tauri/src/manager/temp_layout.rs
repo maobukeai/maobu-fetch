@@ -2,6 +2,19 @@
 use super::*;
 
 pub(super) const LAYOUT: &str = "temp-layout.json";
+const MAX_PRIVATE_SOURCE_NAME_BYTES: usize = 96;
+
+/// 私有临时目录（_maobu_tmp/{task_id}/）内的分片基础名必须保持短小，
+/// 避免叠加 `.lumaget.part31.w<offset>.pending-<uuid>` 后在 Android/Linux（255 字节）
+/// 或 Windows MAX_PATH 下触发 File name too long（os error 36）。
+pub(super) fn private_source_name(file_name: &str) -> String {
+    if file_name.len() <= MAX_PRIVATE_SOURCE_NAME_BYTES {
+        file_name.to_owned()
+    } else {
+        let digest = hex::encode(Sha256::digest(file_name.as_bytes()));
+        format!("payload-{}", &digest[..16])
+    }
+}
 
 pub(super) fn redirected(metadata: &std::fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
@@ -87,7 +100,7 @@ pub(super) async fn resolve(task: &DownloadTask) -> Result<PathBuf, String> {
             (layout.source_name, layout.legacy_root)
         }
         Some(_) => return Err("任务恢复布局身份或路径不匹配，未继续下载".into()),
-        None => (task.file_name.clone(), false),
+        None => (private_source_name(&task.file_name), false),
     };
     Ok(if legacy {
         PathBuf::from(&task.destination)
@@ -101,8 +114,39 @@ pub(super) async fn ensure(task: &DownloadTask) -> Result<PathBuf, String> {
     let source = resolve(task).await?;
     let directory = ensure_task_temp_dir(&task.destination, &task.id).await?;
     let layout = directory.join(LAYOUT);
-    write_layout(task, &layout, false).await?;
-    Ok(source)
+    if fs::try_exists(&layout)
+        .await
+        .map_err(|e| format!("检查任务恢复布局失败：{e}"))?
+    {
+        return compact_empty_oversized_layout(task, &directory, &layout, source).await;
+    }
+    let source_name = private_source_name(&task.file_name);
+    write_layout(task, &layout, &source_name, false, false).await?;
+    Ok(directory.join(format!("{source_name}.lumaget")))
+}
+
+/// 若旧版本已写入超长 `source_name` 的 `temp-layout.json` 但尚未生成任何分片（如因 os error 36 失败），
+/// 在零数据损失的前提下原地收敛为短名称，确保升级后重试旧失败任务直接成功。
+async fn compact_empty_oversized_layout(
+    task: &DownloadTask,
+    directory: &Path,
+    layout: &Path,
+    source: PathBuf,
+) -> Result<PathBuf, String> {
+    if source.parent() != Some(directory) {
+        return Ok(source);
+    }
+    let current_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".lumaget"))
+        .unwrap_or("");
+    if current_name.len() <= MAX_PRIVATE_SOURCE_NAME_BYTES || has_private_payload(task).await? {
+        return Ok(source);
+    }
+    let compact = private_source_name(&task.file_name);
+    write_layout(task, layout, &compact, false, true).await?;
+    Ok(directory.join(format!("{compact}.lumaget")))
 }
 
 pub(super) async fn preserve_for_rename(task: &DownloadTask, store: &Store) -> Result<(), String> {
@@ -118,15 +162,22 @@ pub(super) async fn preserve_for_rename(task: &DownloadTask, store: &Store) -> R
     Ok(())
 }
 
-async fn write_layout(task: &DownloadTask, layout: &Path, legacy_root: bool) -> Result<(), String> {
-    if !fs::try_exists(layout)
-        .await
-        .map_err(|e| format!("检查任务恢复布局失败：{e}"))?
+async fn write_layout(
+    task: &DownloadTask,
+    layout: &Path,
+    source_name: &str,
+    legacy_root: bool,
+    overwrite: bool,
+) -> Result<(), String> {
+    if overwrite
+        || !fs::try_exists(layout)
+            .await
+            .map_err(|e| format!("检查任务恢复布局失败：{e}"))?
     {
         let data = serde_json::to_vec(&Layout {
             version: 1,
             task_id: task.id.clone(),
-            source_name: task.file_name.clone(),
+            source_name: source_name.to_owned(),
             legacy_root,
         })
         .map_err(|_| "任务恢复布局序列化失败")?;
@@ -147,7 +198,7 @@ async fn write_layout(task: &DownloadTask, layout: &Path, legacy_root: bool) -> 
             .await
             .map_err(|e| format!("任务恢复布局落盘失败：{e}"))?;
         drop(file);
-        publish_file_atomically(&staging, layout, false).await?;
+        publish_file_atomically(&staging, layout, overwrite).await?;
     }
     Ok(())
 }
@@ -173,8 +224,9 @@ pub(super) async fn ensure_owned(task: &DownloadTask, store: &Store) -> Result<P
                     .ok_or("旧分片名称无效")?,
             )
             .await?;
+            return Ok(source);
         }
-        return Ok(source);
+        return compact_empty_oversized_layout(task, &private, &existing_layout, source).await;
     }
     // New tasks have explicit intent metadata and never borrow a flat shard with the same filename.
     if store.get_task_name_intent(&task.id).await?.is_some() || has_private_payload(task).await? {
@@ -185,7 +237,7 @@ pub(super) async fn ensure_owned(task: &DownloadTask, store: &Store) -> Result<P
     }
     unique_legacy_owner(task, store, &task.file_name).await?;
     let directory = ensure_task_temp_dir(&task.destination, &task.id).await?;
-    write_layout(task, &directory.join(LAYOUT), true).await?;
+    write_layout(task, &directory.join(LAYOUT), &task.file_name, true, false).await?;
     resolve(task).await
 }
 

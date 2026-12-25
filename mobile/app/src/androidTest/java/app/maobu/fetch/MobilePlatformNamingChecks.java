@@ -21,8 +21,44 @@ final class MobilePlatformNamingChecks {
                     "预览应去除路径分隔符，并应用内置空格清理规则");
             checkDownload(http, "/auto-platform-name.mp4", new JSONObject(), "解析器 作者 twitter 123456 测试 作品.mp4");
             checkDownload(http, "/manual-platform-name.mp4", NativeEngine.args("filename", "手填文件名.mp4"), "手填文件名.mp4");
+            checkLongCjkTitleDownload(http);
         } finally {
             EngineSmokeRunner.call("platform_naming_delete", "id", templateId);
+        }
+    }
+
+    private static void checkLongCjkTitleDownload(LoopbackMedia http) throws Exception {
+        StringBuilder longTitle = new StringBuilder();
+        for (int i = 0; i < 16; i++) longTitle.append("超长中文推特视频标题防截断验证");
+        String sanitizedExport = DownloadDirectories.sanitizeName(longTitle + " 2136285884093976578.mp4");
+        EngineSmokeRunner.check(
+                sanitizedExport.endsWith(".mp4")
+                        && sanitizedExport.getBytes(StandardCharsets.UTF_8).length <= 180,
+                "导出文件名未按 UTF-8 字节截断并保留后缀: " + sanitizedExport);
+
+        byte[] payload = new byte[1536 * 1024];
+        for (int i = 0; i < payload.length; i++) payload[i] = (byte) (i * 31);
+        http.serve("/long-cjk-x.mp4", payload);
+        PlatformMedia.Format format = new PlatformMedia.Format("原始媒体", "默认.mp4", http.url("/long-cjk-x.mp4"), "", "http", 720, 0);
+        PlatformMedia.Result parsed = new PlatformMedia.Result(
+                "https://x.com/AshleyThoma4/status/2136285884093976578",
+                longTitle.toString(),
+                Collections.singletonList(format),
+                Collections.emptyList());
+        parsed.omitAccountHeaders = true;
+        JSONObject request = PlatformDownloads.buildTask(parsed, format, NativeEngine.args("connections", 4), "Fixture/1");
+        JSONObject task = (JSONObject) NativeEngine.run("task_add", DocumentActions.sanitizeTaskRequest(request));
+        String id = task.getString("id");
+        try {
+            String fileName = task.getString("file_name");
+            EngineSmokeRunner.check(
+                    fileName.endsWith(".mp4") && fileName.getBytes(StandardCharsets.UTF_8).length <= 180,
+                    "超长中文媒体名超过 Android 安全字节上限: " + fileName.getBytes(StandardCharsets.UTF_8).length);
+            File file = EngineSmokeRunner.awaitFile(id, 30_000);
+            EngineSmokeRunner.check(file.getName().equals(fileName) && file.length() == payload.length,
+                    "超长中文标题多分片任务未能完整落盘");
+        } finally {
+            EngineSmokeRunner.call("task_remove", "id", id, "deleteFiles", true);
         }
     }
 

@@ -244,8 +244,9 @@ fn render_stem(
 ) -> String {
     let rendered = apply_naming_template(pattern.trim(), vars);
     let stem = safe_name(&apply_filename_cleanup(&rendered, rules));
-    // Android 文件系统的单个路径分量通常最多 255 个字节。
-    let budget = 243 - extension.len();
+    // Android ext4/f2fs 单路径分量上限 255 字节；限制最终文件名 <= 180 UTF-8 字节，
+    // 为重名编号 " (99)"、MediaStore `.pending-<ts>-` 与 SAF 导出预留充足安全余量。
+    let budget = 180usize.saturating_sub(extension.len() + 1);
     let end = stem
         .char_indices()
         .map(|(offset, _)| offset)

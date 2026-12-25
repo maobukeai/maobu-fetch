@@ -5,10 +5,12 @@ use super::*;
 /// Checking both layouts is conservative: ambiguous old data is preserved for an explicit decision.
 pub(super) async fn has_existing_bytes(task: &DownloadTask, store: &Store) -> Result<bool, String> {
     let current = temp_layout::resolve(task).await?;
-    let legacy = PathBuf::from(&task.destination).join(format!("{}.lumaget", task.file_name));
-    let scan_legacy = !task_temp_dir(&task.destination, &task.id)
-        .join("temp-layout.json")
-        .exists()
+    let legacy_name = format!("{}.lumaget", task.file_name);
+    let legacy = PathBuf::from(&task.destination).join(&legacy_name);
+    let scan_legacy = legacy_name.len() <= 255
+        && !task_temp_dir(&task.destination, &task.id)
+            .join("temp-layout.json")
+            .exists()
         && store.get_task_name_intent(&task.id).await?.is_none();
     for path in [&current, &legacy]
         .into_iter()
