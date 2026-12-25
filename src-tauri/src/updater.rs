@@ -436,6 +436,53 @@ pub fn decode_html_entities(input: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// 将 Atom Feed 解码后的 HTML 发布说明转换为纯文本（保留换行与列表项）。
+pub fn html_to_plain_notes(input: &str) -> String {
+    let mut with_breaks = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel_lt) = input[cursor..].find('<') {
+        let lt = cursor + rel_lt;
+        with_breaks.push_str(&input[cursor..lt]);
+        let Some(rel_gt) = input[lt..].find('>') else {
+            break;
+        };
+        let gt = lt + rel_gt;
+        let raw_tag = input[lt + 1..gt].trim();
+        let lower = raw_tag.to_ascii_lowercase();
+        let is_closing = lower.starts_with('/');
+        let name = lower
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        match name {
+            "br" | "hr" => with_breaks.push('\n'),
+            "li" if !is_closing => with_breaks.push_str("\n- "),
+            "p" | "div" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol"
+            | "table" | "thead" | "tbody" | "blockquote" | "pre"
+                if is_closing =>
+            {
+                with_breaks.push('\n');
+            }
+            "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" => {
+                with_breaks.push('\n');
+            }
+            "td" | "th" if is_closing => with_breaks.push_str("  "),
+            _ => {}
+        }
+        cursor = gt + 1;
+    }
+    with_breaks.push_str(&input[cursor..]);
+    let mut lines = Vec::new();
+    for line in with_breaks.replace("\r\n", "\n").lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            lines.push(trimmed.to_string());
+        }
+    }
+    lines.join("\n")
+}
+
 /// 从文本中提取第一个合法的 64 位连续十六进制 SHA-256 哈希值。
 pub fn extract_first_64_hex(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
@@ -737,22 +784,25 @@ fn parse_atom_entry(entry: &str) -> Option<UpdateInfo> {
     }
 
     // 4. 提取 <content ...>
-    let mut release_notes = String::new();
+    let mut raw_notes_html = String::new();
     if let Some(c_start) = entry.find("<content") {
         if let Some(tag_close) = entry[c_start..].find('>') {
             let content_body_start = c_start + tag_close + 1;
             if let Some(c_end) = entry[content_body_start..].find("</content>") {
                 let raw_content = &entry[content_body_start..content_body_start + c_end];
-                release_notes = decode_html_entities(raw_content);
+                raw_notes_html = decode_html_entities(raw_content);
             }
         }
     }
 
-    // 5. 解析 SHA-256
-    let sha256 = parse_sha256_from_body(&release_notes);
+    // 5. 解析 SHA-256（保留原始 HTML 以便表格/code 精确匹配）
+    let sha256 = parse_sha256_from_body(&raw_notes_html);
 
-    // 6. 解析资产
-    let assets = parse_assets_from_feed_content(&version, &release_notes, sha256.as_deref());
+    // 6. 解析资产（保留原始 HTML 以便表格/链接精确匹配）
+    let assets = parse_assets_from_feed_content(&version, &raw_notes_html, sha256.as_deref());
+
+    // 7. 展示用更新说明转换为干净纯文本，避免桌面端/移动端弹窗出现 <h1>/<p>/<strong> 等标签
+    let release_notes = html_to_plain_notes(&raw_notes_html);
 
     Some(UpdateInfo {
         version,
@@ -1596,6 +1646,23 @@ mod tests {
         assert!(info.assets[0]
             .url
             .contains("v0.8.10/Maobu.Fetch_0.8.10_x64-setup.exe"));
+        assert!(
+            !info.release_notes.contains("<p>") && !info.release_notes.contains("<code>"),
+            "release_notes 应清洗 HTML 标签: {}",
+            info.release_notes
+        );
+        assert!(info.release_notes.contains("更新说明"));
+    }
+
+    #[test]
+    fn html_to_plain_notes_formats_headings_paragraphs_and_lists() {
+        let html = "<h1>猫步下载器 v0.10.43 发布说明</h1><p>欢迎使用 <strong>v0.10.43</strong>！</p><ul><li>修复超长文件名</li><li>放宽超时</li></ul>";
+        let plain = html_to_plain_notes(html);
+        assert!(!plain.contains('<') && !plain.contains('>'));
+        assert_eq!(
+            plain,
+            "猫步下载器 v0.10.43 发布说明\n欢迎使用 v0.10.43！\n- 修复超长文件名\n- 放宽超时"
+        );
     }
 
     #[test]

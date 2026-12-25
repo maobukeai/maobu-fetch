@@ -84,6 +84,15 @@ eq(formatReleaseDate("2026-11-29T08:00:00Z"), "2026-11-29", "ISO date normalized
 eq(formatCheckedTime(0), "尚未检查", "zero timestamp formats as unchecked");
 assert(formatCheckedTime(1795920000).startsWith("2026-"), "unix seconds timestamp formatted");
 eq(formatReleaseNotesLines("line 1\r\n\r\n  line 2  \n").length, 2, "release notes splits non-empty lines");
+const htmlNotes = formatReleaseNotesLines("<h1>猫步下载器 v0.10.43</h1><p>欢迎使用 <strong>v0.10.43</strong>！</p><ul><li>修复超长文件名</li></ul>");
+eq(htmlNotes.length, 3, "HTML release notes splits into clean lines");
+eq(htmlNotes[0], "猫步下载器 v0.10.43", "HTML heading stripped");
+eq(htmlNotes[1], "欢迎使用 v0.10.43！", "HTML paragraph and strong stripped");
+eq(htmlNotes[2], "- 修复超长文件名", "HTML list item normalized");
+const mdNotes = formatReleaseNotesLines("## 更新\n---\n- **重点** 修复 `os error 36`\n| :--- | :--- |");
+eq(mdNotes.length, 2, "Markdown hr and table separator skipped");
+eq(mdNotes[0], "更新", "Markdown heading stripped");
+eq(mdNotes[1], "- 重点 修复 os error 36", "Markdown bold and code stripped");
 
 // 4. 15-platform category classification & filtering
 eq(FALLBACK_PLATFORMS.length, 15, "fallback matrix covers all 15 platforms");

@@ -23,6 +23,7 @@ import {
   SkipForward,
   Sliders,
   Subtitles,
+  Volume1,
   Volume2,
   VolumeX,
   X,
@@ -57,6 +58,7 @@ import { PlayerPlaylistDrawer } from "./PlayerPlaylistDrawer";
 import { PlayerSubtitlePopover } from "./PlayerSubtitlePopover";
 import { usePlayerChromeVisibility } from "./usePlayerChromeVisibility";
 import { usePopoverAutoClose } from "./usePopoverAutoClose";
+import { useTransientPresence } from "./useTransientPresence";
 import type { PlayerPopoverKey } from "./popover-auto-close";
 import {
   DOUBLE_CLICK_SEEK_SECONDS,
@@ -122,7 +124,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     text: string;
     progress?: number;
     boost?: boolean;
+    pulseKey: number;
   } | null>(null);
+  const overlayPulseRef = useRef(0);
+  const lastOverlayIconRef = useRef<string>("");
   const volumeRef = useRef<number>(volume);
   volumeRef.current = volume;
 
@@ -396,12 +401,24 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   const triggerOverlay = useCallback(
     (icon: string, text: string, options?: { progress?: number; boost?: boolean }) => {
-      setOverlayFeedback({ icon, text, ...options });
+      if (icon !== "volume" || lastOverlayIconRef.current !== icon) {
+        overlayPulseRef.current += 1;
+      }
+      lastOverlayIconRef.current = icon;
+      setOverlayFeedback({ icon, text, ...options, pulseKey: overlayPulseRef.current });
       if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
-      overlayTimerRef.current = setTimeout(() => setOverlayFeedback(null), 850);
+      overlayTimerRef.current = setTimeout(() => {
+        overlayTimerRef.current = null;
+        lastOverlayIconRef.current = "";
+        setOverlayFeedback(null);
+      }, 720);
     },
     []
   );
+
+  useEffect(() => () => {
+    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+  }, []);
 
   // 自动载入视频所在目录的所有视频构建播放列表
   const refreshFolderPlaylist = useCallback(async (targetPath: string, revision: number) => {
@@ -1040,7 +1057,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       e.stopPropagation();
       setIsMuted((prev) => {
         const next = !prev;
-        triggerOverlay("mute", next ? "已静音" : "已恢复音量");
+        triggerOverlay(next ? "mute" : "volume", next ? "已静音" : "已恢复音量");
         return next;
       });
       notifyActivity();
@@ -1316,7 +1333,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         case "M":
           e.preventDefault();
           setIsMuted((prev) => !prev);
-          triggerOverlay("mute", !isMuted ? "已静音" : "已恢复音量");
+          triggerOverlay(!isMuted ? "mute" : "volume", !isMuted ? "已静音" : "已恢复音量");
           break;
         case "f":
         case "F":
@@ -1499,6 +1516,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     shuffle: "随机播放",
   };
 
+  const holdSpeedPresence = useTransientPresence(holdSpeedRate, 160);
+  const overlayPresence = useTransientPresence(overlayFeedback, 180);
+  const activeHoldSpeed = holdSpeedPresence.shown;
+  const activeOverlay = overlayPresence.shown;
+
   return (
     <div
       ref={containerRef}
@@ -1656,37 +1678,51 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           </div>
         )}
 
-        {/* 长按倍速顶部呼吸胶囊 */}
-        {holdSpeedRate !== null && (
-          <div className="maobu-player-hold-speed-pill" role="status">
+        {/* 长按倍速顶部无框悬浮提示 */}
+        {activeHoldSpeed !== null && (
+          <div
+            className={`maobu-player-hold-speed-pill${holdSpeedPresence.leaving ? " is-leaving" : ""}`}
+            role="status"
+          >
             <FastForward className="maobu-player-hold-speed-icon" />
-            <span>{holdSpeedRate}x 倍速播放中 · 松手恢复</span>
+            <span>{activeHoldSpeed}x 倍速播放中 · 松手恢复</span>
           </div>
         )}
 
-        {/* 快捷键/手势操作中央 HUD 反馈 (极简通透 Apple 胶囊) */}
-        {overlayFeedback && (
-          <div className="maobu-player-hud">
+        {/* 快捷键/手势操作中央无框悬浮 HUD 反馈 */}
+        {activeOverlay && (
+          <div
+            className={`maobu-player-hud${activeOverlay.boost ? " is-boost" : ""}${activeOverlay.icon === "mute" || (activeOverlay.icon === "volume" && activeOverlay.progress === 0) ? " is-muted" : ""}${overlayPresence.leaving ? " is-leaving" : ""}`}
+            role="status"
+          >
             <div className="maobu-player-hud-row">
-              {overlayFeedback.icon === "play" && <Play className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
-              {overlayFeedback.icon === "pause" && <Pause className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
-              {overlayFeedback.icon === "prev" && <SkipBack className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "next" && <SkipForward className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "forward" && <FastForward className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "rewind" && <Rewind className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "volume" && <Volume2 className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "mute" && <VolumeX className="maobu-player-hud-icon" style={{ color: "#f87171" }} />}
-              {overlayFeedback.icon === "speed" && <Sliders className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "loop" && <Repeat className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "single" && <Repeat1 className="maobu-player-hud-icon" />}
-              {overlayFeedback.icon === "shuffle" && <Shuffle className="maobu-player-hud-icon" />}
-              <span>{overlayFeedback.text}</span>
+              <span key={activeOverlay.pulseKey} className="maobu-player-hud-icon-wrap">
+                {activeOverlay.icon === "play" && <Play className="maobu-player-hud-icon is-solid" />}
+                {activeOverlay.icon === "pause" && <Pause className="maobu-player-hud-icon is-solid" />}
+                {activeOverlay.icon === "prev" && <SkipBack className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "next" && <SkipForward className="maobu-player-hud-icon" />}
+                {(activeOverlay.icon === "forward" || activeOverlay.icon === "seek") && <FastForward className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "rewind" && <Rewind className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "volume" && (
+                  activeOverlay.progress === 0
+                    ? <VolumeX className="maobu-player-hud-icon" />
+                    : (activeOverlay.progress ?? 100) <= 50
+                      ? <Volume1 className="maobu-player-hud-icon" />
+                      : <Volume2 className="maobu-player-hud-icon" />
+                )}
+                {activeOverlay.icon === "mute" && <VolumeX className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "speed" && <Sliders className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "loop" && <Repeat className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "single" && <Repeat1 className="maobu-player-hud-icon" />}
+                {activeOverlay.icon === "shuffle" && <Shuffle className="maobu-player-hud-icon" />}
+              </span>
+              <span>{activeOverlay.text}</span>
             </div>
-            {typeof overlayFeedback.progress === "number" && (
+            {typeof activeOverlay.progress === "number" && (
               <div className="maobu-player-hud-meter">
                 <div
-                  className={`maobu-player-hud-meter-fill ${overlayFeedback.boost ? "is-boost" : ""}`}
-                  style={{ width: `${Math.max(0, Math.min(100, overlayFeedback.progress))}%` }}
+                  className={`maobu-player-hud-meter-fill ${activeOverlay.boost ? "is-boost" : ""}`}
+                  style={{ width: `${Math.max(0, Math.min(100, activeOverlay.progress))}%` }}
                 />
               </div>
             )}
@@ -1869,7 +1905,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                   e.preventDefault();
                   e.stopPropagation();
                   setIsMuted((prev) => !prev);
-                  triggerOverlay("mute", !isMuted ? "已静音" : "已恢复音量");
+                  triggerOverlay(!isMuted ? "mute" : "volume", !isMuted ? "已静音" : "已恢复音量");
                 }}
                 onWheel={(e) => {
                   e.stopPropagation();
@@ -1906,7 +1942,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                       className="maobu-player-volume-popover-mute-btn"
                       onClick={() => {
                         setIsMuted((prev) => !prev);
-                        triggerOverlay("mute", !isMuted ? "已静音" : "已恢复音量");
+                        triggerOverlay(!isMuted ? "mute" : "volume", !isMuted ? "已静音" : "已恢复音量");
                       }}
                       title={isMuted ? "恢复音量 (M)" : "静音 (M)"}
                     >
@@ -1971,7 +2007,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                         initAudioGain();
                         setIsMuted(false);
                         setVolume(0.5);
-                        triggerOverlay("volume", "音量 50%");
+                        triggerOverlay("volume", "音量 50%", { progress: 50 });
                       }}
                     >
                       50%
@@ -1983,7 +2019,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                         initAudioGain();
                         setIsMuted(false);
                         setVolume(1.0);
-                        triggerOverlay("volume", "音量 100%");
+                        triggerOverlay("volume", "音量 100%", { progress: 100 });
                       }}
                     >
                       100%
@@ -1995,7 +2031,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                         initAudioGain();
                         setIsMuted(false);
                         setVolume(2.0);
-                        triggerOverlay("volume", "音量 200% 增益");
+                        triggerOverlay("volume", "音量 200% 增益", { progress: 100, boost: true });
                       }}
                     >
                       200%

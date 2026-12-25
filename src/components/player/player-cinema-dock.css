@@ -556,7 +556,6 @@
   outline-offset: 2px;
 }
 
-.maobu-player-hud,
 .maobu-player-toast {
   background: rgba(16, 19, 26, 0.56);
   -webkit-backdrop-filter: blur(16px) saturate(165%);
@@ -564,75 +563,117 @@
   border-color: rgba(255, 255, 255, 0.16);
 }
 
+/* 中央 HUD 与长按倍速统一无方框悬浮（仅保留图标 + 清晰文字 + 极细音量条） */
 .maobu-player-hud {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+  box-shadow: none;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .maobu-player-hud-row {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .maobu-player-hud-meter {
-  width: 112px;
-  height: 4px;
+  width: 118px;
+  height: 3px;
   border-radius: 999px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.26);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.58);
 }
 
 .maobu-player-hud-meter-fill {
   height: 100%;
   border-radius: 999px;
   background: var(--player-accent-fg);
-  transition: width 90ms ease-out;
+  transition: width 75ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
 }
 
 .maobu-player-hud-meter-fill.is-boost {
-  background: #f59e0b;
+  background: #fbbf24;
 }
 
 .maobu-player-hold-speed-pill {
   position: absolute;
-  top: 54px;
+  top: 52px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 38;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(16, 19, 26, 0.6);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
-  backdrop-filter: blur(16px) saturate(165%);
-  border: 1px solid rgba(124, 192, 255, 0.42);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
-  color: #f8fafc;
-  font-size: 12.5px;
+  gap: 7px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+  color: #ffffff;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.88),
+    0 2px 10px rgba(0, 0, 0, 0.65),
+    0 0 20px rgba(0, 0, 0, 0.38);
   pointer-events: none;
-  animation: maobuHoldSpeedPulse 1.4s ease-in-out infinite;
+  white-space: nowrap;
+  will-change: transform, opacity;
+  animation: maobuHoldSpeedEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.maobu-player-hold-speed-pill.is-leaving {
+  animation: maobuHoldSpeedExit 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .maobu-player-hold-speed-icon {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: var(--player-accent-fg);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 2px 8px rgba(0, 0, 0, 0.52));
   flex-shrink: 0;
+  animation: maobuChevronGlide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-@keyframes maobuHoldSpeedPulse {
+@keyframes maobuHoldSpeedEnter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes maobuHoldSpeedExit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -5px) scale(0.95);
+  }
+}
+
+@keyframes maobuChevronGlide {
   0%, 100% {
+    transform: translateX(0);
     opacity: 0.96;
-    border-color: rgba(124, 192, 255, 0.42);
   }
   50% {
-    opacity: 0.78;
-    border-color: rgba(124, 192, 255, 0.72);
+    transform: translateX(3px);
+    opacity: 0.58;
   }
 }
 
@@ -825,8 +866,14 @@
   .maobu-player-playlist-drawer,
   .maobu-player-icon-btn,
   .maobu-player-hud,
+  .maobu-player-hud.is-leaving,
+  .maobu-player-hud-icon-wrap,
+  .maobu-player-hud-icon,
+  .maobu-player-hud-meter-fill,
   .maobu-player-toast,
   .maobu-player-hold-speed-pill,
+  .maobu-player-hold-speed-pill.is-leaving,
+  .maobu-player-hold-speed-icon,
   .maobu-player-popup-menu,
   .maobu-player-volume-popover,
   .maobu-player-sort-menu,

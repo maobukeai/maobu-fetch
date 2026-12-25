@@ -233,10 +233,21 @@ export function computeUpdatePercent(progress?: UpdateProgressEvent | null): num
 
 export function formatReleaseNotesLines(notes?: string | null): string[] {
   if (!notes) return [];
-  return notes
+  const normalized = notes
     .replace(/\r\n/g, "\n")
+    // 兼容历史/降级来源返回 HTML 发布说明（如 Atom Feed 未清洗时）
+    .replace(/<br\s*\/?>|<\/(?:p|div|h[1-6]|li|tr|ul|ol|table|blockquote|pre)>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<(?:p|div|h[1-6]|blockquote)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, "");
+  return normalized
     .split("\n")
-    .map(line => line.trim())
-    .filter(Boolean)
+    .map(line => line
+      .trim()
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .trim())
+    .filter(line => Boolean(line) && !/^-{3,}$/.test(line) && !/^\|[\s:|-]+\|$/.test(line))
     .slice(0, 80);
 }

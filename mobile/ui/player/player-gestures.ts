@@ -11,6 +11,7 @@ export interface StageGestureHud {
   label: string;
   deltaLabel?: string;
   hintLabel?: string;
+  direction?: "forward" | "backward";
   progress?: number;
   boost?: boolean;
   canceled?: boolean;
@@ -263,6 +264,7 @@ export function usePlayerStageGestures(params: PlayerStageGestureParams) {
           label: `${formatPlayerTime(target)} / ${formatPlayerTime(p.duration)}`,
           deltaLabel: canceled ? viewText("player.seekCanceled") : formatSeekDelta(target - g.baseTime),
           hintLabel: canceled ? undefined : viewText("player.seekCancelHint"),
+          direction: target < g.baseTime ? "backward" : "forward",
           canceled,
         });
       } else if (g.mode === "brightness") {

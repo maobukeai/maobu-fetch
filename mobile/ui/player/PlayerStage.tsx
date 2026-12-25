@@ -1,11 +1,12 @@
 import { useMediaText } from "../media-text";
-import { ExternalLink, FastForward, FileAudio, Sun, Volume2 } from "lucide-react";
+import { ExternalLink, FastForward, FileAudio, Rewind, Sun, Volume1, Volume2, VolumeX } from "lucide-react";
 import type { PreviewInfo } from "../bridge";
 import { isLocalVideo, type PlayerItem } from "./local-videos";
 import { bytes, previewKind } from "../model";
 import { isFlvFileName, type NativeFitMode } from "./native-player";
 import type { StageGestureHud } from "./player-gestures";
 import type { SubtitleStyleConfig } from "../../../src/types";
+import { useTransientPresence } from "../../../src/components/player/useTransientPresence";
 import { subtitleAppearanceStyle } from "./subtitle-appearance";
 
 export interface PlayerStageProps {
@@ -63,6 +64,20 @@ export function PlayerStage({
 }: PlayerStageProps) {
   const viewText = useMediaText();
   const nativeAudio = isNative && !isLocalVideo(current) && previewKind(current.file_name) === "audio";
+  const speedPresence = useTransientPresence(gestureHud?.mode === "speed" ? gestureHud : null, 160);
+  const hudPresence = useTransientPresence(gestureHud && gestureHud.mode !== "speed" ? gestureHud : null, 180);
+  const activeSpeed = speedPresence.shown;
+  const activeHud = hudPresence.shown;
+
+  function renderHudIcon(hud: StageGestureHud) {
+    if (hud.mode === "seek") {
+      return hud.direction === "backward" ? <Rewind size={20} /> : <FastForward size={20} />;
+    }
+    if (hud.mode === "brightness") return <Sun size={20} />;
+    if (hud.progress === 0) return <VolumeX size={20} />;
+    return (hud.progress ?? 100) <= 50 ? <Volume1 size={20} /> : <Volume2 size={20} />;
+  }
+
   return (
     <div
       ref={stageRef}
@@ -74,31 +89,33 @@ export function PlayerStage({
         <div className="mpDimmer" style={{ opacity: ((100 - brightness) / 100) * 0.72 }} />
       )}
       {toast && <div className={toastAboveDock ? "mpToast aboveDock" : "mpToast"} role="status">{toast}</div>}
-      {gestureHud?.mode === "speed" && (
-        <div className="mpHoldSpeedPill" role="status">
-          <FastForward size={14} />
-          <span>{gestureHud.label}</span>
+      {activeSpeed && (
+        <div className={`mpHoldSpeedPill${speedPresence.leaving ? " isLeaving" : ""}`} role="status">
+          <FastForward size={16} />
+          <span>{activeSpeed.label}</span>
         </div>
       )}
-      {gestureHud && gestureHud.mode !== "speed" && (
-        <div className={`mpGestureHud${gestureHud.canceled ? " isCanceled" : ""}`} role="status">
+      {activeHud && (
+        <div
+          className={`mpGestureHud${activeHud.canceled ? " isCanceled" : ""}${activeHud.boost ? " isBoost" : ""}${activeHud.mode === "volume" && activeHud.progress === 0 ? " isMuted" : ""}${hudPresence.leaving ? " isLeaving" : ""}`}
+          role="status"
+        >
           <div className="mpGestureHudRow">
-            {gestureHud.mode === "seek" ? <FastForward size={16} />
-              : gestureHud.mode === "brightness" ? <Sun size={16} /> : <Volume2 size={16} />}
-            <span>{gestureHud.label}</span>
-            {gestureHud.deltaLabel && (
-              <em className={`mpGestureDelta${gestureHud.canceled ? " isCanceled" : ""}`}>{gestureHud.deltaLabel}</em>
+            {renderHudIcon(activeHud)}
+            <span>{activeHud.label}</span>
+            {activeHud.deltaLabel && (
+              <em className={`mpGestureDelta${activeHud.canceled ? " isCanceled" : ""}`}>{activeHud.deltaLabel}</em>
             )}
           </div>
-          {typeof gestureHud.progress === "number" && (
+          {typeof activeHud.progress === "number" && (
             <div className="mpGestureMeter">
               <div
-                className={`mpGestureMeterFill${gestureHud.boost ? " isBoost" : ""}`}
-                style={{ width: `${Math.max(0, Math.min(100, gestureHud.progress))}%` }}
+                className={`mpGestureMeterFill${activeHud.boost ? " isBoost" : ""}`}
+                style={{ width: `${Math.max(0, Math.min(100, activeHud.progress))}%` }}
               />
             </div>
           )}
-          {gestureHud.hintLabel && <small className="mpGestureHint">{gestureHud.hintLabel}</small>}
+          {activeHud.hintLabel && <small className="mpGestureHint">{activeHud.hintLabel}</small>}
         </div>
       )}
       {loadError ? (
