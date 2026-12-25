@@ -21,6 +21,7 @@ pub const LENGTH: usize = 8 * 1024 * 1024 + 137;
 #[derive(Clone, Copy, Debug)]
 pub enum Mode {
     Good,
+    CappedRange(u64),
     SuggestedFilename,
     Ignore,
     WrongRange,
@@ -211,7 +212,13 @@ async fn respond(
     let (start, end, partial) = if ignore {
         (0, total - 1, false)
     } else if let Some((start, end)) = parsed {
-        (start, end.unwrap_or(total - 1).min(total - 1), true)
+        let mut requested_end = end.unwrap_or(total - 1).min(total - 1);
+        if !probe {
+            if let Mode::CappedRange(cap) = state.mode {
+                requested_end = requested_end.min(start.saturating_add(cap.saturating_sub(1)));
+            }
+        }
+        (start, requested_end, true)
     } else {
         (0, total - 1, false)
     };

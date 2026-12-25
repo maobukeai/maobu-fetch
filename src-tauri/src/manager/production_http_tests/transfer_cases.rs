@@ -42,6 +42,40 @@ pub(super) async fn integral_ranges(app: &AppHandle, connections: u8) {
     harness.manager.shutdown_bt().await.unwrap();
 }
 
+pub(super) async fn capped_ranges(app: &AppHandle) {
+    eprintln!("native manager: RFC 9110 capped 206 Range continuation");
+    let fixture = Fixture::new(Mode::CappedRange(512 * 1024)).await;
+    let harness = Harness::new(app, None).await;
+    let task = harness.task(&fixture, 4).await;
+    let row = harness.check_output(&task.id, &fixture.expected()).await;
+    assert_eq!(row.connection_count, 4);
+    let mut requests: Vec<_> = fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| !request.probe && request.status == 206)
+        .cloned()
+        .collect();
+    assert!(
+        requests.len() > 4,
+        "capped 206 server must require multiple sequential Range continuations per segment"
+    );
+    requests.sort_by_key(|request| request.start);
+    let mut next = 0;
+    for request in &requests {
+        assert_eq!(
+            request.start, next,
+            "capped 206 continuations must be contiguous with zero overlap or gap: {requests:?}"
+        );
+        assert!(request.end >= request.start);
+        next = request.end + 1;
+    }
+    assert_eq!(next, LENGTH as u64);
+    harness.manager.shutdown_bt().await.unwrap();
+}
+
 pub(super) async fn fallback_stream(app: &AppHandle, mode: Mode) {
     eprintln!("native manager: safe single stream {mode:?}");
     let fixture = Fixture::new(mode).await;

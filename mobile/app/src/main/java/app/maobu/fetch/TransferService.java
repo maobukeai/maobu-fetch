@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import java.util.Locale;
 
@@ -25,8 +26,10 @@ public final class TransferService extends Service {
     static final String ACTION_OPEN_TASK = "app.maobu.fetch.OPEN_TASK";
     static final String ACTION_SHARE_TASK = "app.maobu.fetch.SHARE_TASK";
     static final String EXTRA_TASK_ID = "task";
+    private static final long WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L;
     private static TransferService running;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private PowerManager.WakeLock wakeLock;
     private int lastCount = -1;
     private int lastPaused = -1;
     private long lastNotifyAt;
@@ -150,11 +153,29 @@ public final class TransferService extends Service {
         return builder.setContentText(body).build();
     }
 
+    private void syncWakeLock(boolean active) {
+        try {
+            if (active) {
+                if (wakeLock == null) {
+                    PowerManager pm = getSystemService(PowerManager.class);
+                    if (pm != null) {
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MaobuFetch:Transfer");
+                        wakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (wakeLock != null) wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
+            } else if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (RuntimeException ignored) { /* OEM power restrictions must not crash active transfers. */ }
+    }
+
     private void refresh(boolean force) {
         handler.removeCallbacks(idle);
         int count = TransferRuntime.active;
         int paused = TransferRuntime.resumablePaused;
         long now = SystemClock.elapsedRealtime();
+        syncWakeLock(count > 0);
         if (count == 0) {
             long delay = pauseGraceUntil > now && paused > 0 ? (pauseGraceUntil - now) : 5000L;
             handler.postDelayed(idle, delay);
@@ -185,12 +206,14 @@ public final class TransferService extends Service {
 
     @Override public void onTimeout(int startId, int type) {
         stopping = true;
+        syncWakeLock(false);
         TransferRuntime.pauseTransfers();
         stopSelf();
     }
 
     @Override public void onDestroy() {
         handler.removeCallbacks(idle);
+        syncWakeLock(false);
         running = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

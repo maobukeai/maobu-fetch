@@ -32,8 +32,16 @@ pub(super) async fn prepare(
         }
         let mut downloaded = prefix_bytes;
         if prefix_bytes < expected {
-            let layout =
-                select_window_layout(temp, index, start + prefix_bytes, end, prefix_bytes).await?;
+            let prefer_bounded = prefer_bounded_segment_windows(task, expected);
+            let layout = select_window_layout(
+                temp,
+                index,
+                start + prefix_bytes,
+                end,
+                prefix_bytes,
+                prefer_bounded,
+            )
+            .await?;
             for &(ordinal, window_start, window_end) in &layout {
                 let path = window_part_path(temp, index, window_start);
                 quarantine::ensure_usable(&path).await?;

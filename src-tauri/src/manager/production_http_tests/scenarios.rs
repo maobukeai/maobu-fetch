@@ -84,6 +84,7 @@ pub async fn run(app: AppHandle) {
     for connections in [1, 4, 8] {
         integral_ranges(&app, connections).await;
     }
+    capped_ranges(&app).await;
     for mode in [Mode::Ignore, Mode::Unknown] {
         fallback_stream(&app, mode).await;
     }

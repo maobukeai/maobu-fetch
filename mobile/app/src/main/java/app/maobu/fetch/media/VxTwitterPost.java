@@ -16,7 +16,7 @@ final class VxTwitterPost {
         if (!id.equals(body.optString("tweetID", ""))) {
             throw new IllegalArgumentException("VxTwitter 返回的帖子编号不匹配，请重试或打开 X 原帖");
         }
-        if (Boolean.TRUE.equals(body.opt("possibly_sensitive")) || body.optJSONObject("tombstone") != null) {
+        if (body.optJSONObject("tombstone") != null || Boolean.TRUE.equals(body.opt("isProtected"))) {
             throw new XMediaAccess.NeedsAccount();
         }
         XMediaAccess.requireNoDrm(body);

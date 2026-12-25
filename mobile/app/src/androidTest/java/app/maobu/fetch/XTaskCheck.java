@@ -18,6 +18,10 @@ import org.json.JSONObject;
 /** Downloads the explicitly selected public video through the production Android task builder and native manager. */
 public final class XTaskCheck {
     public static void verify(Activity activity,PlatformMedia.Result result,PlatformMedia.Format choice,Bundle output) throws Exception {
+        EngineSmokeRunner.check(
+                "https://video.twimg.com/".equals(
+                        NativeEngine.proxyLookupUri("https://video.twimg.com/v.mp4?tag=29&extra=a|b{c}[d]").toString()),
+                "代理查询 URI 未能容错清洗非法查询字符");
         TransferRuntime.init(activity);
         String filename="x-instrumentation-"+UUID.randomUUID()+".mp4";
         JSONObject request=PlatformDownloads.buildTask(result,choice,NativeEngine.args("filename",filename),WebSettings.getDefaultUserAgent(activity));

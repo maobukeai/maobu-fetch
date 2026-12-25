@@ -103,10 +103,21 @@ final class FxEmbedChecks {
         check("VxTwitter".equals(vx.source) && vx.omitAccountHeaders && vx.formats.size()==2
                 && vx.formats.get(0).height==720 && vx.formats.get(1).url.endsWith("name=orig"),
                 "VxTwitter 兜底解析结果异常");
-        boolean rejectedSensitive=false;
-        try { VxTwitterPost.parse(new JSONObject(vxBody.toString()).put("possibly_sensitive",true),ID,PAGE); }
-        catch(XMediaAccess.NeedsAccount expected) { rejectedSensitive=true; }
-        check(rejectedSensitive,"VxTwitter 未拦截敏感内容进入官方会话");
+        PlatformMedia.Result vxSensitive=VxTwitterPost.parse(new JSONObject(vxBody.toString()).put("possibly_sensitive",true),ID,PAGE);
+        check("VxTwitter".equals(vxSensitive.source) && vxSensitive.formats.size()==2,
+                "VxTwitter 公开非 DRM 敏感媒体不应误弹年龄限制");
+        check(!TweetMedia.blocksPublicFallback(new JSONObject().put("possibly_sensitive",true)),
+                "possibly_sensitive 不应阻断 VxTwitter 公开兜底");
+        check(TweetMedia.blocksPublicFallback(new JSONObject().put("isProtected",true)),
+                "受保护账号必须阻断公开兜底");
+        boolean rejectedTombstone=false;
+        try { VxTwitterPost.parse(new JSONObject(vxBody.toString()).put("tombstone",new JSONObject()),ID,PAGE); }
+        catch(XMediaAccess.NeedsAccount expected) { rejectedTombstone=true; }
+        check(rejectedTombstone,"VxTwitter 未拦截 tombstone 帖子进入官方会话");
+        boolean rejectedProtected=false;
+        try { VxTwitterPost.parse(new JSONObject(vxBody.toString()).put("isProtected",true),ID,PAGE); }
+        catch(XMediaAccess.NeedsAccount expected) { rejectedProtected=true; }
+        check(rejectedProtected,"VxTwitter 未拦截受保护账号帖子");
     }
 
     static PlatformMedia.Result resolve(Instrumentation test,Activity activity,String page,XDirect.Connections network) throws Exception {

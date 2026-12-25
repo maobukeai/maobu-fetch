@@ -425,6 +425,38 @@ fn new_segments_reserve_one_tail_window_instead_of_many_small_requests() {
     assert_eq!(balanced_window_ranges(0, 8 * 1024 * 1024 - 1, 0).len(), 1);
 }
 
+#[tokio::test]
+async fn large_and_cdn_segments_prefer_bounded_windows_without_breaking_legacy_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("large.lumaget");
+    let seg_end = 84 * 1024 * 1024 - 1; // ~84 MiB (e.g. 671 MB / 8 conns)
+
+    let mut generic = test_task(dir.path(), "large.mp4", CollisionPolicy::Rename);
+    generic.url = "https://cdn.example.com/large.mp4".into();
+    assert!(prefer_bounded_segment_windows(&generic, seg_end + 1));
+    assert!(!prefer_bounded_segment_windows(&generic, 20 * 1024 * 1024));
+
+    let mut twitter = test_task(dir.path(), "clip.mp4", CollisionPolicy::Rename);
+    twitter.url = "https://video.twimg.com/amplify_video/1/vid/avc1/960x720/clip.mp4".into();
+    assert!(prefer_bounded_segment_windows(&twitter, 20 * 1024 * 1024));
+    assert!(!prefer_bounded_segment_windows(&twitter, 8 * 1024 * 1024));
+
+    // Fresh large segment uses bounded 8 MiB windows instead of two 42 MiB windows
+    let fresh = select_window_layout(&temp, 0, 0, seg_end, 0, true).await.unwrap();
+    assert!(fresh.len() > 2, "expected bounded windows, got {}", fresh.len());
+    assert_eq!(fresh[0], (0, 0, 8 * 1024 * 1024 - 1));
+    assert_eq!(fresh.last().unwrap().2, seg_end);
+
+    // Upgrade compatibility: an older paused task with >8 MiB already written in w0 keeps balanced layout
+    let w0 = window_part_path(&temp, 0, 0);
+    let legacy_file = fs::File::create(&w0).await.unwrap();
+    legacy_file.set_len(12 * 1024 * 1024).await.unwrap();
+    drop(legacy_file);
+    let resumed = select_window_layout(&temp, 0, 0, seg_end, 0, true).await.unwrap();
+    assert_eq!(resumed.len(), 2, "must preserve legacy balanced window for >8 MiB partial file");
+    assert!(resumed[0].2 - resumed[0].1 + 1 >= 12 * 1024 * 1024);
+}
+
 #[test]
 fn adaptive_connections_start_full_and_fallback_on_degradation() {
     let gate = AdaptiveConnectionGate::new(32);

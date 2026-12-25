@@ -242,9 +242,7 @@ pub(crate) fn parse_vxtwitter(json: &Value, post_id: &str) -> Result<MediaProbeR
     if json["tweetID"].as_str() != Some(post_id) {
         return Err("VxTwitter 返回的信息与所选帖子不一致，请核对原帖".into());
     }
-    if json["possibly_sensitive"].as_bool() == Some(true)
-        || json["tombstone"].is_object()
-    {
+    if json["tombstone"].is_object() || json["isProtected"].as_bool() == Some(true) {
         return Err("MEDIA_ACCESS_REQUIRED: X 没有公开此帖的媒体，请在 X 原帖确认访问权限".into());
     }
     formats::check_drm(json)?;

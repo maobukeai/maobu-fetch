@@ -94,10 +94,16 @@ public final class ProbeService extends Service {
         try {
             ProxySelector selector = ProxySelector.getDefault();
             if (selector == null) return "";
-            List<Proxy> selected = selector.select(URI.create(page));
+            java.net.URL parsed = new java.net.URL(page);
+            String hostName = parsed.getHost();
+            if (hostName == null || hostName.isEmpty()) return "";
+            URI lookup = new URI(parsed.getProtocol(), null, hostName, parsed.getPort(), "/", null, null);
+            List<Proxy> selected = selector.select(lookup);
             if (selected.isEmpty() || selected.get(0).type() == Proxy.Type.DIRECT) return "";
             Proxy first = selected.get(0);
+            if (!(first.address() instanceof InetSocketAddress)) return "";
             InetSocketAddress addr = (InetSocketAddress)first.address();
+            if (addr.getHostString() == null || addr.getHostString().isEmpty() || addr.getPort() <= 0) return "";
             return new URI(first.type() == Proxy.Type.SOCKS ? "socks5h" : "http", null, addr.getHostString(), addr.getPort(), null, null, null).toASCIIString();
         } catch (Exception e) { return ""; }
     }

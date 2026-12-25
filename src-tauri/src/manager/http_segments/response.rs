@@ -72,7 +72,7 @@ pub(super) async fn receive(
             step.responded = *next_start < session.total;
             return Ok(());
         }
-        validate_range(&response, *next_start, end, session.total, runtime.index)?;
+        let response_end = validate_range(&response, *next_start, end, session.total, runtime.index)?;
         step.responded = true;
         copy_body(
             response,
@@ -81,6 +81,7 @@ pub(super) async fn receive(
             runtime,
             file,
             next_start,
+            response_end,
             &active._permit,
             &mut step.bytes,
         )
@@ -103,14 +104,26 @@ async fn send(
     if let Some(value) = session.config.if_range.as_ref().filter(|_| resume) {
         request = request.header(IF_RANGE, value);
     }
-    http_redirect::send(
-        &session.config.client,
-        request,
-        &session.config.headers,
-        &session.config.url,
-        &session.worker_cancel,
+    let header_timeout = Duration::from_secs(
+        session.config.retry.connection_timeout_secs.clamp(1, 25),
+    );
+    tokio::time::timeout(
+        header_timeout,
+        http_redirect::send(
+            &session.config.client,
+            request,
+            &session.config.headers,
+            &session.config.url,
+            &session.worker_cancel,
+        ),
     )
     .await
+    .map_err(|_| {
+        format!(
+            "NETWORK: 分片等待响应头超时（{} 秒未收到响应），自动重连",
+            header_timeout.as_secs()
+        )
+    })?
 }
 
 fn validate_resource(session: &Session, response: &reqwest::Response) -> Result<(), String> {
@@ -136,7 +149,7 @@ fn validate_range(
     end: u64,
     total: u64,
     index: u8,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let status = response.status();
     if matches!(
         status.as_u16(),
@@ -169,12 +182,18 @@ fn validate_range(
             index + 1
         ));
     }
-    match parse_content_range(response) {
+    // 遵循 RFC 9110：允许 CDN 对单次大 Range 响应返回较小但起始偏移精确匹配的合法子范围
+    // (actual_start == start && actual_end <= end)，后续步进循环将带 If-Range 从 actual_end + 1 无缝续接；
+    // 仍严格拒绝错起始偏移、越界结束偏移与总长度不符。
+    let actual_end = match parse_content_range(response) {
         Some((actual_start, actual_end, actual_total))
             if actual_start == start
                 && actual_end >= actual_start
-                && actual_end == end
-                && (actual_total == total || total == 0) => {}
+                && actual_end <= end
+                && (actual_total == total || total == 0) =>
+        {
+            actual_end
+        }
         _ => {
             return Err(format!(
                 "{INVALID_RANGE_PREFIX}服务器返回了不匹配的 Content-Range"
@@ -183,13 +202,13 @@ fn validate_range(
     };
     if response
         .content_length()
-        .is_some_and(|bytes| bytes != end - start + 1)
+        .is_some_and(|bytes| bytes != actual_end - start + 1)
     {
         return Err(format!(
             "{INVALID_RANGE_PREFIX}Content-Length 与请求分片范围不一致"
         ));
     }
-    Ok(())
+    Ok(actual_end)
 }
 
 async fn copy_body(
@@ -199,10 +218,11 @@ async fn copy_body(
     runtime: &SegmentRuntime,
     file: &mut BufWriter<fs::File>,
     cursor: &mut u64,
+    response_end: u64,
     permit: &AdaptiveConnectionPermit,
     step_bytes: &mut u64,
 ) -> Result<(), String> {
-    let request_end = handle.current_end();
+    let request_end = handle.current_end().min(response_end);
     let request_start = *cursor;
     let mut stream = response.bytes_stream();
     let mut idle_seconds = 0u8;
@@ -236,17 +256,13 @@ async fn copy_body(
         if can_yield && session.adaptive.should_yield(permit) {
             return Err(ADAPTIVE_YIELD.into());
         }
-        if *cursor > handle.current_end() {
+        let limit_end = handle.current_end().min(response_end);
+        if *cursor > limit_end {
             return Err(format!(
                 "{INVALID_RANGE_PREFIX}分片响应含有范围结束后的额外数据"
             ));
         }
-        if chunk.len() as u64
-            > handle
-                .current_end()
-                .saturating_sub(*cursor)
-                .saturating_add(1)
-        {
+        if chunk.len() as u64 > limit_end.saturating_sub(*cursor).saturating_add(1) {
             return Err(format!(
                 "{INVALID_RANGE_PREFIX}分片响应数据超出请求范围，已停止写入"
             ));
@@ -357,11 +373,44 @@ mod tests {
             "200 OK ignoring Range must still be rejected as INVALID_RANGE: {err}"
         );
 
-        // Valid 206 Partial Content passes
+        // Valid 206 Partial Content passes and returns exact actual_end
         let ok_206 = fetch_raw_response(
             "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/1000\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
         )
         .await;
-        assert!(validate_range(&ok_206, 0, 99, 1000, 0).is_ok());
+        assert_eq!(validate_range(&ok_206, 0, 99, 1000, 0).unwrap(), 99);
+
+        // RFC 9110 capped 206 Partial Content (actual_end < requested_end with exact Content-Length) succeeds and returns actual_end
+        let capped_206 = fetch_raw_response(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-49/1000\r\nContent-Length: 50\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(validate_range(&capped_206, 0, 99, 1000, 0).unwrap(), 49);
+
+        // Capped 206 with mismatched Content-Length MUST fail as INVALID_RANGE
+        let bad_capped_len = fetch_raw_response(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-49/1000\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(validate_range(&bad_capped_len, 0, 99, 1000, 0)
+            .unwrap_err()
+            .starts_with(INVALID_RANGE_PREFIX));
+
+        // Over-range 206 (actual_end > requested_end) and shifted start MUST still fail as INVALID_RANGE
+        let over_range = fetch_raw_response(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-120/1000\r\nContent-Length: 121\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(validate_range(&over_range, 0, 99, 1000, 0)
+            .unwrap_err()
+            .starts_with(INVALID_RANGE_PREFIX));
+
+        let shifted_start = fetch_raw_response(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-99/1000\r\nContent-Length: 99\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(validate_range(&shifted_start, 0, 99, 1000, 0)
+            .unwrap_err()
+            .starts_with(INVALID_RANGE_PREFIX));
     }
 }

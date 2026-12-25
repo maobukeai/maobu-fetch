@@ -85,9 +85,14 @@ final class TweetMedia {
     }
 
     static boolean requiresAccount(JSONObject tweet) {
+        return tweet.optBoolean("possibly_sensitive") || blocksPublicFallback(tweet);
+    }
+
+    /** True only when the official post is protected, deleted, withheld, or unavailable (not merely sensitive). */
+    static boolean blocksPublicFallback(JSONObject tweet) {
         JSONArray regions=tweet.optJSONArray("withheld_in_countries");
         JSONObject user=tweet.optJSONObject("user");
-        return tweet.optBoolean("possibly_sensitive") || tweet.optBoolean("isProtected")
+        return tweet.optBoolean("isProtected")
                 || user!=null && user.optBoolean("protected")
                 || !tweet.isNull("tombstone") || regions!=null && regions.length()>0
                 || tweet.optString("__typename").matches("(?i).*Tombstone.*|.*Unavailable.*");

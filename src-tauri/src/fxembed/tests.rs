@@ -82,7 +82,16 @@ fn vxtwitter_fallback_parses_own_media_and_enforces_security_boundaries() {
 
     let mut sensitive = body.clone();
     sensitive["possibly_sensitive"] = json!(true);
-    assert!(parse_vxtwitter(&sensitive, POST).unwrap_err().starts_with("MEDIA_ACCESS_REQUIRED:"));
+    let sensitive_parsed = parse_vxtwitter(&sensitive, POST).unwrap();
+    assert_eq!(sensitive_parsed.formats.len(), 2);
+
+    let mut tombstone = body.clone();
+    tombstone["tombstone"] = json!({"text": "Unavailable"});
+    assert!(parse_vxtwitter(&tombstone, POST).unwrap_err().starts_with("MEDIA_ACCESS_REQUIRED:"));
+
+    let mut protected = body.clone();
+    protected["isProtected"] = json!(true);
+    assert!(parse_vxtwitter(&protected, POST).unwrap_err().starts_with("MEDIA_ACCESS_REQUIRED:"));
 
     let mut drm = body;
     drm["media_extended"][0]["has_drm"] = json!(true);

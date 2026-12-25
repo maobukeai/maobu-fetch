@@ -2917,15 +2917,30 @@ impl DownloadManager {
             header_string(&probe, CONTENT_TYPE).map(|value| truncate_text(value, 256));
         task.accepts_ranges = Some(supports_range);
 
-        let client = if task.proxy_override.is_none()
+        let landed_on_http1_cdn = (media_source::is_twitter_cdn(&probe_resolved_url)
+            || media_source::is_douyin_cdn(&probe_resolved_url))
+            && !media_source::is_twitter_cdn(&task.url)
+            && !media_source::is_douyin_cdn(&task.url)
+            && !task
+                .final_url
+                .as_deref()
+                .is_some_and(|u| media_source::is_twitter_cdn(u) || media_source::is_douyin_cdn(u));
+        let client = if (task.proxy_override.is_none()
             && crate::proxy::is_private_or_tailscale_url(&probe_url)
-            && !is_private
+            && !is_private)
+            || landed_on_http1_cdn
         {
             let settings = self.settings().await;
-            tracing::info!(task_id = %task.id, "探针重定向至局域网/Tailscale 目标，自动切换为直连客户端");
+            let mut client_task = task.clone();
+            if landed_on_http1_cdn {
+                tracing::info!(task_id = %task.id, "探针重定向至推特/抖音 CDN，自动切换为独立 HTTP/1.1 客户端");
+                client_task.final_url = Some(probe_resolved_url.clone());
+            } else {
+                tracing::info!(task_id = %task.id, "探针重定向至局域网/Tailscale 目标，自动切换为直连客户端");
+            }
             build_task_client_with_redirect_policy(
                 &settings,
-                &task,
+                &client_task,
                 reqwest::redirect::Policy::none(),
             )?
         } else {
@@ -4630,6 +4645,50 @@ impl Drop for AdaptiveConnectionPermit {
 
 const RANGE_WINDOW_BASE_BYTES: u64 = 8 * 1024 * 1024;
 const RANGE_WINDOW_STEP_BYTES: u64 = 256 * 1024;
+const BOUNDED_WINDOW_SEGMENT_THRESHOLD: u64 = 32 * 1024 * 1024;
+const CDN_BOUNDED_WINDOW_SEGMENT_THRESHOLD: u64 = 16 * 1024 * 1024;
+
+fn prefer_bounded_segment_windows(task: &DownloadTask, segment_len: u64) -> bool {
+    let is_media_cdn = media_source::is_twitter_cdn(&task.url)
+        || task
+            .final_url
+            .as_deref()
+            .is_some_and(media_source::is_twitter_cdn)
+        || media_source::is_douyin_cdn(&task.url)
+        || task
+            .final_url
+            .as_deref()
+            .is_some_and(media_source::is_douyin_cdn);
+    if is_media_cdn {
+        segment_len > CDN_BOUNDED_WINDOW_SEGMENT_THRESHOLD
+    } else {
+        segment_len > BOUNDED_WINDOW_SEGMENT_THRESHOLD
+    }
+}
+
+async fn existing_windows_fit_layout(
+    temp: &Path,
+    segment_index: u8,
+    existing: &[u64],
+    layout: &[(u32, u64, u64)],
+) -> Result<bool, String> {
+    for &window_start in existing {
+        let Some(&(_, w_start, w_end)) = layout.iter().find(|(_, s, _)| *s == window_start) else {
+            return Ok(false);
+        };
+        let path = window_part_path(temp, segment_index, window_start);
+        let len = match fs::symlink_metadata(&path).await {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => meta.len(),
+            Ok(_) => return Ok(false),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(err) => return Err(format!("无法读取已有续接窗口属性：{err}")),
+        };
+        if len > w_end - w_start + 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 fn layout_from_existing_starts(
     start: u64,
@@ -4665,23 +4724,37 @@ async fn select_window_layout(
     start: u64,
     end: u64,
     legacy_prefix_bytes: u64,
+    prefer_bounded: bool,
 ) -> Result<Vec<(u32, u64, u64)>, String> {
     if legacy_prefix_bytes > 0 {
         return Ok(segment_window_ranges(start, end, segment_index));
     }
     let balanced = balanced_window_ranges(start, end, segment_index);
+    let bounded = segment_window_ranges(start, end, segment_index);
     let existing = existing_window_starts(temp, segment_index).await?;
+    if existing.is_empty() {
+        return Ok(if prefer_bounded { bounded } else { balanced });
+    }
+    if prefer_bounded
+        && existing_windows_fit_layout(temp, segment_index, &existing, &bounded).await?
+    {
+        return Ok(bounded);
+    }
     Ok(
-        if existing.is_empty()
-            || existing
-                .iter()
-                .all(|value| balanced.iter().any(|(_, start, _)| start == value))
+        if existing
+            .iter()
+            .all(|value| balanced.iter().any(|(_, start, _)| start == value))
         {
             balanced
+        } else if existing
+            .iter()
+            .all(|value| bounded.iter().any(|(_, start, _)| start == value))
+        {
+            bounded
         } else if let Some(layout) = layout_from_existing_starts(start, end, &existing) {
             layout
         } else {
-            segment_window_ranges(start, end, segment_index)
+            bounded
         },
     )
 }
@@ -5072,7 +5145,7 @@ fn client_builder(
         .pool_max_idle_per_host(if s.low_memory_mode { 1 } else { 32 })
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
-        .http2_adaptive_window(true);
+        .http2_adaptive_window(!cfg!(target_os = "android"));
     if s.proxy_mode == "manual" && !s.proxy_url.is_empty() {
         let normalized = crate::proxy::normalize_proxy_scheme(&s.proxy_url);
         let mut proxy = reqwest::Proxy::all(&normalized).map_err(|e| e.to_string())?;
@@ -5165,13 +5238,9 @@ fn task_client_builder(
         })
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
-        .http2_adaptive_window(true);
-    #[cfg(target_os = "android")]
-    if crate::track_pair::bilibili_task(task) {
-        // Some CDN/proxy combinations fail HTTP/2 flow control as the receive window grows.
-        // Keep normal ALPN negotiation, with a fixed receive window for these tracks.
-        builder = builder.http2_adaptive_window(false);
-    }
+        // Android 代理与 VPN 环境下 HTTP/2 自适应接收窗口增长易引发流控假死；
+        // 统一使用固定窗口（保留正常 HTTP/2 ALPN 协商），杜绝大文件卡死在 0 B/s。
+        .http2_adaptive_window(!cfg!(target_os = "android"));
     if media_source::is_twitter_cdn(&task.url)
         || task
             .final_url

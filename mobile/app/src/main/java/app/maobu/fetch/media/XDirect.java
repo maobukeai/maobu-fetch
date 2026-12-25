@@ -130,7 +130,7 @@ public final class XDirect implements PlatformMedia.Cancel {
     }
 
     private PlatformMedia.Result readVxTwitter(URI official) throws IOException,org.json.JSONException {
-        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status, 1, 4500, 6000);
+        String json = readPublicJson(vxEndpoint(official), "MaobuFetch/Android", VxTwitterPost::status, 2, 4500, 6000);
         return VxTwitterPost.parse(new JSONObject(json), id(official), official.toString());
     }
 
@@ -185,7 +185,7 @@ public final class XDirect implements PlatformMedia.Cancel {
         boolean officialRequiresAccount = false;
         try {
             JSONObject tweet=new JSONObject(publicJson(statusId));
-            if(TweetMedia.requiresAccount(tweet)) officialRequiresAccount = true;
+            if(TweetMedia.blocksPublicFallback(tweet)) officialRequiresAccount = true;
             PlatformMedia.Result result=TweetMedia.publicPost(tweet,statusId,target.toString());
             if(!result.formats.isEmpty()) { main.post(()->success(result.asAnonymous()));return; }
         } catch(XMediaAccess.Drm drm) {

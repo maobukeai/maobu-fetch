@@ -22,13 +22,24 @@ final class NativeEngine {
         return cookie == null ? "" : cookie;
     }
     private static String muxHlsTracks(String value) { return HlsTrackMuxer.combine(value); }
+    static java.net.URI proxyLookupUri(String raw) throws Exception {
+        java.net.URL parsed = new java.net.URL(raw);
+        String scheme = parsed.getProtocol();
+        String host = parsed.getHost();
+        if (scheme == null || host == null || host.isEmpty()) {
+            throw new java.net.URISyntaxException(raw, "missing host");
+        }
+        return new java.net.URI(scheme, null, host, parsed.getPort(), "/", null, null);
+    }
+
     private static String proxyFor(String url) throws Exception {
         java.net.ProxySelector selector = java.net.ProxySelector.getDefault();
         if (selector == null) return "";
-        for (java.net.Proxy proxy : selector.select(new java.net.URI(url))) {
+        for (java.net.Proxy proxy : selector.select(proxyLookupUri(url))) {
             if (proxy.type() == java.net.Proxy.Type.DIRECT) return "";
             if (!(proxy.address() instanceof java.net.InetSocketAddress)) continue;
             java.net.InetSocketAddress host = (java.net.InetSocketAddress)proxy.address();
+            if (host.getHostString() == null || host.getHostString().isEmpty() || host.getPort() <= 0) continue;
             String scheme = proxy.type() == java.net.Proxy.Type.SOCKS ? "socks5h" : "http";
             return new java.net.URI(scheme, null, host.getHostString(), host.getPort(), null, null, null).toString();
         }
