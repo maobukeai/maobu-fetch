@@ -41,7 +41,7 @@
   "about.platforms": "平台支持与兼容矩阵",
   "about.platformCount": "{count} 项",
   "about.platformCategory": "平台分类",
-  "about.platformAll": "全部 {count} 平台",
+  "about.platformAll": "全部（{count}）",
   "about.platformMedia": "视频社交",
   "about.platformDrive": "网盘直链",
   "about.platformHint": "下载完成会自动记录对应平台为已验证，也可按需点击单平台验证，绝不后台联网扫描。",

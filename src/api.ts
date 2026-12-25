@@ -562,6 +562,9 @@ export const api = {
   /** 使用系统默认程序直接打开物理文件。 */
   openPathDirect: (path: string) =>
     isDesktop() ? call<void>("open_path_direct", { path }) : Promise.resolve(),
+  /** 在系统文件管理器中定位并选中指定文件。 */
+  revealPathInFolder: (path: string) =>
+    isDesktop() ? call<void>("reveal_path_in_folder", { path }) : Promise.resolve(),
   /** 保存视频截图到本地默认下载/视频所在目录。 */
   playerSaveScreenshot: (dataBase64: string, videoTitle?: string, currentTimeSec?: number, videoFilePath?: string) =>
     isDesktop()

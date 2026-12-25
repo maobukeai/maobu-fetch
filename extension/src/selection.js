@@ -218,9 +218,16 @@ function init() {
   if (!listEl || !sendBtn) return;
 
   const { links, tabId: sourceTabId, pageUrl: sourcePageUrl } = parseSelectionPayload(location.hash);
-  // Esc 关闭
+  // Esc 关闭（发送中屏蔽误关）
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") window.close();
+    if (event.key === "Escape") {
+      if (sending) {
+        event.preventDefault();
+        statusEl.textContent = "正在发送中，请等待当前批次完成…";
+        return;
+      }
+      window.close();
+    }
   });
   if (!links.length) {
     statusEl.textContent = "没有可发送的资源或链接，本窗口可以关闭。";
@@ -466,12 +473,20 @@ function init() {
       item.row.classList.remove("pending");
     }
     statusEl.textContent = failed
-      ? `已添加 ${added} 个任务，${failed} 个失败（悬停查看原因）`
-      : `已添加 ${added} 个任务，窗口即将关闭…`;
-    if (!failed) setTimeout(() => window.close(), 1200);
-    else {
-      sending = false;
-      updateSendState();
+      ? `已添加 ${added} 个任务，${failed} 个失败（详见失败项）`
+      : `已添加 ${added} 个任务，本窗口将保留以便核对`;
+    sending = false;
+    updateSendState();
+    if (failed) {
+      for (const item of items) {
+        if (item.row.classList.contains("fail") && !item.row.querySelector(".sel-err")) {
+          const err = document.createElement("small");
+          err.className = "sel-err";
+          err.style.cssText = "display:block;color:#ef4444;font-size:11px;margin-top:2px;";
+          err.textContent = item.row.title || "发送失败";
+          item.row.appendChild(err);
+        }
+      }
     }
   };
 }

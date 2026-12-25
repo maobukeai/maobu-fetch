@@ -260,6 +260,8 @@ export function NewTaskDialog({
 
   const [urlHistory, setUrlHistory] = useState<UrlHistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyActiveIdx, setHistoryActiveIdx] = useState(-1);
+  const historyBlurTimerRef = useRef<number | null>(null);
   const reloadHistory = () => {
     void api
       .urlHistoryList()
@@ -1823,12 +1825,20 @@ ${String(cause)}`);
     await performSubmit(next);
   };
 
+  useEffect(() => {
+    return () => {
+      if (historyBlurTimerRef.current !== null) {
+        window.clearTimeout(historyBlurTimerRef.current);
+      }
+    };
+  }, []);
+
   return (
     <Modal
       title="新建下载任务"
       onClose={onClose}
       dialogClassName="new-task-dialog"
-      escapeClosable={urls.trim() === ""}
+      escapeClosable={urls.trim() === "" && !historyOpen}
     >
       <div className="new-task-form">
         <div className="new-task-scrollable">
@@ -1939,9 +1949,50 @@ ${String(cause)}`);
                     <textarea
                       autoFocus
                       value={urls}
-                      onFocus={() => setHistoryOpen(true)}
+                      onFocus={() => {
+                        if (historyBlurTimerRef.current !== null) {
+                          window.clearTimeout(historyBlurTimerRef.current);
+                          historyBlurTimerRef.current = null;
+                        }
+                        setHistoryOpen(true);
+                      }}
                       onBlur={() => {
-                        window.setTimeout(() => setHistoryOpen(false), 180);
+                        if (historyBlurTimerRef.current !== null) {
+                          window.clearTimeout(historyBlurTimerRef.current);
+                        }
+                        historyBlurTimerRef.current = window.setTimeout(() => {
+                          historyBlurTimerRef.current = null;
+                          setHistoryOpen(false);
+                          setHistoryActiveIdx(-1);
+                        }, 180);
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          if (!busy && !telegramCapture && urls.trim()) {
+                            void submit();
+                          }
+                          return;
+                        }
+                        if (historyOpen && urlHistory.length > 0) {
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setHistoryOpen(false);
+                            setHistoryActiveIdx(-1);
+                          } else if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setHistoryActiveIdx((idx) => (idx + 1) % urlHistory.length);
+                          } else if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setHistoryActiveIdx((idx) => (idx <= 0 ? urlHistory.length - 1 : idx - 1));
+                          } else if (e.key === "Enter" && historyActiveIdx >= 0 && urlHistory[historyActiveIdx]) {
+                            e.preventDefault();
+                            updateSource(urlHistory[historyActiveIdx].url);
+                            setHistoryOpen(false);
+                            setHistoryActiveIdx(-1);
+                          }
+                        }
                       }}
                       disabled={busy || !!telegramCapture}
                       onChange={e => updateSource(e.target.value)}
@@ -2328,16 +2379,17 @@ ${String(cause)}`);
                     </button>
                   </div>
                   <ul className="url-history-list">
-                    {urlHistory.map((entry) => (
+                    {urlHistory.map((entry, idx) => (
                       <li key={entry.url}>
                         <button
                           type="button"
-                          className="url-history-item"
+                          className={`url-history-item${idx === historyActiveIdx ? " active" : ""}`}
                           disabled={busy}
                           onMouseDown={(e) => {
                             e.preventDefault();
                             updateSource(entry.url);
                             setHistoryOpen(false);
+                            setHistoryActiveIdx(-1);
                           }}
                           title={entry.url}
                         >

@@ -257,17 +257,17 @@ export function TaskRow({
       </span>
     </button>
     {!selecting && <div className="rowActions">
-      {canFinishLive && <button className="icon rowAction isPrimaryAct liveStop" aria-label={text("task.finishRecording")}
+      {canFinishLive && <button className="icon rowAction isPrimaryAct liveStop" aria-label={text("task.finishRecording")} title={text("task.finishRecording")}
         onClick={() => action("finish")}><CircleStop /></button>}
       {readyMedia && mediaKind
-        ? <button className="icon rowAction isPrimaryAct mediaQuick" aria-label={mediaActionLabel}
+        ? <button className="icon rowAction isPrimaryAct mediaQuick" aria-label={mediaActionLabel} title={mediaActionLabel}
             onClick={() => onOpenMedia(readyMedia, mediaKind)}><MediaActionIcon /></button>
         : <button className={"icon rowAction isPrimaryAct" + (isRetryAction ? " isRetry" : "")} disabled={t.status === "verifying"}
-            aria-label={control ? taskControlLabel(t, control.action, text) : text(done ? "task.viewDownloaded" : "task.verifyingFile")}
+            aria-label={control ? taskControlLabel(t, control.action, text) : text(done ? "task.viewDownloaded" : "task.verifyingFile")} title={control ? taskControlLabel(t, control.action, text) : text(done ? "task.viewDownloaded" : "task.verifyingFile")}
             onClick={() => control ? action(control.action) : open()}>
             {done ? <FileDown /> : control?.action === "pause" || !control ? <Pause /> : control.action === "resume" ? <Play /> : <RotateCw />}
           </button>}
-      {onMenu && <button className={"icon rowAction isMoreAct" + (menuOpen ? " isMenuActive" : "")} data-task-menu-id={t.id} aria-haspopup="menu" aria-expanded={menuOpen} aria-label={text("task.moreActions", { name: title })} onClick={onMenu}><MoreVertical /></button>}
+      {onMenu && <button className={"icon rowAction isMoreAct" + (menuOpen ? " isMenuActive" : "")} data-task-menu-id={t.id} aria-haspopup="menu" aria-expanded={menuOpen} aria-label={text("task.moreActions", { name: title })} title={text("task.moreActions", { name: title })} onClick={onMenu}><MoreVertical /></button>}
     </div>}
   </article>;
 }

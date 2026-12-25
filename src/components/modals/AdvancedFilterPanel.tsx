@@ -183,10 +183,24 @@ export function AdvancedFilterPanel({
           {showSaveInput ? (
             <div className="af-save-inline">
               <input
+                autoFocus
                 type="text"
                 placeholder={t("advancedFilter.quickViewName")}
                 value={saveName}
                 onChange={(e) => setSaveName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && saveName.trim() && !isEmpty) {
+                    e.preventDefault();
+                    onSaveQuickView(saveName.trim());
+                    setSaveName("");
+                    setShowSaveInput(false);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setShowSaveInput(false);
+                    setSaveName("");
+                  }
+                }}
                 maxLength={20}
                 aria-label={t("advancedFilter.quickViewName")}
               />

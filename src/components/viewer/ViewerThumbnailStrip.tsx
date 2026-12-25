@@ -42,6 +42,11 @@ export function ViewerThumbnailStrip({
       role="listbox"
       aria-label="缩略图列表"
       onClick={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.currentTarget.scrollLeft += e.deltaY;
+        }
+      }}
       onMouseEnter={onPointerEnter}
       onMouseLeave={onPointerLeave}
     >

@@ -124,6 +124,13 @@ export function Sheet({
     }
   }
 
+  function onHandleCancel() {
+    if (dragStartY.current === null) return;
+    dragStartY.current = null;
+    setDragging(false);
+    setDragY(0);
+  }
+
   const state = closing ? "closing" : entered ? "open" : "entering";
   const dragRatio = !isDialog && dragging && dragY > 0 ? Math.min(1, dragY / 240) : 0;
   const veilStyle = dragRatio > 0 ? ({ "--mb-drag-ratio": dragRatio.toFixed(3) } as CSSProperties) : undefined;
@@ -145,16 +152,26 @@ export function Sheet({
         ref={content}
         tabIndex={-1}
         onKeyDown={e => {
-          if (e.key === "Escape") { requestClose(); return; }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            requestClose();
+            return;
+          }
           if (e.key !== "Tab") return;
           const nodes = Array.from(content.current!.querySelectorAll<HTMLElement>(
-            "button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,[tabindex='0']"
+            "button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex='0']"
           ));
           if (!nodes.length) return;
-          const end = e.shiftKey ? nodes[0] : nodes[nodes.length - 1];
-          if (document.activeElement === end) {
+          const first = nodes[0];
+          const last = nodes[nodes.length - 1];
+          const active = document.activeElement;
+          if (e.shiftKey && (active === first || active === content.current)) {
             e.preventDefault();
-            (e.shiftKey ? nodes[nodes.length - 1] : nodes[0])?.focus();
+            last?.focus();
+          } else if (!e.shiftKey && (active === last || !content.current!.contains(active))) {
+            e.preventDefault();
+            first?.focus();
           }
         }}
       >
@@ -163,7 +180,7 @@ export function Sheet({
           onPointerDown={isDialog ? undefined : onHandleDown}
           onPointerMove={isDialog ? undefined : onHandleMove}
           onPointerUp={isDialog ? undefined : onHandleUp}
-          onPointerCancel={isDialog ? undefined : onHandleUp}
+          onPointerCancel={isDialog ? undefined : onHandleCancel}
         >
           {!isDialog && <span className="sheetGrabber" aria-hidden="true" />}
           <header className="sheetHead">

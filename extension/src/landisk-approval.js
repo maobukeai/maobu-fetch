@@ -51,7 +51,7 @@ export function createLanDiskApproval({ chrome, timeoutMs = 45_000, randomId = (
       }
       if (message.type === "landisk-approval-details") return { ok: true, result: {
         fileName: entry.request.fileName, fileCount: entry.request.fileCount, origin: entry.request.origin,
-        files: entry.request.files.slice(0, 5),
+        files: entry.request.files.slice(0, 5), timeoutMs,
       } };
       if (message.type !== "landisk-approval-choice") return { ok: false, error: "无效确认操作" };
       finish(message.id, message.accepted === true);

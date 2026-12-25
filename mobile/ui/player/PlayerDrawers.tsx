@@ -200,8 +200,19 @@ export function PlayerDrawers({
     if (!drawer) return;
     updatePlacement();
     window.addEventListener("resize", updatePlacement);
-    return () => window.removeEventListener("resize", updatePlacement);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updatePlacement);
+    return () => {
+      window.removeEventListener("resize", updatePlacement);
+      vv?.removeEventListener("resize", updatePlacement);
+    };
   }, [drawer, updatePlacement, playlist.length, subtitleTab, queueFilterOpen]);
+
+  useLayoutEffect(() => {
+    if (drawer !== "playlist") return;
+    const active = overlayRef?.current?.querySelector<HTMLElement>(".mpQueueItem.active");
+    active?.scrollIntoView({ block: "nearest" });
+  }, [drawer, currentKey, overlayRef]);
 
   if (!drawer) return null;
 

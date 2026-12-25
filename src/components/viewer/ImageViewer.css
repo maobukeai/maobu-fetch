@@ -19,6 +19,31 @@
   z-index: 99999;
 }
 
+.maobu-viewer-root.hide-cursor,
+.maobu-viewer-root.hide-cursor .maobu-viewer-stage,
+.maobu-viewer-root.hide-cursor .maobu-viewer-image {
+  cursor: none !important;
+}
+
+.maobu-viewer-slideshow-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(59, 130, 246, 0.36);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.maobu-viewer-slideshow-badge:hover {
+  background: rgba(59, 130, 246, 0.3);
+}
+
 /* 画布背景模式：深色（默认） / 透明棋盘格 / 浅灰校准底 */
 .maobu-viewer-root.backdrop-dark .maobu-viewer-stage {
   background-color: #0d0f13;
@@ -336,6 +361,11 @@
 
 .maobu-viewer-nav-btn.right {
   right: 10px;
+  transition: opacity 0.18s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease, right 0.18s ease;
+}
+
+.maobu-viewer-nav-btn.right.with-info {
+  right: 290px;
 }
 
 .maobu-viewer-stage:hover .maobu-viewer-nav-btn {
@@ -547,6 +577,11 @@
 .maobu-viewer-info-close {
   width: 22px;
   height: 22px;
+}
+
+.maobu-viewer-info-val {
+  user-select: text;
+  cursor: text;
 }
 
 .maobu-viewer-info-list {

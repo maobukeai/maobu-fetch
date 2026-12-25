@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useFileWindow } from "../useFileWindow";
 import { usePlayerSubtitles } from "./usePlayerSubtitles";
 import { isHttpDownloadPreviewSource } from "./http-download-preview";
@@ -51,8 +52,18 @@ import {
 } from "./skip/SkipIntroOutroManager";
 import { SkipIntroOutroPanel } from "./skip/SkipIntroOutroPanel";
 import { SkipNoticeToast } from "./skip/SkipNoticeToast";
+import { PlayerPeekProgressBar } from "./PlayerPeekProgressBar";
 import { PlayerPlaylistDrawer } from "./PlayerPlaylistDrawer";
 import { PlayerSubtitlePopover } from "./PlayerSubtitlePopover";
+import { usePlayerChromeVisibility } from "./usePlayerChromeVisibility";
+import { usePopoverAutoClose } from "./usePopoverAutoClose";
+import type { PlayerPopoverKey } from "./popover-auto-close";
+import {
+  DOUBLE_CLICK_SEEK_SECONDS,
+  classifyDoubleClickZone,
+  snapVolumeDetent,
+} from "./player-gestures";
+import { useDesktopPlayerGestures } from "./useDesktopPlayerGestures";
 import {
   PLAYBACK_RATES,
   computeSeekHover,
@@ -95,11 +106,25 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState<boolean>(false);
+  const prevAlwaysOnTopRef = useRef<boolean>(false);
+  const lastSavedResumeRef = useRef<{ path: string; at: number }>({ path: "", at: 0 });
+  const scrubRafRef = useRef<number | null>(null);
+  const pendingScrubTimeRef = useRef<number | null>(null);
+  const [undoPlaylist, setUndoPlaylist] = useState<PlaylistItem[] | null>(null);
+  const undoPlaylistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blobUrlsRef = useRef<string[]>([]);
   const [isMiniMode, setIsMiniMode] = useState<boolean>(false);
-  const [showControls, setShowControls] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string>("");
-  const [overlayFeedback, setOverlayFeedback] = useState<{ icon: string; text: string } | null>(null);
+  const [overlayFeedback, setOverlayFeedback] = useState<{
+    icon: string;
+    text: string;
+    progress?: number;
+    boost?: boolean;
+  } | null>(null);
+  const volumeRef = useRef<number>(volume);
+  volumeRef.current = volume;
 
   // 播放列表与模式
   const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
@@ -149,9 +174,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement | null>(null);
-  const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const overlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -163,6 +188,67 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   // 跳过片头片尾与剧集识别状态
   const [showSkipMenu, setShowSkipMenu] = useState<boolean>(false);
+  const isAnyMenuOpen =
+    showSpeedMenu ||
+    showSubtitleMenu ||
+    showVolumeMenu ||
+    showSkipMenu ||
+    showAspectMenu;
+  const activePopover: PlayerPopoverKey | null = showVolumeMenu
+    ? "volume"
+    : showAspectMenu
+      ? "aspect"
+      : showSpeedMenu
+        ? "speed"
+        : showSkipMenu
+          ? "skip"
+          : showSubtitleMenu
+            ? "subtitle"
+            : null;
+  const closePopoverByKey = useCallback((key: PlayerPopoverKey) => {
+    switch (key) {
+      case "volume":
+        setShowVolumeMenu(false);
+        break;
+      case "aspect":
+        setShowAspectMenu(false);
+        break;
+      case "speed":
+        setShowSpeedMenu(false);
+        break;
+      case "skip":
+        setShowSkipMenu(false);
+        break;
+      case "subtitle":
+        setShowSubtitleMenu(false);
+        break;
+    }
+  }, []);
+  const { getWrapperProps: getPopoverWrapperProps } = usePopoverAutoClose({
+    activePopover,
+    onClosePopover: closePopoverByKey,
+  });
+  const {
+    dockMode,
+    showTitlebar,
+    hideCursor,
+    notifyActivity,
+    handleRootMouseMove,
+    handleRootMouseLeave,
+    handleDockMouseEnter,
+    handleDockMouseLeave,
+    handleTitlebarMouseEnter,
+    handleTitlebarMouseLeave,
+    handleDockFocusCapture,
+    handleDockBlurCapture,
+  } = usePlayerChromeVisibility({
+    containerRef,
+    isPlaying,
+    isMiniMode,
+    isScrubbing,
+    isPlaylistOpen: showPlaylist,
+    isAnyMenuOpen,
+  });
   const [skipConfig, setSkipConfig] = useState<SkipIntroOutroConfig>(loadSkipConfig);
   const [containerChapters, setContainerChapters] = useState<MediaChapterItem[]>([]);
   const [chapterMarks, setChapterMarks] = useState<ChapterMatch | null>(null);
@@ -174,6 +260,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     type: "intro" | "outro" | null;
     seconds?: number;
     countdown?: number;
+    countdownTotal?: number;
   }>({ type: null });
 
   const hasSkippedIntroRef = useRef<boolean>(false);
@@ -218,8 +305,6 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         ...prev,
         enabled: true,
         autoDetect: resolvedSkipRef.current.source === "chapter" ? false : prev.autoDetect,
-        defaultIntroSeconds: introSeconds,
-        defaultOutroSeconds: outroSeconds,
         seriesSettings: {
           ...prev.seriesSettings,
           [resolvedSkip.seriesKey]: {
@@ -309,11 +394,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     });
   }, [triggerToast]);
 
-  const triggerOverlay = useCallback((icon: string, text: string) => {
-    setOverlayFeedback({ icon, text });
-    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
-    overlayTimerRef.current = setTimeout(() => setOverlayFeedback(null), 850);
-  }, []);
+  const triggerOverlay = useCallback(
+    (icon: string, text: string, options?: { progress?: number; boost?: boolean }) => {
+      setOverlayFeedback({ icon, text, ...options });
+      if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = setTimeout(() => setOverlayFeedback(null), 850);
+    },
+    []
+  );
 
   // 自动载入视频所在目录的所有视频构建播放列表
   const refreshFolderPlaylist = useCallback(async (targetPath: string, revision: number) => {
@@ -476,8 +564,17 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
     if (isDownloadPreview) return;
 
-    if (filePath && ct > 3) {
-      localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
+    if (filePath && ct > 3 && (!dur || ct < dur - 5)) {
+      const now = Date.now();
+      if (
+        lastSavedResumeRef.current.path !== filePath ||
+        now - lastSavedResumeRef.current.at >= 4000
+      ) {
+        lastSavedResumeRef.current = { path: filePath, at: now };
+        try {
+          localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
+        } catch {}
+      }
     }
 
     const curResolved = resolvedSkipRef.current;
@@ -515,8 +612,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       hasSkippedOutroRef.current = true;
       if (curResolved.autoPlayNextOnOutro && playlist.length > 1) {
         if (outroTimerRef.current) clearInterval(outroTimerRef.current);
-        let count = 5;
-        setSkipToast({ type: "outro", countdown: count });
+        const totalSeconds = 5;
+        let count = totalSeconds;
+        setSkipToast({ type: "outro", countdown: count, countdownTotal: totalSeconds });
         outroTimerRef.current = setInterval(() => {
           count -= 1;
           if (count <= 0) {
@@ -524,28 +622,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             setSkipToast({ type: null });
             playNextVideoRef.current(true);
           } else {
-            setSkipToast({ type: "outro", countdown: count });
+            setSkipToast({ type: "outro", countdown: count, countdownTotal: totalSeconds });
           }
         }, 1000);
       }
     }
   }, [duration, filePath, isDownloadPreview, playlist.length]);
-
-  // 控制栏自动隐藏
-  const resetHideControlsTimer = useCallback(() => {
-    setShowControls(true);
-    if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
-    hideControlsTimerRef.current = setTimeout(() => {
-      if (isPlaying && !showPlaylist) {
-        setShowControls(false);
-        setShowSpeedMenu(false);
-        setShowSubtitleMenu(false);
-        setShowVolumeMenu(false);
-        setShowSkipMenu(false);
-        setShowAspectMenu(false);
-      }
-    }, 2500);
-  }, [isPlaying, showPlaylist]);
 
   const changeAspectRatio = useCallback(
     (nextMode: AspectRatioMode) => {
@@ -555,9 +637,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       const label = option?.label ?? "自适应";
       triggerOverlay("speed", `画面 ${label}`);
       triggerToast(`画面比例：${label}`);
-      resetHideControlsTimer();
+      notifyActivity();
     },
-    [resetHideControlsTimer, triggerOverlay, triggerToast]
+    [notifyActivity, triggerOverlay, triggerToast]
   );
 
   // 播放/暂停切换
@@ -577,8 +659,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       setIsPlaying(false);
       triggerOverlay("pause", "暂停");
     }
-    resetHideControlsTimer();
-  }, [initAudioGain, resetHideControlsTimer, triggerOverlay, triggerToast]);
+  }, [initAudioGain, triggerOverlay, triggerToast]);
 
   // 快进/快退 (方向键保留 5s)
   const seekRelative = useCallback((seconds: number) => {
@@ -587,8 +668,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     const target = Math.max(0, Math.min(video.duration || 0, video.currentTime + seconds));
     video.currentTime = target;
     triggerOverlay(seconds > 0 ? "forward" : "rewind", `${seconds > 0 ? "+" : ""}${seconds}s`);
-    resetHideControlsTimer();
-  }, [resetHideControlsTimer, triggerOverlay]);
+    notifyActivity();
+  }, [notifyActivity, triggerOverlay]);
 
   // 切换上一视频
   const playPlaylistItem = useCallback((path: string, title: string) => {
@@ -733,17 +814,19 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     triggerToast(`播放模式: ${labels[nextMode]}`);
   }, [playMode, triggerOverlay, triggerToast]);
 
-  // 调整音量
+  // 调整音量（100% 处磁吸停顿，HUD 附带迷你进度条）
   const adjustVolume = useCallback((delta: number) => {
     initAudioGain();
-    setVolume((prev) => {
-      const next = Math.max(0, Math.min(2.0, parseFloat((prev + delta).toFixed(2))));
-      triggerOverlay("volume", `音量 ${Math.round(next * 100)}%`);
-      return next;
-    });
+    const next = snapVolumeDetent(volumeRef.current, delta);
+    volumeRef.current = next;
+    setVolume(next);
     setIsMuted(false);
-    resetHideControlsTimer();
-  }, [initAudioGain, resetHideControlsTimer, triggerOverlay]);
+    triggerOverlay("volume", `音量 ${Math.round(next * 100)}%`, {
+      progress: Math.round(Math.min(1, next) * 100),
+      boost: next > 1,
+    });
+    notifyActivity();
+  }, [initAudioGain, notifyActivity, triggerOverlay]);
 
   // 调整倍速
   const changePlaybackRate = useCallback((rate: number) => {
@@ -753,8 +836,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     setPlaybackRate(rate);
     setShowSpeedMenu(false);
     triggerOverlay("speed", `${rate}x`);
-    resetHideControlsTimer();
-  }, [resetHideControlsTimer, triggerOverlay]);
+    notifyActivity();
+  }, [notifyActivity, triggerOverlay]);
 
   // 切换全屏
   const toggleFullscreen = useCallback(async () => {
@@ -774,8 +857,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         setIsFullscreen(false);
       }
     }
-    resetHideControlsTimer();
-  }, [resetHideControlsTimer]);
+    notifyActivity();
+  }, [notifyActivity]);
 
   const clickTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -809,17 +892,69 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     };
   }, [showPlaylist]);
 
-  // 监听点击外部自动关闭弹出的音量、字幕、倍速或画面比例菜单
+  // 监听窗口最大化/全屏真实状态，并在组件卸载时释放临时对象 URL 与定时器
   useEffect(() => {
-    if (!showSubtitleMenu && !showSpeedMenu && !showVolumeMenu && !showAspectMenu) return;
+    const syncWebFullscreen = () => {
+      if (!isDesktop()) setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", syncWebFullscreen);
+    let unlisten: (() => void) | undefined;
+    if (isDesktop()) {
+      const win = getCurrentWindow();
+      const syncDesktopWindowState = () => {
+        win.isMaximized().then(setIsMaximized).catch(() => {});
+        win.isFullscreen().then(setIsFullscreen).catch(() => {});
+      };
+      syncDesktopWindowState();
+      win.onResized(syncDesktopWindowState).then((fn) => {
+        unlisten = fn;
+      }).catch(() => {});
+    }
+    return () => {
+      document.removeEventListener("fullscreenchange", syncWebFullscreen);
+      unlisten?.();
+      if (scrubRafRef.current !== null) cancelAnimationFrame(scrubRafRef.current);
+      if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
+      for (const url of blobUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      blobUrlsRef.current = [];
+    };
+  }, []);
+
+  // 暂停或关闭窗口前立即保存播放断点
+  const flushResumePosition = useCallback(() => {
+    if (isDownloadPreview || !filePath) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const ct = video.currentTime;
+    const dur = video.duration || duration;
+    try {
+      if (dur > 0 && ct >= dur - 5) {
+        localStorage.removeItem(`maobu_resume_${filePath}`);
+      } else if (ct > 3) {
+        localStorage.setItem(`maobu_resume_${filePath}`, ct.toString());
+        lastSavedResumeRef.current = { path: filePath, at: Date.now() };
+      }
+    } catch {}
+  }, [duration, filePath, isDownloadPreview]);
+
+  useEffect(() => {
+    const onBeforeUnload = () => flushResumePosition();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [flushResumePosition]);
+
+  // 监听点击外部自动关闭所有弹出菜单（包含片头尾面板）
+  useEffect(() => {
+    if (!isAnyMenuOpen) return;
 
     const handlePointerDownOutsideMenu = (e: MouseEvent | TouchEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (
         target.closest(".maobu-player-popup-menu") ||
-        target.closest(".maobu-player-icon-btn") ||
-        target.closest(".maobu-player-volume-group")
+        target.closest("[data-player-menu-trigger]")
       ) {
         return;
       }
@@ -827,21 +962,42 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       setShowSpeedMenu(false);
       setShowVolumeMenu(false);
       setShowAspectMenu(false);
+      setShowSkipMenu(false);
     };
 
     document.addEventListener("mousedown", handlePointerDownOutsideMenu, true);
     return () => {
       document.removeEventListener("mousedown", handlePointerDownOutsideMenu, true);
     };
-  }, [showSubtitleMenu, showSpeedMenu, showVolumeMenu, showAspectMenu]);
+  }, [isAnyMenuOpen]);
 
-  // 单击画面播放/暂停 (防抖区分单击与双击，若播放列表刚关闭或正打开则仅收起，坚决不暂停视频)
+  const {
+    holdSpeedRate,
+    stopHoldSpeed,
+    consumeSuppressedClick,
+    handleStagePointerDown,
+    handleStagePointerMove,
+    handleArrowRightKeyDown,
+  } = useDesktopPlayerGestures({
+    stageRef,
+    videoRef,
+    playbackRate,
+    isPlaying,
+    isOverlayBlocking: isAnyMenuOpen || showPlaylist,
+    onAdjustVolume: adjustVolume,
+    onSeekRelative: seekRelative,
+    onActivity: notifyActivity,
+  });
+
+  // 单击画面播放/暂停 (防抖区分单击与双击，若菜单或列表正打开则仅收起，不暂停视频)
   const handleStageClick = useCallback(() => {
-    if (showSubtitleMenu || showSpeedMenu || showVolumeMenu || showAspectMenu) {
+    if (consumeSuppressedClick()) return;
+    if (isAnyMenuOpen) {
       setShowSubtitleMenu(false);
       setShowSpeedMenu(false);
       setShowVolumeMenu(false);
       setShowAspectMenu(false);
+      setShowSkipMenu(false);
       return;
     }
     const isJustClosed = Date.now() - justClosedDrawerRef.current < 400;
@@ -858,16 +1014,48 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       togglePlay();
       clickTimeoutRef.current = null;
     }, 220);
-  }, [showPlaylist, showSubtitleMenu, showSpeedMenu, showVolumeMenu, showAspectMenu, togglePlay]);
+  }, [consumeSuppressedClick, isAnyMenuOpen, showPlaylist, togglePlay]);
 
-  // 双击画面全屏/最大化 (立即取消单击避免误触播放与HUD)
-  const handleStageDoubleClick = useCallback(() => {
+  // 双击分区手势：左侧 25% 快退 10s，右侧 25% 快进 10s，中间 50% 切换全屏
+  const handleStageDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (clickTimeoutRef.current) {
       clearTimeout(clickTimeoutRef.current);
       clickTimeoutRef.current = null;
     }
-    toggleFullscreen();
-  }, [toggleFullscreen]);
+    if (isAnyMenuOpen || showPlaylist) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const zone = classifyDoubleClickZone(e.clientX, rect.left, rect.width);
+    if (zone === "rewind") {
+      seekRelative(-DOUBLE_CLICK_SEEK_SECONDS);
+    } else if (zone === "forward") {
+      seekRelative(DOUBLE_CLICK_SEEK_SECONDS);
+    } else {
+      toggleFullscreen();
+    }
+  }, [isAnyMenuOpen, seekRelative, showPlaylist, toggleFullscreen]);
+
+  const handleStageMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsMuted((prev) => {
+        const next = !prev;
+        triggerOverlay("mute", next ? "已静音" : "已恢复音量");
+        return next;
+      });
+      notifyActivity();
+    }
+  }, [notifyActivity, triggerOverlay]);
+
+  const handleRootMouseSideButton = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "mouseup") {
+      if (e.button === 3) playPrevVideo();
+      else playNextVideo();
+    }
+  }, [playNextVideo, playPrevVideo]);
 
   // 切换窗口置顶
   const toggleAlwaysOnTop = useCallback(async () => {
@@ -886,24 +1074,48 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     api.playerWindowMinimize().catch(console.error);
   }, []);
 
-  // 最大化/还原窗口
+  // 最大化/还原窗口（与真全屏状态分离）
   const handleToggleMaximize = useCallback(() => {
-    api.playerWindowToggleMaximize().then(setIsFullscreen).catch(console.error);
+    api.playerWindowToggleMaximize().then(setIsMaximized).catch(console.error);
   }, []);
+
+  const handleTitlebarDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDesktop()) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, [data-tauri-drag-region='false']")) return;
+    handleToggleMaximize();
+  }, [handleToggleMaximize]);
 
   // 关闭窗口
   const handleClose = useCallback(() => {
+    flushResumePosition();
     api.playerWindowClose().catch(console.error);
-  }, []);
+  }, [flushResumePosition]);
 
   // 画中画 (桌面端切换原生无边框迷你置顶浮窗，Web端回退标准PiP)
   const togglePiP = useCallback(async () => {
     if (isDesktop()) {
       try {
         const next = !isMiniMode;
+        setShowSpeedMenu(false);
+        setShowSubtitleMenu(false);
+        setShowVolumeMenu(false);
+        setShowSkipMenu(false);
+        setShowAspectMenu(false);
+        setShowPlaylist(false);
+        setShowSortMenu(false);
+        if (next) {
+          prevAlwaysOnTopRef.current = isAlwaysOnTop;
+        }
         await api.playerWindowToggleMiniMode(next);
         setIsMiniMode(next);
-        setIsAlwaysOnTop(next);
+        if (next) {
+          setIsAlwaysOnTop(true);
+        } else {
+          const restorePin = prevAlwaysOnTopRef.current;
+          await api.playerWindowSetAlwaysOnTop(restorePin).catch(() => {});
+          setIsAlwaysOnTop(restorePin);
+        }
         triggerToast(next ? "已切换为桌面画中画迷你置顶窗口 (按 P 或右上角还原)" : "已还原正常播放窗口");
       } catch (err) {
         console.error("Mini mode error:", err);
@@ -921,9 +1133,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         triggerToast("画中画不可用");
       }
     }
-  }, [isMiniMode, triggerToast]);
+  }, [isAlwaysOnTop, isMiniMode, triggerToast]);
 
-  // 视频截屏 (默认保存至下载目录并复制到剪贴板)
+  // 视频截屏 (默认保存至下载目录并按真实结果提示剪贴板状态)
   const captureScreenshot = useCallback(async () => {
     const video = videoRef.current;
     if (!video) return;
@@ -936,32 +1148,54 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
       const dataUrl = canvas.toDataURL("image/png");
+      let savedName: string | null = null;
+      let saveError: string | null = null;
 
       if (isDesktop()) {
         try {
           const savedPath = await api.playerSaveScreenshot(dataUrl, videoTitle, currentTime, isDownloadPreview ? undefined : filePath);
-          const fname = savedPath.split(/[\\/]/).pop() || "截图.png";
-          triggerToast(`截图已保存: ${fname} (已复制到剪贴板)`);
+          savedName = savedPath.split(/[\\/]/).pop() || "截图.png";
         } catch (err) {
-          triggerToast(`截图文件写入失败: ${err}`);
+          saveError = String(err);
         }
       } else {
         const a = document.createElement("a");
         a.download = `screenshot_${Date.now()}.png`;
         a.href = dataUrl;
         a.click();
-        triggerToast("已保存截图");
+        savedName = a.download;
       }
 
-      canvas.toBlob(async (blob) => {
-        if (!blob) return;
-        try {
-          const item = new ClipboardItem({ "image/png": blob });
-          await navigator.clipboard.write([item]);
-        } catch {
-          // ignore fallback
-        }
+      const copiedToClipboard = await new Promise<boolean>((resolve) => {
+        canvas.toBlob(async (blob) => {
+          if (!blob || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+            resolve(false);
+            return;
+          }
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            resolve(true);
+          } catch {
+            resolve(false);
+          }
+        }, "image/png");
       });
+
+      if (saveError) {
+        triggerToast(
+          copiedToClipboard
+            ? `文件写入失败，但已复制到剪贴板: ${saveError}`
+            : `截图文件写入失败: ${saveError}`
+        );
+      } else if (isDesktop()) {
+        triggerToast(
+          copiedToClipboard
+            ? `截图已保存并复制: ${savedName}`
+            : `截图已保存（剪贴板复制失败）: ${savedName}`
+        );
+      } else {
+        triggerToast(copiedToClipboard ? "已保存并复制截图" : "已保存截图");
+      }
     } catch (err) {
       console.error("Screenshot error:", err);
       triggerToast(`截图失败: ${err instanceof Error ? err.message : String(err)}`);
@@ -975,20 +1209,28 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     }
   }, [filePath, isDownloadPreview, triggerToast]);
 
-  // 手动添加视频到播放列表
+  // 手动添加视频到播放列表（无原生路径时回退为可播放的 Object URL）
+  const resolveBrowserFilePath = useCallback((f: File) => {
+    const nativePath = (f as unknown as { path?: string }).path;
+    if (nativePath) return nativePath;
+    const url = URL.createObjectURL(f);
+    blobUrlsRef.current.push(url);
+    return url;
+  }, []);
+
   const handleAddFiles = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     const newItems: PlaylistItem[] = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
-      const p = (f as unknown as { path?: string }).path || f.name;
       newItems.push({
-        path: p,
+        path: resolveBrowserFilePath(f),
         name: f.name,
         size_bytes: f.size,
       });
     }
+    e.target.value = "";
     setPlaylist((prev) => {
       const map = new Map<string, PlaylistItem>();
       prev.forEach((it) => map.set(it.path, it));
@@ -996,7 +1238,7 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       return Array.from(map.values());
     });
     triggerToast(`已添加 ${newItems.length} 个视频到播放列表`);
-  }, [triggerToast]);
+  }, [resolveBrowserFilePath, triggerToast]);
 
   // 移除列表单项
   const handleRemovePlaylistItem = useCallback((e: React.MouseEvent, itemPath: string) => {
@@ -1007,11 +1249,30 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
   // 键盘快捷键响应
   useEffect(() => {
+    const isInteractiveControl = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      Boolean(target.closest("button, a, select, [role='button'], [role='menuitem'], [contenteditable='true']"));
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        if (e.key === "Escape" && showPlaylist) {
+          e.preventDefault();
+          setShowPlaylist(false);
+          setShowSortMenu(false);
+        }
+        return;
+      }
 
       switch (e.key) {
         case " ":
+          if (isInteractiveControl(e.target)) return;
+          e.preventDefault();
+          togglePlay();
+          break;
         case "k":
         case "K":
           e.preventDefault();
@@ -1029,8 +1290,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           e.preventDefault();
           if (e.shiftKey) {
             playNextVideo();
+          } else if (e.ctrlKey) {
+            seekRelative(1);
           } else {
-            seekRelative(e.ctrlKey ? 1 : 5);
+            handleArrowRightKeyDown(e);
           }
           break;
         case "PageUp":
@@ -1057,7 +1320,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           break;
         case "f":
         case "F":
+          e.preventDefault();
+          toggleFullscreen();
+          break;
         case "Enter":
+          if (isInteractiveControl(e.target)) return;
           e.preventDefault();
           toggleFullscreen();
           break;
@@ -1079,6 +1346,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
               setShowSpeedMenu(false);
               setShowSubtitleMenu(false);
               setShowVolumeMenu(false);
+              setShowSkipMenu(false);
+              setShowAspectMenu(false);
             }
             return !prev;
           });
@@ -1103,16 +1372,24 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             e.preventDefault();
             setShowPlaylist(false);
             setShowSortMenu(false);
-          } else if (showSpeedMenu || showSubtitleMenu || showVolumeMenu || showSkipMenu || showAspectMenu) {
+          } else if (isAnyMenuOpen) {
             e.preventDefault();
             setShowSpeedMenu(false);
             setShowSubtitleMenu(false);
             setShowVolumeMenu(false);
             setShowSkipMenu(false);
             setShowAspectMenu(false);
+          } else if (skipToast.type === "outro") {
+            e.preventDefault();
+            handleCancelOutroSkip();
           } else if (isFullscreen) {
             e.preventDefault();
             toggleFullscreen();
+          } else if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement.closest(".maobu-player-controls-panel")
+          ) {
+            document.activeElement.blur();
           }
           break;
         default:
@@ -1134,18 +1411,17 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
     captureScreenshot,
     changePlaybackRate,
     duration,
+    handleArrowRightKeyDown,
+    handleCancelOutroSkip,
     handleUndoIntro,
+    isAnyMenuOpen,
+    isFullscreen,
     isMuted,
     playNextVideo,
     playPrevVideo,
     playbackRate,
     seekRelative,
-    showAspectMenu,
     showPlaylist,
-    showSkipMenu,
-    showSpeedMenu,
-    showSubtitleMenu,
-    showVolumeMenu,
     skipToast.type,
     toggleFullscreen,
     togglePiP,
@@ -1169,9 +1445,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         if (name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".ass") || name.endsWith(".ssa") || name.endsWith(".txt")) {
           droppedSubtitle = file;
         } else if (videoExts.some((ext) => name.endsWith(ext))) {
-          const p = (file as unknown as { path?: string }).path || file.name;
           droppedVideos.push({
-            path: p,
+            path: resolveBrowserFilePath(file),
             name: file.name,
             size_bytes: file.size,
           });
@@ -1190,15 +1465,17 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       }
       if (droppedSubtitle) importSubtitle(droppedSubtitle);
     },
-    [loadAndPlayVideo, triggerToast, importSubtitle]
+    [loadAndPlayVideo, resolveBrowserFilePath, triggerToast, importSubtitle]
   );
 
   // 计算当前字幕文本
   const currentSubtitleText = getActiveCueText(subtitles, currentTime, subtitleOffset);
 
-  // 构造流播放 URL
+  // 构造流播放 URL（兼容 blob: / http: 本地拖放回退）
   const videoSrc = filePath
-    ? (isDesktop() ? convertFileSrc(filePath, isDownloadPreview ? "stream" : "asset") : filePath)
+    ? (isDesktop() && !filePath.startsWith("blob:") && !filePath.startsWith("http")
+        ? convertFileSrc(filePath, isDownloadPreview ? "stream" : "asset")
+        : filePath)
     : "";
 
   const renderModeIcon = () => {
@@ -1225,9 +1502,12 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
   return (
     <div
       ref={containerRef}
-      className={`maobu-player-root ${isMiniMode ? "mini-mode" : ""} ${!showControls && isPlaying && !showPlaylist ? "hide-cursor" : ""}`}
-      onMouseMove={resetHideControlsTimer}
-      onClick={resetHideControlsTimer}
+      className={`maobu-player-root ${isMiniMode ? "mini-mode" : ""} ${dockMode === "full" ? "dock-full" : ""} ${hideCursor ? "hide-cursor" : ""}`}
+      onMouseMove={handleRootMouseMove}
+      onMouseLeave={handleRootMouseLeave}
+      onMouseDown={handleRootMouseSideButton}
+      onMouseUp={handleRootMouseSideButton}
+      onAuxClick={handleRootMouseSideButton}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
@@ -1253,7 +1533,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
       {/* 顶部自定义精简微晶标题栏 */}
       <div
         data-tauri-drag-region
-        className={`maobu-player-titlebar ${!showControls && !showPlaylist ? "hidden" : ""}`}
+        className={`maobu-player-titlebar ${!showTitlebar ? "hidden" : ""}`}
+        onMouseEnter={handleTitlebarMouseEnter}
+        onMouseLeave={handleTitlebarMouseLeave}
+        onDoubleClick={handleTitlebarDoubleClick}
       >
         <div className="maobu-player-title-info" data-tauri-drag-region>
           <Film className="maobu-player-title-icon" />
@@ -1287,10 +1570,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 type="button"
                 data-tauri-drag-region="false"
                 onClick={handleToggleMaximize}
-                title={isFullscreen ? "还原" : "最大化"}
+                title={isMaximized ? "还原" : "最大化"}
                 className="maobu-player-icon-btn"
               >
-                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                {isMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </button>
               <button
                 type="button"
@@ -1308,9 +1591,16 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
 
       {/* 核心视频播放区域 */}
       <div
+        ref={stageRef}
         className="maobu-player-stage"
         onClick={handleStageClick}
         onDoubleClick={handleStageDoubleClick}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onMouseDown={handleStageMouseDown}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
       >
         {videoSrc ? (
           <video
@@ -1320,9 +1610,21 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             className={`maobu-player-video aspect-${aspectRatio === "16:9" ? "16-9" : aspectRatio === "4:3" ? "4-3" : aspectRatio}`}
             onLoadedMetadata={handleLoadedMetadata}
             onTimeUpdate={handleTimeUpdate}
-            onEnded={() => playNextVideo(true)}
+            onEnded={() => {
+              stopHoldSpeed();
+              if (filePath && !isDownloadPreview && !filePath.startsWith("blob:")) {
+                try {
+                  localStorage.removeItem(`maobu_resume_${filePath}`);
+                } catch {}
+              }
+              playNextVideo(true);
+            }}
             onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
+            onPause={() => {
+              stopHoldSpeed();
+              setIsPlaying(false);
+              flushResumePosition();
+            }}
             onError={(e) => {
               const err = (e.currentTarget as HTMLVideoElement).error;
               triggerToast(isDownloadPreview
@@ -1339,14 +1641,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           </div>
         )}
 
-        {/* 动态字幕渲染层 (应用字号、色彩、底衬与垂直位置) */}
+        {/* 动态字幕渲染层 (应用字号、色彩、底衬与垂直位置，底栏展开时自动抬升避让) */}
         {currentSubtitleText && (
           <div
             className={`maobu-player-subtitles ${subStyle.bgOpacity > 0 ? "has-backdrop" : ""}`}
             style={{
               fontSize: `${subStyle.fontSize}px`,
               color: subStyle.color,
-              bottom: `${subStyle.bottomOffset}%`,
+              ["--player-sub-bottom" as string]: `${subStyle.bottomOffset}%`,
               backgroundColor: subStyle.bgOpacity > 0 ? `rgba(0, 0, 0, ${subStyle.bgOpacity})` : "transparent",
             }}
           >
@@ -1354,22 +1656,40 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           </div>
         )}
 
-        {/* 快捷键操作中央 HUD 反馈 (极简通透 Apple 胶囊) */}
+        {/* 长按倍速顶部呼吸胶囊 */}
+        {holdSpeedRate !== null && (
+          <div className="maobu-player-hold-speed-pill" role="status">
+            <FastForward className="maobu-player-hold-speed-icon" />
+            <span>{holdSpeedRate}x 倍速播放中 · 松手恢复</span>
+          </div>
+        )}
+
+        {/* 快捷键/手势操作中央 HUD 反馈 (极简通透 Apple 胶囊) */}
         {overlayFeedback && (
           <div className="maobu-player-hud">
-            {overlayFeedback.icon === "play" && <Play className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
-            {overlayFeedback.icon === "pause" && <Pause className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
-            {overlayFeedback.icon === "prev" && <SkipBack className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "next" && <SkipForward className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "forward" && <FastForward className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "rewind" && <Rewind className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "volume" && <Volume2 className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "mute" && <VolumeX className="maobu-player-hud-icon" style={{ color: "#f87171" }} />}
-            {overlayFeedback.icon === "speed" && <Sliders className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "loop" && <Repeat className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "single" && <Repeat1 className="maobu-player-hud-icon" />}
-            {overlayFeedback.icon === "shuffle" && <Shuffle className="maobu-player-hud-icon" />}
-            <span>{overlayFeedback.text}</span>
+            <div className="maobu-player-hud-row">
+              {overlayFeedback.icon === "play" && <Play className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
+              {overlayFeedback.icon === "pause" && <Pause className="maobu-player-hud-icon" style={{ fill: "#ffffff" }} />}
+              {overlayFeedback.icon === "prev" && <SkipBack className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "next" && <SkipForward className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "forward" && <FastForward className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "rewind" && <Rewind className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "volume" && <Volume2 className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "mute" && <VolumeX className="maobu-player-hud-icon" style={{ color: "#f87171" }} />}
+              {overlayFeedback.icon === "speed" && <Sliders className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "loop" && <Repeat className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "single" && <Repeat1 className="maobu-player-hud-icon" />}
+              {overlayFeedback.icon === "shuffle" && <Shuffle className="maobu-player-hud-icon" />}
+              <span>{overlayFeedback.text}</span>
+            </div>
+            {typeof overlayFeedback.progress === "number" && (
+              <div className="maobu-player-hud-meter">
+                <div
+                  className={`maobu-player-hud-meter-fill ${overlayFeedback.boost ? "is-boost" : ""}`}
+                  style={{ width: `${Math.max(0, Math.min(100, overlayFeedback.progress))}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -1378,16 +1698,33 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           type={skipToast.type}
           seconds={skipToast.seconds}
           countdown={skipToast.countdown}
+          countdownTotal={skipToast.countdownTotal}
           onUndoIntro={handleUndoIntro}
           onSkipOutroNow={handleSkipOutroNow}
           onCancelOutroSkip={handleCancelOutroSkip}
         />
       </div>
 
+      {/* 方案 B：晃动鼠标时最底边极细进度线 */}
+      <PlayerPeekProgressBar
+        visible={dockMode === "peek"}
+        currentTime={currentTime}
+        bufferedEnd={bufferedEnd}
+        duration={duration}
+        introEnabled={resolvedSkip.enabled}
+        introStartSeconds={resolvedSkip.introStartSeconds}
+        introSeconds={resolvedSkip.introSeconds}
+        outroSeconds={resolvedSkip.outroSeconds}
+      />
+
       {/* 底部浮动控制栏面板 */}
       <div
-        className={`maobu-player-controls-panel ${!showControls && !showPlaylist ? "hidden" : ""}`}
+        className={`maobu-player-controls-panel ${dockMode !== "full" ? "hidden" : ""}`}
         onClick={(e) => e.stopPropagation()}
+        onMouseEnter={handleDockMouseEnter}
+        onMouseLeave={handleDockMouseLeave}
+        onFocusCapture={handleDockFocusCapture}
+        onBlurCapture={handleDockBlurCapture}
       >
         {/* 进度条与 Hover 预览 / 拖拽 Scrubbing */}
         <div
@@ -1399,25 +1736,48 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             const seek = computeSeekHover(e.clientX, rect.left, rect.width, duration);
             setIsScrubbing(true);
             setHoverProgress({ x: seek.clampedX, time: seek.time });
-            if (videoRef.current && duration > 0) {
-              videoRef.current.currentTime = seek.time;
+            if (duration > 0) {
+              setCurrentTime(seek.time);
+              if (videoRef.current) videoRef.current.currentTime = seek.time;
             }
           }}
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const seek = computeSeekHover(e.clientX, rect.left, rect.width, duration);
             setHoverProgress({ x: seek.clampedX, time: seek.time });
-            if (isScrubbing && videoRef.current && duration > 0) {
-              videoRef.current.currentTime = seek.time;
+            if (isScrubbing && duration > 0) {
+              setCurrentTime(seek.time);
+              pendingScrubTimeRef.current = seek.time;
+              if (scrubRafRef.current === null) {
+                scrubRafRef.current = requestAnimationFrame(() => {
+                  scrubRafRef.current = null;
+                  if (videoRef.current && pendingScrubTimeRef.current !== null) {
+                    videoRef.current.currentTime = pendingScrubTimeRef.current;
+                  }
+                });
+              }
             }
           }}
           onPointerUp={(e) => {
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
+            if (scrubRafRef.current !== null) {
+              cancelAnimationFrame(scrubRafRef.current);
+              scrubRafRef.current = null;
+            }
+            if (videoRef.current && pendingScrubTimeRef.current !== null) {
+              videoRef.current.currentTime = pendingScrubTimeRef.current;
+              pendingScrubTimeRef.current = null;
+            }
             setIsScrubbing(false);
           }}
           onPointerCancel={() => {
+            if (scrubRafRef.current !== null) {
+              cancelAnimationFrame(scrubRafRef.current);
+              scrubRafRef.current = null;
+            }
+            pendingScrubTimeRef.current = null;
             setIsScrubbing(false);
             setHoverProgress(null);
           }}
@@ -1489,9 +1849,14 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             </div>
 
             {/* 音量控制组 */}
-            <div className="maobu-player-volume-group" style={{ position: "relative" }}>
+            <div
+              className="maobu-player-volume-group"
+              style={{ position: "relative" }}
+              {...getPopoverWrapperProps("volume")}
+            >
               <button
                 type="button"
+                data-player-menu-trigger="volume"
                 onClick={() => {
                   setShowVolumeMenu((prev) => !prev);
                   setShowSpeedMenu(false);
@@ -1500,7 +1865,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                   setShowAspectMenu(false);
                   setShowSkipMenu(false);
                 }}
-                onDoubleClick={(e) => {
+                onContextMenu={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   setIsMuted((prev) => !prev);
                   triggerOverlay("mute", !isMuted ? "已静音" : "已恢复音量");
@@ -1511,8 +1877,8 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                 }}
                 title={
                   isMuted
-                    ? "音量调节 (当前已静音，点击展开滑块，双击切换静音)"
-                    : `音量调节: ${Math.round(volume * 100)}% (点击展开滑块，滚轮微调)`
+                    ? "音量调节 (当前已静音，点击展开滑块，右键静音)"
+                    : `音量调节: ${Math.round(volume * 100)}% (点击展开滑块，右键静音，滚轮微调)`
                 }
                 className={`maobu-player-icon-btn ${showVolumeMenu ? "active" : ""}`}
               >
@@ -1559,8 +1925,9 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                     </span>
                   </div>
 
-                  {/* 高精度音量滑动条 */}
+                  {/* 高精度音量滑动条（100% 刻度与轻吸附） */}
                   <div className="maobu-player-volume-slider-row">
+                    <span className="maobu-player-volume-tick" title="100% 原声基准" />
                     <input
                       type="range"
                       min="0"
@@ -1569,11 +1936,13 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
                       value={isMuted ? 0 : volume}
                       onChange={(e) => {
                         initAudioGain();
-                        const val = parseFloat(e.target.value);
+                        const raw = parseFloat(e.target.value);
+                        const val = Math.abs(raw - 1.0) <= 0.04 ? 1.0 : raw;
                         setVolume(val);
                         if (isMuted && val > 0) {
                           setIsMuted(false);
                         }
+                        notifyActivity();
                       }}
                       className="maobu-player-volume-slider-bar"
                       style={{
@@ -1675,9 +2044,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
           <div className="maobu-player-right-group" style={{ position: "relative" }}>
 
             {/* 画面比例选择器 */}
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} {...getPopoverWrapperProps("aspect")}>
               <button
                 type="button"
+                data-player-menu-trigger="aspect"
                 onClick={() => {
                   setShowAspectMenu((prev) => !prev);
                   setShowSpeedMenu(false);
@@ -1712,9 +2082,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             </div>
 
             {/* 倍速选择器 */}
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} {...getPopoverWrapperProps("speed")}>
               <button
                 type="button"
+                data-player-menu-trigger="speed"
                 onClick={() => {
                   setShowSpeedMenu((prev) => !prev);
                   setShowSubtitleMenu(false);
@@ -1746,9 +2117,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             </div>
 
             {/* 跳过片头片尾设置菜单 */}
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} {...getPopoverWrapperProps("skip")}>
               <button
                 type="button"
+                data-player-menu-trigger="skip"
                 onClick={() => {
                   setShowSkipMenu((prev) => !prev);
                   setShowSubtitleMenu(false);
@@ -1784,9 +2156,10 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
             </div>
 
             {/* 字幕菜单 */}
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} {...getPopoverWrapperProps("subtitle")}>
               <button
                 type="button"
+                data-player-menu-trigger="subtitle"
                 onClick={() => {
                   setShowSubtitleMenu((prev) => !prev);
                   setShowSpeedMenu(false);
@@ -1904,7 +2277,11 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         onLocateActive={scrollToActiveItem}
         onAddClick={() => fileInputRef.current?.click()}
         onClearPlaylist={() => {
+          if (playlist.length === 0) return;
+          setUndoPlaylist(playlist);
           setPlaylist([]);
+          if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
+          undoPlaylistTimerRef.current = setTimeout(() => setUndoPlaylist(null), 6000);
           triggerToast("已清空播放列表");
         }}
         onSearchChange={setSearchKeyword}
@@ -1918,15 +2295,33 @@ export function MediaPlayerView({ initialFile, initialTitle }: MediaPlayerProps)
         onCopyItemPath={copyItemPath}
         onOpenItemFolder={(e, path) => {
           e.stopPropagation();
-          api.openPathDirect(path).catch(console.error);
+          if (path.startsWith("blob:")) {
+            triggerToast("临时拖入视频无本地目录");
+            return;
+          }
+          api.revealPathInFolder(path).catch((err) => triggerToast(`定位文件失败: ${err}`));
         }}
         onRemoveItem={handleRemovePlaylistItem}
       />
 
       {/* 轻量浮动 Toast 提示 */}
-      {toastMessage && (
+      {(toastMessage || undoPlaylist) && (
         <div className="maobu-player-toast">
-          {toastMessage}
+          <span>{toastMessage || `已清空 ${undoPlaylist?.length ?? 0} 个视频`}</span>
+          {undoPlaylist && (
+            <button
+              type="button"
+              className="maobu-player-toast-undo"
+              onClick={() => {
+                setPlaylist(undoPlaylist);
+                setUndoPlaylist(null);
+                if (undoPlaylistTimerRef.current) clearTimeout(undoPlaylistTimerRef.current);
+                triggerToast("已恢复播放列表");
+              }}
+            >
+              撤销
+            </button>
+          )}
         </div>
       )}
     </div>

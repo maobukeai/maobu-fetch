@@ -12,9 +12,10 @@ import {
   playModeLabel, savePlaybackPosition,
 } from "./player-storage";
 import {
-  isNativePlayerBridgeAvailable, nativePlayerEnterPip, nativePlayerPause, nativePlayerPlay, nativePlayerRelease,
-  nativePlayerSeek, requestScreenOrientation, setNativePlayerCanvasActive,
-  subscribeOrientationChanged, subscribePipChanged,
+  isNativePlayerBridgeAvailable, nativePlayerEnterPip, nativePlayerGetAudioState, nativePlayerPause,
+  nativePlayerPlay, nativePlayerRelease, nativePlayerSeek, nativePlayerSetBrightness,
+  nativePlayerSetPipAllowed, nativePlayerSetSystemVolume, requestScreenOrientation,
+  setNativePlayerCanvasActive, subscribeOrientationChanged, subscribePipChanged,
   type DownloadPreview, type NativeFitMode, type NativePlayerStateEvent,
 } from "./native-player";
 import { usePlayerStageGestures } from "./player-gestures";
@@ -75,6 +76,8 @@ export function MobilePlayerView({
   const [muted, setMuted] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [brightness, setBrightness] = useState(100);
+  const [hasNativeBrightness, setHasNativeBrightness] = useState(false);
+  const userAdjustedBrightnessRef = useRef(false);
   const [fit, setFit] = useState<NativeFitMode>("contain");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscape, setIsLandscape] = useState<boolean>(readViewportLandscape);
@@ -94,6 +97,8 @@ export function MobilePlayerView({
   const deferredRateFeedback = useRef("");
   const hideTimer = useRef<number | undefined>(undefined);
   const toastTimer = useRef<number | undefined>(undefined);
+  const lastSavedSecRef = useRef<{ key: string; sec: number }>({ key: "", sec: -1 });
+  const [interactionTick, setInteractionTick] = useState(0);
   const playback = useRef({ ready: false, running: false, pauseRequested: false, dragging: false });
   const restoredPosRef = useRef(false);
   const nativeRestoreTarget = useRef(0);
@@ -113,6 +118,10 @@ export function MobilePlayerView({
 
   useEffect(() => () => {
     sessionOpen.current = false;
+    if (userAdjustedBrightnessRef.current) {
+      userAdjustedBrightnessRef.current = false;
+      void nativePlayerSetBrightness(null);
+    }
     void releaseLocalVideos(localTokens.current).catch(() => {});
   }, []);
 
@@ -132,6 +141,11 @@ export function MobilePlayerView({
     finally { if (sessionOpen.current) setPickingLocalVideos(false); }
   }
 
+  const currentIndex = queue.findIndex(item => taskMediaKey(item.id, item.fileRelative) === currentKey);
+  const recordPosition = useCallback((position: number, total: number) => {
+    if (!downloadPreview && !isLocalVideo(current)) savePlaybackPosition(currentKey, position, total);
+  }, [downloadPreview, current]);
+
   useEffect(() => {
     const onResize = () => setIsLandscape(readViewportLandscape());
     window.addEventListener("resize", onResize);
@@ -145,20 +159,24 @@ export function MobilePlayerView({
         deferredRateFeedback.current = "";
       }
     });
-    const onVisibility = () => { if (document.hidden) clearNotice(); };
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearNotice();
+        recordPosition(currentTime, duration);
+      }
+    };
+    const onPageHide = () => recordPosition(currentTime, duration);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
       unsubOri();
       unsubPip();
     };
-  }, [clearNotice, showToast]);
+  }, [clearNotice, showToast, currentTime, duration, recordPosition]);
 
-  const currentIndex = queue.findIndex(item => taskMediaKey(item.id, item.fileRelative) === currentKey);
-  const recordPosition = useCallback((position: number, total: number) => {
-    if (!downloadPreview && !isLocalVideo(current)) savePlaybackPosition(currentKey, position, total);
-  }, [downloadPreview, current]);
   const resolvedSkip = useMemo(
     () => resolveSkipSettings(
       `${current.destination || ""}/${current.fileRelative || current.file_name}`,
@@ -253,7 +271,15 @@ export function MobilePlayerView({
   };
 
   function updateProgress(nowSec: number, durSec: number) {
-    if (durSec > 0 && Math.floor(nowSec) % 5 === 0) recordPosition(nowSec, durSec);
+    const wholeSec = Math.floor(nowSec);
+    if (
+      durSec > 0 &&
+      wholeSec % 5 === 0 &&
+      (lastSavedSecRef.current.key !== currentKey || lastSavedSecRef.current.sec !== wholeSec)
+    ) {
+      lastSavedSecRef.current = { key: currentKey, sec: wholeSec };
+      recordPosition(nowSec, durSec);
+    }
     if (!canAutoSkip()) return;
     observePlayback(nowSec, durSec, resolvedSkip, seekToSeconds, () => {
       const nextIdx = computeNextIndex(currentIndex, queue.length, playMode, 1);
@@ -303,7 +329,7 @@ export function MobilePlayerView({
   }
 
   const {
-    backend, mediaInfo, videoDims, loadError, setLoadError, subtitles, setSubtitles, nativeTracks, selectNativeTrack, rate, changeRate,
+    backend, mediaInfo, videoDims, loadError, setLoadError, subtitles, setSubtitles, nativeTracks, selectNativeTrack, rate, changeRate, setTemporaryRate,
   } = useMobilePlayerMedia(
     current.id, current.file_name, mediaRef, volumePct, muted, fit,
     {
@@ -343,6 +369,10 @@ export function MobilePlayerView({
     nativePlaySequence.current++;
     clearNotice();
     recordPosition(currentTime, duration);
+    if (userAdjustedBrightnessRef.current) {
+      userAdjustedBrightnessRef.current = false;
+      void nativePlayerSetBrightness(null);
+    }
     setNativePlayerCanvasActive(false);
     void nativePlayerRelease();
     void requestScreenOrientation("unspecified", false);
@@ -401,11 +431,30 @@ export function MobilePlayerView({
     });
   }, [showToast]);
 
+  const handleBrightnessChange = useCallback((next: number) => {
+    setBrightness(next);
+    if (backendRef.current === "native") {
+      userAdjustedBrightnessRef.current = true;
+      void nativePlayerSetBrightness(next / 100);
+    }
+  }, []);
+
+  const handleVolumeGestureChange = useCallback((next: number) => {
+    setVolumePct(next);
+    setMuted(next === 0);
+    if (backendRef.current === "native") {
+      void nativePlayerSetSystemVolume(next);
+    }
+  }, []);
+
   const gestures = usePlayerStageGestures({
     stageRef, disabled: mediaInfo?.kind === "audio" || Boolean(loadError) || screenLocked,
-    currentTime, duration, brightness, volumePct, muted,
-    onDraggingTime: updateScrubbing, onCommitSeek: seekManually, onBrightnessChange: setBrightness,
-    onVolumeChange: next => { setVolumePct(next); setMuted(next === 0); },
+    currentTime, duration, brightness, minBrightness: hasNativeBrightness ? 2 : 25,
+    volumePct, muted, playbackRate: rate, playing,
+    onDraggingTime: updateScrubbing, onCommitSeek: seekManually,
+    onBrightnessChange: handleBrightnessChange,
+    onVolumeChange: handleVolumeGestureChange,
+    onHoldSpeedChange: setTemporaryRate,
     onTogglePlay: togglePlay,
     onToggleControls: () => {
       if (screenLocked) {
@@ -440,11 +489,19 @@ export function MobilePlayerView({
 
   useEffect(() => {
     window.clearTimeout(hideTimer.current);
-    if (controlsVisible && playing && !drawer && !volumeOpen && mediaInfo?.kind !== "audio" && !gestures.gestureHud) {
+    if (
+      controlsVisible &&
+      playing &&
+      !drawer &&
+      !volumeOpen &&
+      draggingTime === null &&
+      mediaInfo?.kind !== "audio" &&
+      !gestures.gestureHud
+    ) {
       hideTimer.current = window.setTimeout(() => setControlsVisible(false), 3500);
     }
     return () => window.clearTimeout(hideTimer.current);
-  }, [controlsVisible, playing, drawer, volumeOpen, mediaInfo?.kind, gestures.gestureHud]);
+  }, [controlsVisible, playing, drawer, volumeOpen, draggingTime, mediaInfo?.kind, gestures.gestureHud, interactionTick]);
 
   function stepPlaylist(direction: 1 | -1) {
     const nextIdx = computeNextIndex(currentIndex, queue.length, playMode, direction, false);
@@ -493,6 +550,37 @@ export function MobilePlayerView({
   const { activeSubId, subOffset, setSubOffset, activeCue, selectSubtitle, pickLocalSubtitle, pickingLocalSubtitle } =
     useMobileSubtitles(currentKey, shownTime, setSubtitles, showToast);
   const isNative = backend === "native" && !loadError;
+  const isAudioItem = mediaInfo?.kind === "audio";
+
+  useEffect(() => {
+    if (backend !== "native") {
+      setHasNativeBrightness(false);
+      return;
+    }
+    let alive = true;
+    void nativePlayerGetAudioState().then(state => {
+      if (!alive || !state) return;
+      if (typeof state.volumePct === "number" && Number.isFinite(state.volumePct)) {
+        const clamped = Math.max(0, Math.min(200, Math.round(state.volumePct)));
+        setVolumePct(clamped);
+        setMuted(clamped === 0);
+      }
+      if (typeof state.brightness === "number" && Number.isFinite(state.brightness)) {
+        setHasNativeBrightness(true);
+        if (state.brightness >= 0.02) {
+          setBrightness(Math.max(2, Math.min(100, Math.round(state.brightness * 100))));
+        }
+      }
+    });
+    return () => { alive = false; };
+  }, [backend, currentKey]);
+
+  useEffect(() => {
+    if (backend !== "native") return;
+    void nativePlayerSetPipAllowed(
+      !loadError && !isAudioItem && !pickingLocalVideos && !pickingLocalSubtitle,
+    );
+  }, [backend, loadError, isAudioItem, pickingLocalVideos, pickingLocalSubtitle]);
   const landscapeLayout = isLandscape || isFullscreen;
   const toggleFit = mediaInfo?.kind !== "audio" ? () => {
     const next: NativeFitMode = fit === "contain" ? "cover" : "contain";
@@ -534,6 +622,7 @@ export function MobilePlayerView({
       className={`mpOverlay${isNative ? " native-player-active" : ""}${landscapeLayout ? " isLandscape" : ""}${isPip ? " isPip" : ""}${screenLocked ? " screenLocked" : ""}${controlsVisible ? "" : " controlsHidden"}`}
       role="dialog"
       aria-label={viewText("player.dialog")}
+      onPointerDownCapture={() => { if (controlsVisible) setInteractionTick(t => t + 1); }}
     >
       <PlayerTopBar
         current={current} currentIndex={currentIndex} queueLength={queue.length}
@@ -545,13 +634,12 @@ export function MobilePlayerView({
       <PlayerStage
         stageRef={stageRef} mediaRef={mediaRef} current={current} isNative={isNative}
         mediaInfo={mediaInfo} fit={fit} brightness={brightness}
+        usingNativeBrightness={hasNativeBrightness && isNative}
         toast={nativeSeeking ? viewText("player.seeking") : nativeResuming ? viewText("player.resuming") : notice && !toast?.priority ? "" : toast?.text ?? ""}
         toastAboveDock={Boolean(notice && toast?.priority)}
         gestureHud={gestures.gestureHud} loadError={loadError}
         activeCue={activeCue} subtitleAppearance={subtitleAppearance}
         onClick={gestures.onClick} onDoubleClick={() => { if (!screenLocked) togglePlay(); }}
-        onTouchStart={gestures.onTouchStart} onTouchMove={gestures.onTouchMove} onTouchEnd={gestures.onTouchEnd}
-        onTouchCancel={gestures.onTouchCancel}
         onLoadedMetadata={handleLoadedMetadata}
         onTimeUpdate={now => { setCurrentTime(now); updateProgress(now, duration); }}
         onPlay={() => { playback.current.running = true; setPlaying(true); }}
@@ -561,7 +649,7 @@ export function MobilePlayerView({
         onOpenExternal={onOpenExternal && !isLocalVideo(current) ? () => onOpenExternal(current) : undefined}
       />
 
-      {!isPip && !drawer && <PlayerSkipToast
+      {!isPip && !drawer && !screenLocked && <PlayerSkipToast
         notice={notice}
         onUndo={() => undoIntro(seekToSeconds)}
         onSkipNow={() => finishOutro(nextId => advanceRef.current(nextId))}
@@ -584,8 +672,9 @@ export function MobilePlayerView({
         onStep={stepPlaylist} onSeekBy={seekBy} onTogglePlay={togglePlay}
         onToggleMute={() => setMuted(m => !m)}
         onToggleVolumeOpen={() => { setDrawer(null); setVolumeOpen(open => !open); }}
+        onCloseVolume={() => setVolumeOpen(false)}
         onToggleFullscreen={() => void toggleFullscreen()}
-        onVolumeChange={next => { setVolumePct(next); setMuted(next === 0); }}
+        onVolumeChange={handleVolumeGestureChange}
       />
 
       {!isPip && !loadError && mediaInfo?.kind !== "audio" && (

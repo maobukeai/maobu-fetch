@@ -126,28 +126,19 @@
   .settingsPage {
     padding-bottom: 0;
   }
-  .settingsPage .settingsSaveBar {
-    align-self: stretch;
-    width: 100%;
-    max-width: none;
-    bottom: 0;
-    margin: 0;
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
-    background: var(--surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  .settingsPage.settingsHubPage .settingsSaveBar.isDirty,
+  .settingsPage.settingsSubPage .settingsSaveBar.isDirty {
+    align-self: center;
+    width: fit-content;
+    max-width: calc(100% - 28px);
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    margin: 0 auto;
+    border-radius: 999px;
+    border: 1px solid rgba(26, 29, 34, 0.11);
   }
-  .settingsPage .settingsSaveBar.isIdle {
-    min-height: 36px;
-    padding: 4px 12px;
-    box-shadow: none;
-  }
-  .settingsPage .settingsSaveBar.isDirty {
-    min-height: 44px;
-    padding: 6px 12px;
+  :root[data-theme="dark"] .settingsPage.settingsHubPage .settingsSaveBar.isDirty,
+  :root[data-theme="dark"] .settingsPage.settingsSubPage .settingsSaveBar.isDirty {
+    border-color: rgba(255, 255, 255, 0.14);
   }
 
   /* Compact Rounded-Square '+' Action Button Docked at Bottom of 66px Left Rail */

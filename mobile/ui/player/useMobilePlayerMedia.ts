@@ -68,6 +68,8 @@ export function useMobilePlayerMedia(
   const rateRef = useRef(1);
   const rateSequence = useRef(0);
   const pendingRate = useRef<number | null>(null);
+  const tempHoldRateRef = useRef<number | null>(null);
+  const holdPrevRateRef = useRef<number | null>(null);
   const volumeRef = useRef(volumePct);
   const mutedRef = useRef(muted);
   const fitRef = useRef(fit);
@@ -205,7 +207,7 @@ export function useMobilePlayerMedia(
       if (state.error) {
         setLoadError(state.error);
       }
-      if (pendingRate.current === null && validPlaybackRate(state.rate) && !samePlaybackRate(rateRef.current, state.rate)) {
+      if (pendingRate.current === null && tempHoldRateRef.current === null && validPlaybackRate(state.rate) && !samePlaybackRate(rateRef.current, state.rate)) {
         acceptRate(rateRef.current, state.rate, false, false);
       }
       callbacksRef.current.onNativeState(state);
@@ -314,8 +316,33 @@ export function useMobilePlayerMedia(
     }
   }, []);
 
+  const setTemporaryRate = useCallback((nextRate: number | null) => {
+    if (nextRate !== null) {
+      if (holdPrevRateRef.current === null) holdPrevRateRef.current = rateRef.current;
+      tempHoldRateRef.current = nextRate;
+      if (backend === "html5" && mediaRef.current) {
+        setHtmlPlaybackRate(mediaRef.current, nextRate);
+      } else if (backend === "native") {
+        void nativePlayerSetRate(nextRate).catch(() => {});
+      }
+      return;
+    }
+    if (holdPrevRateRef.current === null) {
+      tempHoldRateRef.current = null;
+      return;
+    }
+    const restore = holdPrevRateRef.current;
+    holdPrevRateRef.current = null;
+    tempHoldRateRef.current = null;
+    if (backend === "html5" && mediaRef.current) {
+      setHtmlPlaybackRate(mediaRef.current, restore);
+    } else if (backend === "native") {
+      void nativePlayerSetRate(restore).catch(() => {});
+    }
+  }, [backend, mediaRef]);
+
   return {
-    backend, mediaInfo, videoDims, loadError, setLoadError, rate, changeRate,
+    backend, mediaInfo, videoDims, loadError, setLoadError, rate, changeRate, setTemporaryRate,
     subtitles, setSubtitles, nativeTracks, selectNativeTrack,
   };
 }
@@ -337,6 +364,7 @@ export function useMobileSubtitles(
   useLayoutEffect(() => {
     setActiveSubId("");
     setCues([]);
+    setSubOffset(0);
     return () => { selection.current++; };
   }, [taskId]);
 

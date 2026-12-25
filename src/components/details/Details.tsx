@@ -81,6 +81,7 @@ export function Details({
   useEffect(() => {
     activeRequestRef.current = null;
     setPrecheck({ loading: false });
+    setShowMore(false);
     const initialTab: DetailsTabKey =
       taskStatus && DIAGNOSIS_TAB_STATUSES.includes(taskStatus)
         ? "diagnosis"

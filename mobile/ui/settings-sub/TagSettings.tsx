@@ -5,12 +5,13 @@ import { call, type Tag } from "../bridge";
 import { DEFAULT_TAG_COLOR, TagColorPicker } from "./TagColorPicker";
 import { formatTagsSummary } from "../settings-workbench";
 
-export function TagSettings({ tags, busy, runBusy, onReload, onNotify }: {
+export function TagSettings({ tags, busy, runBusy, onReload, onNotify, defaultOpen = false }: {
   tags: Tag[];
   busy: boolean;
   runBusy: (action: () => Promise<void>) => Promise<void>;
   onReload: () => Promise<void>;
   onNotify: (message: string) => void;
+  defaultOpen?: boolean;
 }) {
   const text = useSettingsText();
   const [draft, setDraft] = useState({ name: "", color: DEFAULT_TAG_COLOR });
@@ -44,23 +45,35 @@ export function TagSettings({ tags, busy, runBusy, onReload, onNotify }: {
 
   const inputLabel = text(edit ? "editTagName" : "newTagName");
   const tagBadge = formatTagsSummary(tags.length, text);
-  return <details className="settingsFold"><summary data-summary={tagBadge.text} data-summary-tone={tagBadge.tone}><TagIcon size={14} aria-hidden="true" /><span>{text("tags", { count: tags.length })}</span></summary>
-    <form className="tagCreateRow" onSubmit={event => { event.preventDefault(); save(); }}>
-      <input ref={input} value={active.name} maxLength={48} disabled={busy} onChange={e => update({ name: e.target.value })}
-        placeholder={inputLabel} aria-label={inputLabel} />
-      <button type="submit" disabled={busy || !active.name.trim()}>{edit ? text("saveTag") : <><Plus />{text("add")}</>}</button>
-      {edit && <button type="button" disabled={busy} onClick={() => setEdit(undefined)}>{text("cancelEdit")}</button>}
-    </form>
-    <TagColorPicker color={active.color} disabled={busy} onChange={color => update({ color })} />
-    {tags.length > 0 ? <div className="tagManageList">{tags.map(tag => <div key={tag.id} className="tagManageItem">
-      <span><i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}</span>
-      <div className="iconGroup">
-        <button type="button" className="icon" aria-label={text("editTag", { name: tag.name })} disabled={busy} onClick={() => {
-          setEdit({ ...tag, color: /^#[0-9a-f]{6}$/i.test(tag.color) ? tag.color : DEFAULT_TAG_COLOR });
-          input.current?.focus();
-        }}><Pencil /></button>
-        <button type="button" className="icon" aria-label={text("deleteTag", { name: tag.name })} disabled={busy} onClick={() => remove(tag)}><Trash2 /></button>
+  return <div className="settingsHubGroup">
+    <div className="settingsCardHead settingsBtGroupHead">
+      <h3 className="settingsHubGroupLabel">{text("tagsGroupLabel")}</h3>
+      <span className={`settingsStateBadge tone-${tagBadge.tone}`}>{tagBadge.text}</span>
+    </div>
+    <details className="settingsFold settingsFlatHeaderFold" open={defaultOpen || undefined} data-focus-target="tags">
+      <summary data-summary={tagBadge.text} data-summary-tone={tagBadge.tone}>
+        <TagIcon size={14} aria-hidden="true" />
+        <span>{text("tags", { count: tags.length })}</span>
+      </summary>
+      <div className="settingsCard settingsFlatCard settingsDataCard">
+        <form className="tagCreateRow" onSubmit={event => { event.preventDefault(); save(); }}>
+          <input ref={input} value={active.name} maxLength={48} disabled={busy} onChange={e => update({ name: e.target.value })}
+            placeholder={inputLabel} aria-label={inputLabel} />
+          <button type="submit" disabled={busy || !active.name.trim()}>{edit ? text("saveTag") : <><Plus />{text("add")}</>}</button>
+          {edit && <button type="button" disabled={busy} onClick={() => setEdit(undefined)}>{text("cancelEdit")}</button>}
+        </form>
+        <TagColorPicker color={active.color} disabled={busy} onChange={color => update({ color })} />
+        {tags.length > 0 ? <div className="tagManageList settingsCleanTagList">{tags.map(tag => <div key={tag.id} className="tagManageItem">
+          <span><i className="tagDot" style={{ background: tag.color || "var(--blue)" }} />{tag.name}</span>
+          <div className="iconGroup">
+            <button type="button" className="icon" aria-label={text("editTag", { name: tag.name })} disabled={busy} onClick={() => {
+              setEdit({ ...tag, color: /^#[0-9a-f]{6}$/i.test(tag.color) ? tag.color : DEFAULT_TAG_COLOR });
+              input.current?.focus();
+            }}><Pencil /></button>
+            <button type="button" className="icon" aria-label={text("deleteTag", { name: tag.name })} disabled={busy} onClick={() => remove(tag)}><Trash2 /></button>
+          </div>
+        </div>)}</div> : <p className="muted settingsDataEmpty">{text("noTags")}</p>}
       </div>
-    </div>)}</div> : <p className="muted">{text("noTags")}</p>}
-  </details>;
+    </details>
+  </div>;
 }

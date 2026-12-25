@@ -264,11 +264,32 @@ $("testUrl").addEventListener("keydown", (event) => {
   if (event.key === "Enter") runRuleTest();
 });
 
+let isDirty = false;
+function setDirty(next) {
+  isDirty = Boolean(next);
+}
+window.addEventListener("beforeunload", (event) => {
+  if (!isDirty) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    $("saveRules")?.click();
+  }
+});
+for (const id of [...fields, "interceptMagnet"]) {
+  const el = $(id);
+  if (el) el.addEventListener(id === "interceptMagnet" ? "change" : "input", () => setDirty(true));
+}
+
 $("saveRules").onclick = async () => {
   try {
     const rules = collect();
     await chrome.storage.local.set(rules);
     render(rules);
+    setDirty(false);
     showMessage("规则已保存，新下载会立即使用。", false);
   } catch (error) { showMessage(error.message || String(error), true); }
 };
@@ -294,6 +315,7 @@ $("importFile").onchange = async (event) => {
     const rules = parseImportedRules(JSON.parse(await file.text()));
     await chrome.storage.local.set(rules);
     render(rules);
+    setDirty(false);
     validateLive();
     showMessage("规则已导入并保存。", false);
   } catch (error) { showMessage(error.message || String(error), true); }

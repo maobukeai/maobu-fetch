@@ -259,7 +259,7 @@
         fabUrl = "";
       }
     }
-    if ((!fabUrl && fabMode !== "douyin-unavailable") || !isContextValid() || isFabHiddenHere()) {
+    if ((!fabUrl && fabMode !== "douyin-unavailable") || !isContextValid() || isFabHiddenHere() || Boolean(document.fullscreenElement)) {
       if (fabElement) { fabElement.remove(); fabElement = null; }
       return;
     }
@@ -312,11 +312,52 @@
     label.textContent = FAB_LABEL;
     fab.appendChild(label);
     fabLabel = label;
+    const hideBtn = document.createElement("button");
+    hideBtn.type = "button";
+    hideBtn.innerHTML = "<svg viewBox='0 0 12 12' width='10' height='10' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' aria-hidden='true'><path d='M2.5 2.5l7 7M9.5 2.5l-7 7'/></svg>";
+    hideBtn.title = "在此站点隐藏悬浮按钮";
+    hideBtn.setAttribute("aria-label", "在此站点隐藏悬浮按钮");
+    Object.assign(hideBtn.style, {
+      display: "none", alignItems: "center", justifyContent: "center",
+      marginLeft: "2px", padding: "2px", border: "none", borderRadius: "999px",
+      background: "transparent", color: "rgba(245,245,247,0.75)", cursor: "pointer",
+      lineHeight: "1", fontFamily: FONT_STACK,
+    });
+    hideBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    hideBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      hideFabForSite();
+    });
+    fab.appendChild(hideBtn);
     applyFabPosition(fab);
+    let fabIdleTimer = 0;
+    let fabHovered = false;
+    const scheduleFabFade = () => {
+      clearTimeout(fabIdleTimer);
+      fabIdleTimer = setTimeout(() => {
+        if (!fabHovered && !dragState && fab.isConnected) {
+          fab.style.opacity = "0.42";
+          hideBtn.style.display = "none";
+        }
+      }, 3000);
+    };
+    fab.addEventListener("mouseenter", () => {
+      fabHovered = true;
+      clearTimeout(fabIdleTimer);
+      fab.style.opacity = "1";
+      hideBtn.style.display = "inline-flex";
+    });
+    fab.addEventListener("mouseleave", () => {
+      fabHovered = false;
+      hideBtn.style.display = "none";
+      scheduleFabFade();
+    });
     requestAnimationFrame(() => {
       if (!fabElement) return;
       fab.style.opacity = "1";
       fab.style.transform = "translateY(0)";
+      scheduleFabFade();
     });
 
     // ---- 拖动 vs 点击：位移超过 6px 视为拖动，松手后吸附最近边缘 ----
@@ -335,8 +376,11 @@
       const dy = event.clientY - dragState.startY;
       if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
       dragState.moved = true;
-      const right = Math.max(8, Math.min(window.innerWidth - event.clientX - dragState.width / 2, window.innerWidth - 60));
-      const bottom = Math.max(8, Math.min(window.innerHeight - event.clientY - dragState.height / 2, window.innerHeight - 60));
+      fab.style.left = "auto";
+      const maxRight = Math.max(8, window.innerWidth - dragState.width - 8);
+      const maxBottom = Math.max(8, window.innerHeight - dragState.height - 8);
+      const right = Math.max(8, Math.min(window.innerWidth - event.clientX - dragState.width / 2, maxRight));
+      const bottom = Math.max(8, Math.min(window.innerHeight - event.clientY - dragState.height / 2, maxBottom));
       fab.style.right = `${right}px`;
       fab.style.bottom = `${bottom}px`;
       dragState.right = right;
@@ -344,9 +388,8 @@
     });
     fab.addEventListener("pointerup", (event) => {
       if (dragState?.moved && dragState.right != null) {
-        // 吸附到指针所在半侧的边缘（18px 标准边距），高度保留用户选择。
         const side = event.clientX < window.innerWidth / 2 ? "left" : "right";
-        const maxBottom = Math.max(8, window.innerHeight - 60);
+        const maxBottom = Math.max(8, window.innerHeight - dragState.height - 8);
         const bottom = Math.max(8, Math.min(window.innerHeight - event.clientY - dragState.height / 2, maxBottom));
         fabPos = { side, offset: 18, bottom: Math.round(bottom) };
         try { void chrome.storage.local.set({ fabPos }); } catch {}
@@ -354,7 +397,13 @@
       }
       const wasDrag = Boolean(dragState?.moved);
       dragState = null;
+      scheduleFabFade();
       if (wasDrag) suppressNextClick();
+    });
+    fab.addEventListener("pointercancel", () => {
+      dragState = null;
+      applyFabPosition(fab);
+      scheduleFabFade();
     });
 
     // 拖动结束后浏览器仍会派发 click；用一次性捕获拦截吞掉。
@@ -369,7 +418,7 @@
       clickSendTimer = setTimeout(() => { clickSendTimer = 0; sendToDesktop(); }, 260);
     }, true);
 
-    // 双击：回到默认位置（右下 18px）。
+    // 双击：回到当前站点默认位置（视频站自动避开播放器底栏）。
     fab.addEventListener("dblclick", (event) => {
       if (clickSuppressed) return;
       event.preventDefault();
@@ -378,8 +427,8 @@
       fabPos = null;
       try { void chrome.storage.local.remove("fabPos"); } catch {}
       fab.style.left = "auto";
-      fab.style.right = "18px";
-      fab.style.bottom = "18px";
+      fab.style.right = "24px";
+      fab.style.bottom = `${getDefaultFabBottom()}px`;
       showBadge("info", "悬浮按钮已回到默认位置");
     });
 
@@ -571,6 +620,10 @@
     showBadge("info", "已在此站点隐藏悬浮按钮，可在扩展弹窗中恢复");
     syncFab();
   }
+
+  document.addEventListener("fullscreenchange", () => {
+    try { syncFab(); } catch {}
+  });
 
   function showFabStatus(text, status = "normal", detail = "") {
     if (!fabLabel) return;

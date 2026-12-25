@@ -16,6 +16,7 @@ export interface PlayerStageProps {
   mediaInfo: PreviewInfo | null;
   fit: NativeFitMode;
   brightness: number;
+  usingNativeBrightness?: boolean;
   toast: string;
   toastAboveDock: boolean;
   gestureHud: StageGestureHud | null;
@@ -24,10 +25,6 @@ export interface PlayerStageProps {
   subtitleAppearance: SubtitleStyleConfig;
   onClick: () => void;
   onDoubleClick: () => void;
-  onTouchStart: (event: React.TouchEvent<HTMLDivElement>) => void;
-  onTouchMove: (event: React.TouchEvent<HTMLDivElement>) => void;
-  onTouchEnd: () => void;
-  onTouchCancel: () => void;
   onLoadedMetadata: () => void;
   onTimeUpdate: (currentSec: number) => void;
   onPlay: () => void;
@@ -46,6 +43,7 @@ export function PlayerStage({
   mediaInfo,
   fit,
   brightness,
+  usingNativeBrightness = false,
   toast,
   toastAboveDock,
   gestureHud,
@@ -54,10 +52,6 @@ export function PlayerStage({
   subtitleAppearance,
   onClick,
   onDoubleClick,
-  onTouchStart,
-  onTouchMove,
-  onTouchEnd,
-  onTouchCancel,
   onLoadedMetadata,
   onTimeUpdate,
   onPlay,
@@ -75,18 +69,36 @@ export function PlayerStage({
       className="mpStage"
       onClick={onClick}
       onDoubleClick={onDoubleClick}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
-      onTouchCancel={onTouchCancel}
     >
-      {brightness < 100 && <div className="mpDimmer" style={{ opacity: ((100 - brightness) / 100) * 0.72 }} />}
+      {!usingNativeBrightness && brightness < 100 && (
+        <div className="mpDimmer" style={{ opacity: ((100 - brightness) / 100) * 0.72 }} />
+      )}
       {toast && <div className={toastAboveDock ? "mpToast aboveDock" : "mpToast"} role="status">{toast}</div>}
-      {gestureHud && (
-        <div className="mpGestureHud" role="status">
-          {gestureHud.mode === "seek" ? <FastForward size={16} />
-            : gestureHud.mode === "brightness" ? <Sun size={16} /> : <Volume2 size={16} />}
+      {gestureHud?.mode === "speed" && (
+        <div className="mpHoldSpeedPill" role="status">
+          <FastForward size={14} />
           <span>{gestureHud.label}</span>
+        </div>
+      )}
+      {gestureHud && gestureHud.mode !== "speed" && (
+        <div className={`mpGestureHud${gestureHud.canceled ? " isCanceled" : ""}`} role="status">
+          <div className="mpGestureHudRow">
+            {gestureHud.mode === "seek" ? <FastForward size={16} />
+              : gestureHud.mode === "brightness" ? <Sun size={16} /> : <Volume2 size={16} />}
+            <span>{gestureHud.label}</span>
+            {gestureHud.deltaLabel && (
+              <em className={`mpGestureDelta${gestureHud.canceled ? " isCanceled" : ""}`}>{gestureHud.deltaLabel}</em>
+            )}
+          </div>
+          {typeof gestureHud.progress === "number" && (
+            <div className="mpGestureMeter">
+              <div
+                className={`mpGestureMeterFill${gestureHud.boost ? " isBoost" : ""}`}
+                style={{ width: `${Math.max(0, Math.min(100, gestureHud.progress))}%` }}
+              />
+            </div>
+          )}
+          {gestureHud.hintLabel && <small className="mpGestureHint">{gestureHud.hintLabel}</small>}
         </div>
       )}
       {loadError ? (

@@ -374,86 +374,39 @@ async function checkSettingsCategorySlider(page, showcaseDir) {
   await dismissToast(page);
 
   await clickButtonIn(page, ".bottomNav", "下载设置", "Switch to Settings tab");
-  await page.waitForSelector(".settingsCatStrip .settingsCatSlider", { timeout: 5000 });
+  await page.waitForSelector(".settingsHubPage .settingsHubRow", { timeout: 5000 });
 
-  const initialSlider = await page.evaluate(() => {
-    const slider = document.querySelector(".settingsCatStrip .settingsCatSlider");
-    const pills = Array.from(document.querySelectorAll(".settingsCatStrip .settingsCatPill"));
+  const hubSummary = await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll(".settingsHubPage [data-hub-row]"));
     return {
-      pillCount: pills.length,
-      pillLabels: pills.map(p => (p.textContent || "").trim()),
-      sliderWidth: slider ? slider.getBoundingClientRect().width : 0,
-      transform: slider ? slider.style.transform : "",
+      rowCount: rows.length,
+      rowIds: rows.map(r => r.getAttribute("data-hub-row")),
+      groupCount: document.querySelectorAll(".settingsHubPage .settingsHubGroup").length,
+      hasInlineTheme: Boolean(document.querySelector('.settingsHubPage [role="radiogroup"]')),
+      hasInlineLanguage: Boolean(document.querySelector('.settingsHubPage [role="combobox"]')),
+      hasTopVersionPill: Boolean(document.querySelector(".topBar .verPill")),
+      hasPersistentSearch: Boolean(document.querySelector('.settingsHubPage input[type="search"]')),
+      hasCategoryStrip: Boolean(document.querySelector(".settingsCatStrip")),
+      hasDuplicateStats: Boolean(document.querySelector(".settingsHubPage .statsSummary")),
+      hasIdleSaveBar: Boolean(document.querySelector(".settingsSaveBar")),
     };
   });
-  assert.equal(initialSlider.pillCount, 6, `Settings must render 6 category pills (got ${initialSlider.pillCount})`);
-  assert.ok(initialSlider.sliderWidth > 20, `Initial .settingsCatSlider width must be > 20px (got ${initialSlider.sliderWidth})`);
+  assert.equal(hubSummary.rowCount, 7, `Plan A Settings hub must show 7 clean rows (got ${hubSummary.rowCount})`);
+  assert.equal(hubSummary.groupCount, 3, `Plan A Settings hub must use 3 balanced groups (got ${hubSummary.groupCount})`);
+  assert.equal(hubSummary.hasInlineTheme, true, "Settings hub must inline theme segmented control");
+  assert.equal(hubSummary.hasInlineLanguage, true, "Settings hub must inline language selector");
+  assert.equal(hubSummary.hasTopVersionPill, false, "Settings topBar must not duplicate version pill");
+  assert.equal(hubSummary.hasPersistentSearch, false, "Settings hub must hide search input by default");
+  assert.equal(hubSummary.hasCategoryStrip, false, "Settings hub must not show legacy category strip");
+  assert.equal(hubSummary.hasDuplicateStats, false, "Settings hub must not duplicate 3-box stats card");
+  assert.equal(hubSummary.hasIdleSaveBar, false, "Settings hub must hide save bar when clean");
 
-  const measuredX = [];
-  for (let i = 0; i < initialSlider.pillCount; i++) {
-    await page.evaluate(idx => {
-      const pills = document.querySelectorAll(".settingsCatStrip .settingsCatPill");
-      pills[idx]?.click();
-    }, i);
-    await page.waitForFunction(idx => {
-      const pills = document.querySelectorAll(".settingsCatStrip .settingsCatPill");
-      const active = pills[idx];
-      const slider = document.querySelector(".settingsCatStrip .settingsCatSlider");
-      if (!active || !slider || !active.classList.contains("active")) return false;
-      const m = slider.style.transform.match(/translate3d\(\s*([-\d.]+)px/);
-      if (!m) return false;
-      const x = parseFloat(m[1]);
-      return Math.abs(x - active.offsetLeft) <= 2;
-    }, { timeout: 4000 }, i);
-
-    const stepState = await page.evaluate(idx => {
-      const pill = document.querySelectorAll(".settingsCatStrip .settingsCatPill")[idx];
-      const slider = document.querySelector(".settingsCatStrip .settingsCatSlider");
-      const m = (slider?.style.transform || "").match(/translate3d\(\s*([-\d.]+)px/);
-      return {
-        label: (pill?.textContent || "").trim(),
-        pressed: pill?.getAttribute("aria-pressed"),
-        offsetLeft: pill?.offsetLeft ?? -1,
-        offsetWidth: pill?.offsetWidth ?? -1,
-        sliderX: m ? parseFloat(m[1]) : NaN,
-        sliderStyleWidth: parseFloat(slider?.style.width || "0"),
-        transform: slider?.style.transform || "",
-      };
-    }, i);
-    assert.equal(stepState.pressed, "true", `Pill ${stepState.label} must have aria-pressed="true"`);
-    assert.ok(
-      Number.isFinite(stepState.sliderX) && Math.abs(stepState.sliderX - stepState.offsetLeft) <= 2,
-      `Slider X must match pill ${stepState.label} offsetLeft (${stepState.sliderX} vs ${stepState.offsetLeft})`,
-    );
-    assert.ok(
-      Math.abs(stepState.sliderStyleWidth - stepState.offsetWidth) <= 2,
-      `Slider width must match pill ${stepState.label} offsetWidth (${stepState.sliderStyleWidth} vs ${stepState.offsetWidth})`,
-    );
-    measuredX.push(stepState.sliderX);
-
-    if (showcaseDir && i === 2) {
-      await waitForUiSettled(page, 300);
-      await assertNoHorizontalOverflow(page, [".settingsPage", ".settingsWorkbench"], "settings-slider-390-light");
-      await page.screenshot({ path: join(showcaseDir, "r5-mobile-settings-slider-light.png") });
-    }
+  await assertNoHorizontalOverflow(page, [".settingsHubPage", ".settingsHubBody"], "settings-hub-390-light");
+  if (showcaseDir) {
+    await waitForUiSettled(page, 260);
+    await page.screenshot({ path: join(showcaseDir, "r5-mobile-settings-hub-light.png") });
   }
-
-  for (let i = 1; i < measuredX.length; i++) {
-    assert.ok(
-      measuredX[i] > measuredX[i - 1],
-      `Slider X must advance monotonically across all 6 pills (positions: ${measuredX.join(", ")})`,
-    );
-  }
-
-  // Restore to 全部 so Settings subpage navigation finds 站点登录态管理 immediately
-  await page.evaluate(() => {
-    document.querySelectorAll(".settingsCatStrip .settingsCatPill")[0]?.click();
-  });
-  await page.waitForFunction(
-    () => document.querySelectorAll(".settingsCatStrip .settingsCatPill")[0]?.classList.contains("active"),
-    { timeout: 3000 },
-  );
-  return { pillCount: initialSlider.pillCount, pillLabels: initialSlider.pillLabels, measuredX };
+  return { pillCount: hubSummary.rowCount, pillLabels: hubSummary.rowIds, measuredX: [] };
 }
 
 async function checkLanSyncAndMediaSessions(page, showcaseDir) {
@@ -461,16 +414,18 @@ async function checkLanSyncAndMediaSessions(page, showcaseDir) {
   await setTheme(page, "dark");
   await dismissToast(page);
 
-  // Navigate to MediaSessionsPage from Settings
+  // Navigate to MediaSessionsPage from Settings -> 工具与规则
   await clickButtonIn(page, ".bottomNav", "下载设置", "Switch to Settings tab for MediaSessions");
-  await page.waitForSelector(".settingsPage", { timeout: 5000 });
-  await clickButtonIn(page, ".settingsPage", /站点登录态管理/, "Open MediaSessionsPage");
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+  await clickButtonIn(page, ".settingsHubPage", /实用工具/, "Open Tools sub-page");
+  await page.waitForSelector(".settingsSubPage", { timeout: 5000 });
+  await clickButtonIn(page, ".settingsSubPage", /站点登录态管理/, "Expand MediaSessions accordion");
   await page.waitForSelector(".sessPage", { timeout: 5000 });
   await page.waitForSelector("[data-sessions-pc-sync]", { timeout: 5000 });
 
   const syncBtnText = await page.$eval("[data-sessions-pc-sync]", el => (el.textContent || "").trim());
   assert.ok(syncBtnText.includes("从电脑同步"), `Expected 从电脑同步 button (got: ${syncBtnText})`);
-  await assertNoHorizontalOverflow(page, [".sessPage", ".sessPcSyncCard"], "media-sessions-390-dark");
+  await assertNoHorizontalOverflow(page, [".sessPage", ".sessPcSyncRow"], "media-sessions-390-dark");
 
   // Click 从电脑同步 -> opens LanDropSheet
   await page.click("[data-sessions-pc-sync]");
@@ -551,8 +506,8 @@ async function checkLanSyncAndMediaSessions(page, showcaseDir) {
   }
 
   await closeSheetIfOpen(page);
-  await clickButtonIn(page, ".sessPage .subBar", /返回/, "Return from MediaSessionsPage");
-  await page.waitForSelector(".settingsPage", { timeout: 5000 });
+  await clickButtonIn(page, ".subBar", /返回/, "Return from Tools to Settings hub");
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
   await dismissToast(page);
   return syncState;
 }
@@ -670,15 +625,13 @@ async function checkResponsiveAuditMatrix(page, showcaseDir) {
       mediaHeights.push({ tag, height: Number(media.toolbarHeight.toFixed(1)) });
       await assertNoHorizontalOverflow(page, [".topBar", ".mlRoot", ".mlToolbarRow"], `r5-media-${tag}`);
 
-      // 3. Settings tab: slider present + uniform topBar + zero overflow
+      // 3. Settings tab: clean hub index + uniform topBar + zero overflow
       await clickButtonIn(page, ".bottomNav", "下载设置", `Settings tab in ${tag}`);
-      await page.waitForSelector(".settingsCatStrip .settingsCatSlider", { timeout: 5000 });
+      await page.waitForSelector(".settingsHubPage .settingsHubRow", { timeout: 5000 });
       const settingsTop = await measureTopBar();
       assert.ok(settingsTop && Math.abs(settingsTop.barHeight - tasksTop.barHeight) <= 0.5, `Settings .topBar height must match Tasks (${tag}, tasks=${tasksTop.barHeight}, settings=${settingsTop?.barHeight})`);
       assert.ok(Math.abs(settingsTop.imgTop - tasksTop.imgTop) <= 0.5, `Settings logo top must match Tasks (${tag}, tasks=${tasksTop.imgTop}, settings=${settingsTop.imgTop})`);
-      const sliderW = await page.$eval(".settingsCatStrip .settingsCatSlider", el => el.getBoundingClientRect().width);
-      assert.ok(sliderW > 20, `Settings slider width must be > 20px (${tag}, got ${sliderW})`);
-      await assertNoHorizontalOverflow(page, [".topBar", ".settingsPage", ".settingsWorkbench"], `r5-settings-${tag}`);
+      await assertNoHorizontalOverflow(page, [".topBar", ".settingsHubPage", ".settingsHubBody"], `r5-settings-${tag}`);
     }
   }
   return { fabGaps, mediaHeights };

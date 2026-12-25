@@ -279,8 +279,10 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
     () => !exactLinks && hasMixedLinksNoise(text, cleanMixedLinks),
     [exactLinks, text, cleanMixedLinks],
   );
+  const [textBeforeClean, setTextBeforeClean] = useState<string | null>(null);
   function handleExtractCleanLinks() {
     if (cleanMixedLinks.length < 2) return;
+    setTextBeforeClean(text);
     const preservedCode = code.trim() || extractSharePasscode(text, cleanMixedLinks[0]);
     changeText(cleanMixedLinks.join("\n"), undefined, preservedCode);
   }
@@ -635,8 +637,21 @@ export function Composer({ input, close, added, onLocateTask, onConfirmation, su
         <section className="composerInputCard">
           <textarea id="composer-url-input" aria-label={tr("input")} autoCapitalize="none" spellCheck={false} value={text} disabled={busy}
             onChange={e => changeText(e.target.value)} placeholder={tr("placeholder")} rows={media.view ? 2 : 3} />
-          {(curlParsed || showExtractCleanLinks) && (
+          {(curlParsed || showExtractCleanLinks || textBeforeClean !== null) && (
             <div className="composerSmartBar">
+              {textBeforeClean !== null && (
+                <button
+                  type="button"
+                  className="composerSmartInspectBtn"
+                  disabled={busy}
+                  onClick={() => {
+                    changeText(textBeforeClean);
+                    setTextBeforeClean(null);
+                  }}
+                >
+                  <span>撤销提取</span>
+                </button>
+              )}
               {curlParsed && (
                 <div className="composerSmartBadge" role="status">
                   <Terminal size={13} aria-hidden="true" />

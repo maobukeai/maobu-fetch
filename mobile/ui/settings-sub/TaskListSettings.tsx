@@ -10,10 +10,11 @@ interface TaskListFile {
   content: string;
 }
 
-export function TaskListSettings({ onNotify, onReview, backRef }: {
+export function TaskListSettings({ onNotify, onReview, backRef, defaultOpen = false }: {
   onNotify: (message: string) => void;
   onReview?: () => void;
   backRef?: RefObject<(() => boolean) | null>;
+  defaultOpen?: boolean;
 }) {
   const text = useSettingsText();
   const [review, setReview] = useState<{ file: TaskListFile; counts: TaskListCounts }>();
@@ -75,31 +76,43 @@ export function TaskListSettings({ onNotify, onReview, backRef }: {
     onNotify(text("taskListImported", { count: result.tasks_imported, skipped, failed }));
   });
 
-  return <details className="settingsFold" aria-busy={busy}>
-    <summary data-summary={text("summaryTaskList")}><ListChecks size={14} aria-hidden="true" /><span>{text("taskList")}</span></summary>
-    <p className="muted">{text("taskListHint")}</p>
-    <div className="tools">
-      <button type="button" disabled={busy} onClick={exportTasks}><Download />{text("exportTaskList")}</button>
-      <button type="button" disabled={busy} onClick={selectFile}><Upload />{text("chooseTaskList")}</button>
+  return <div className="settingsHubGroup">
+    <div className="settingsCardHead settingsBtGroupHead">
+      <h3 className="settingsHubGroupLabel">{text("taskListGroupLabel")}</h3>
+      <span className="settingsStateBadge tone-muted">{text("summaryTaskList")}</span>
     </div>
-    {error && !review && <p className="error" role="alert">{error}</p>}
-    {review && <Sheet title={text("previewTaskList")} subtitle={review.file.name} close={cancel} closeLabel={text("close")} dismissible={!busy}
-      className="taskListImportSheet" footer={<div className="tools">
-        <button type="button" disabled={busy} onClick={cancel}>{text("cancel")}</button>
-        <button type="button" className="primary" disabled={busy || review.counts.task_count <= 0} onClick={importTasks}>
-          {text(busy ? "importing" : "confirmImportTasks")}
-        </button>
-      </div>}>
-      <dl className="facts">
-        <div><dt>{text("eligibleTasks")}</dt><dd>{text("completedCount", { count: review.counts.task_count })}</dd></div>
-        <div><dt>{text("skippedTasks")}</dt><dd>{text("completedCount", { count: review.counts.skipped_tasks })}</dd></div>
-      </dl>
-      {review.counts.media_task_count > 0 && <p className="mutedSmall">{text("countMediaTasks", { count: review.counts.media_task_count })}</p>}
-      {review.counts.magnet_task_count > 0 && <p className="mutedSmall">{text("countMagnetTasks", { count: review.counts.magnet_task_count })}</p>}
-      {review.counts.task_count > 0
-        ? <p className="muted">{text("importedPaused")}</p>
-        : <p className="muted" role="status">{text("nothingToImport")}</p>}
-      {error && <p className="error" role="alert">{error}</p>}
-    </Sheet>}
-  </details>;
+    <details className="settingsFold settingsFlatHeaderFold" aria-busy={busy} open={defaultOpen || undefined} data-focus-target="taskList">
+      <summary data-summary={text("summaryTaskList")}><ListChecks size={14} aria-hidden="true" /><span>{text("taskList")}</span></summary>
+      <div className="settingsCard settingsFlatCard settingsDataCard">
+        <div className="settingsDataBtnRow">
+          <button type="button" disabled={busy} aria-label={text("exportTaskList")} onClick={exportTasks}>
+            <Download size={14} aria-hidden="true" /><span>{text("taskListExportShort")}</span>
+          </button>
+          <button type="button" disabled={busy} aria-label={text("chooseTaskList")} onClick={selectFile}>
+            <Upload size={14} aria-hidden="true" /><span>{text("taskListImportShort")}</span>
+          </button>
+        </div>
+        {error && !review && <p className="error" role="alert">{error}</p>}
+      </div>
+      <p className="settingsGroupFooterNote">{text("taskListHint")}</p>
+      {review && <Sheet title={text("previewTaskList")} subtitle={review.file.name} close={cancel} closeLabel={text("close")} dismissible={!busy}
+        className="taskListImportSheet" footer={<div className="tools">
+          <button type="button" disabled={busy} onClick={cancel}>{text("cancel")}</button>
+          <button type="button" className="primary" disabled={busy || review.counts.task_count <= 0} onClick={importTasks}>
+            {text(busy ? "importing" : "confirmImportTasks")}
+          </button>
+        </div>}>
+        <dl className="facts">
+          <div><dt>{text("eligibleTasks")}</dt><dd>{text("completedCount", { count: review.counts.task_count })}</dd></div>
+          <div><dt>{text("skippedTasks")}</dt><dd>{text("completedCount", { count: review.counts.skipped_tasks })}</dd></div>
+        </dl>
+        {review.counts.media_task_count > 0 && <p className="mutedSmall">{text("countMediaTasks", { count: review.counts.media_task_count })}</p>}
+        {review.counts.magnet_task_count > 0 && <p className="mutedSmall">{text("countMagnetTasks", { count: review.counts.magnet_task_count })}</p>}
+        {review.counts.task_count > 0
+          ? <p className="muted">{text("importedPaused")}</p>
+          : <p className="muted" role="status">{text("nothingToImport")}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+      </Sheet>}
+    </details>
+  </div>;
 }

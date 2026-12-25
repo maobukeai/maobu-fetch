@@ -28,6 +28,7 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     private final java.util.List<android.app.Dialog> activeDialogs = new java.util.ArrayList<>();
     private String themeMode = "system";
     private boolean immersiveMode;
+    private boolean externalIntentPending;
     static final int REQ_LAN_QR_SCAN = 4401;
     private int pendingQrScanId = -1;
     private final PendingIncoming incoming = new PendingIncoming();
@@ -53,7 +54,8 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
             NativePlayerExtras.showWebViewUnavailable(this);
             return;
         }
-        shell = LocalPage.mountSafeRoot(this, web, () -> immersiveMode);
+        shell = LocalPage.mountSafeRoot(this, web,
+                () -> immersiveMode || (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()));
         nativePlayer = new NativeMediaPlayer(this, shell, web);
         themeMode = MobileCommands.normalizeTheme(getSharedPreferences(MobileCommands.PREFS, MODE_PRIVATE)
                 .getString(MobileCommands.KEY_THEME_MODE, "system"));
@@ -87,6 +89,16 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     public WebView primaryWebView() { return web; }
     public JSONObject nativePlayerState() { return nativePlayer == null ? new JSONObject() : nativePlayer.stateSnapshot(); }
     boolean isImmersiveMode() { return immersiveMode; }
+    boolean isExternalIntentPending() { return externalIntentPending; }
+    void markExternalIntentPending() {
+        externalIntentPending = true;
+        if (nativePlayer != null) nativePlayer.syncPipParams();
+    }
+    void clearExternalIntentPending() {
+        if (!externalIntentPending) return;
+        externalIntentPending = false;
+        if (nativePlayer != null) nativePlayer.syncPipParams();
+    }
     void refreshSystemBars() { colors(); }
 
     public int[] safeInsetsSnapshot() {
@@ -141,19 +153,29 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (nativePlayer != null && nativePlayer.isPlaying() && !isInPictureInPictureMode()) {
-            NativePlayerExtras.enterPip(this, nativePlayer.videoWidth(), nativePlayer.videoHeight());
+        if (externalIntentPending) return;
+        if (nativePlayer != null && nativePlayer.canAutoEnterPip() && !isInPictureInPictureMode()) {
+            nativePlayer.enterPipInternal();
         }
     }
 
     @Override public void onPictureInPictureModeChanged(boolean isInPip, Configuration next) {
         super.onPictureInPictureModeChanged(isInPip, next);
-        try { emitEvent("pip-changed", NativeEngine.args("active", isInPip)); } catch (Exception ignored) {}
-        if (!isInPip) {
+        if (isInPip) {
+            if (shell != null) AppUpdater.setSpacers(shell, 0, 0, 0, 0);
+        } else if (!isFinishing() && !destroyed) {
             colors();
             if (shell != null) { shell.root.requestApplyInsets(); shell.root.post(shell.root::requestApplyInsets); }
         }
-        if (nativePlayer != null) nativePlayer.onViewportChanged();
+        try { emitEvent("pip-changed", NativeEngine.args("active", isInPip)); } catch (Exception ignored) {}
+        if (nativePlayer != null) {
+            nativePlayer.scheduleViewportRefresh();
+            if (!isInPip && shell != null) {
+                shell.root.post(() -> {
+                    if (!visible && nativePlayer != null) nativePlayer.onActivityPause();
+                });
+            }
+        }
     }
 
     @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); acceptIntent(intent); }
@@ -172,6 +194,7 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
 
     @Override protected void onResume() {
         super.onResume();
+        clearExternalIntentPending();
         if (ready && !destroyed) {
             evaluate("window.dispatchEvent(new Event('maobu-notification-resumed'))");
             if (clipLinks != null) clipLinks.focus(hasWindowFocus());
@@ -403,6 +426,7 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        clearExternalIntentPending();
         super.onActivityResult(request, result, data);
         if (request == DocumentActions.PICK || request == DocumentActions.SAVE
                 || request == DocumentActions.PICK_JSON || request == DocumentActions.SAVE_JSON
@@ -428,6 +452,7 @@ public final class MainActivity extends Activity implements TransferRuntime.Obse
             catch (Exception ignored) {}
         }
         pendingQrScanId = id;
+        markExternalIntentPending();
         startActivityForResult(new Intent(this, LanDropScannerActivity.class), REQ_LAN_QR_SCAN);
     }
 

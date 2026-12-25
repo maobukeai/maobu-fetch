@@ -950,6 +950,15 @@ try {
     }
   }
   async function has(text) { await page.waitForFunction(t => document.body.innerText.includes(t), {}, text); }
+  async function openHub(rowId) {
+    await page.waitForSelector(`.settingsHubPage [data-hub-row="${rowId}"]`, { timeout: 5000 });
+    await page.click(`[data-hub-row="${rowId}"]`);
+    await page.waitForSelector(".settingsSubPage", { timeout: 5000 });
+  }
+  async function backToHub() {
+    await page.evaluate(() => window.maobuBack());
+    await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+  }
   async function nativePosition(currentMs, state = {}) {
     await page.evaluate((currentMs, state) => window.maobuEvents([{
       name: "native-player-state",
@@ -989,22 +998,34 @@ try {
     await page.screenshot({ path: join(out, "compose-" + theme + ".png") });
     await click("开始下载"); await has("已添加 1 个下载任务");
     assert.equal(await page.evaluate(() => window.taskAddCalls.at(-1)?.url), "https://example.org/file.zip");
-    await click("下载设置"); await has("关于与检查更新"); await has("站点登录态管理"); await has("清理规则与预设");
-    await has("外观与主题"); await has("BT 上传限速"); await has("累计完成");
+    await click("下载设置");
+    await has("跟随系统"); await has("界面语言"); await has("下载保存目录"); await has("下载与限速");
+    await has("网络与 BT"); await has("通知与归档"); await has("实用工具");
+    await has("数据与备份"); await has("关于与检查更新");
+    assert.equal(await page.$(".topBar .verPill"), null, "Settings topBar must not duplicate version pill");
+    assert.equal(await page.$(".settingsSaveBar"), null, "Clean Settings hub must hide save bar");
     if (theme === "light") {
+      await openHub("downloads");
       await click("低内存模式");
       await click("完成后校验 SHA-256");
+      await page.waitForSelector(".settingsSaveBar.isDirty");
+      await backToHub();
     }
     await page.evaluate(() => { document.querySelector(".toast")?.click(); });
     await page.screenshot({ path: join(out, "settings-top-" + theme + ".png") });
-    await click("保存设置");
-    await page.waitForFunction(() => window.lastSavedSettings?.low_memory_mode === true
-      && window.lastSavedSettings?.verify_after_download === true);
+    if (theme === "light") {
+      await click("保存设置");
+      await page.waitForFunction(() => window.lastSavedSettings?.low_memory_mode === true
+        && window.lastSavedSettings?.verify_after_download === true);
+      await page.waitForSelector(".settingsSaveBar", { hidden: true });
+    }
     await click("任务列表");
   }
 
   // Cache inspection is read-only, cancellation discards the preview, and confirmation uses the reviewed key.
   await click("下载设置");
+  await page.click('[data-hub-row="storage"]');
+  await page.waitForSelector(".settingsHubStorageDrawer");
   await click("检查下载残留");
   await has("找到 3 个没有关联任务的临时分片，占用 4.0 KB。");
   assert.deepEqual(await page.evaluate(() => window.downloadCacheClearCalls), []);
@@ -1026,6 +1047,8 @@ try {
   await click("确认清理分片");
   await has("已清理 3 个下载分片（4.0 KB）");
   assert.deepEqual(await page.evaluate(() => window.downloadCacheClearCalls), ["cache-review-2"]);
+  await page.click('[data-hub-row="storage"]');
+  await page.waitForSelector(".settingsHubStorageDrawer", { hidden: true });
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
   await click("任务列表");
 
@@ -1789,14 +1812,16 @@ try {
   await page.click('.topBar [data-media-search-toggle]');
   await page.waitForSelector('.mlSearchBar', { hidden: true });
 
-  const mediaOpenChoice = '[role="combobox"][aria-label="已完成媒体的打开方式"]';
+  const mediaOpenChoice = '[role="combobox"][aria-label="媒体打开方式"]';
   await click("下载设置");
+  await openHub("downloads");
   await page.waitForSelector(mediaOpenChoice);
   assert.equal(await page.$$eval("select", nodes => nodes.length), 0, "Settings must use CustomSelect instead of raw <select>");
   assert.equal(await getSelectValue(page, mediaOpenChoice), "builtin");
   await pickSelect(page, mediaOpenChoice, "system");
   await click("保存设置");
   await page.waitForFunction(() => window.lastSavedSettings?.open_file_action === "system");
+  await backToHub();
   await click("任务列表");
   const openSystem = '[aria-label="用系统应用打开"]';
   const doneVideoRow = '.taskRow:has([aria-label="更多操作 航拍城市夜景-4K.mp4"])';
@@ -1832,11 +1857,13 @@ try {
   assert.equal(await page.$('.mpOverlay'), null);
   await page.evaluate(() => { window.failFileOpen = false; });
   await click("下载设置");
+  await openHub("downloads");
   await page.waitForSelector(mediaOpenChoice);
   assert.equal(await getSelectValue(page, mediaOpenChoice), "system");
   await pickSelect(page, mediaOpenChoice, "builtin");
   await click("保存设置");
   await page.waitForFunction(() => window.lastSavedSettings?.open_file_action === "builtin");
+  await backToHub();
   await click("任务列表");
   await page.evaluate(() => window.maobuEvents([{ name: "task-removed", payload: { id: "bt-completed-ui" } }]));
 
@@ -2266,22 +2293,22 @@ try {
   await page.evaluate(() => window.maobuBack());
   await page.evaluate(() => window.maobuEvents([{ name: "task-removed", payload: { id: "done-img-two" } }]));
 
-  // 5. Full-Page Settings Tab: Theme switch, Proxy Test, Tracker update, Compat matrix, Tags, Backup
+  // 5. Settings Hub Inline Theme & Sub-pages: Downloads, Alerts, Network/Proxy/Tracker, Data/Tags
   await click("下载设置");
   await click("浅色");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
   await click("深色");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   await click("跟随系统");
+  await openHub("downloads");
   await page.evaluate(() => window.maobuEvents([{ name: "network", payload: true }, { name: "metered", payload: true }]));
   await has("当前为计量网络");
   await page.evaluate(() => window.maobuEvents([{ name: "network", payload: false }, { name: "metered", payload: false }]));
   await has("当前离线");
   await page.evaluate(() => window.maobuEvents([{ name: "network", payload: true }, { name: "metered", payload: false }]));
   await has("当前为非计量网络");
-  await page.locator(".settingsPage details.settingsFold > summary").filter(
-    summary => summary.textContent.trim() === "下载通知与提示音",
-  ).click();
+  await backToHub();
+  await openHub("alerts");
   await page.waitForFunction(() => Number.isInteger(window.notificationAccessReads));
   const readsBeforeNotificationResume = await page.evaluate(() => window.notificationAccessReads);
   await page.evaluate(() => {
@@ -2325,6 +2352,8 @@ try {
   }
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
+  await backToHub();
+  await openHub("downloads");
   await click("分时段限速");
   for (const [label, time] of [["限速开始时间", "22:30"], ["限速结束时间", "06:15"]]) {
     await page.$eval(`input[aria-label="${label}"]`, (input, value) => {
@@ -2344,9 +2373,14 @@ try {
     return [saved.notifications, saved.notify_on_complete, saved.completion_sound_enabled,
       saved.notify_on_failure, saved.notify_failure_sound_enabled];
   }), [true, false, false, true, true]);
+  await backToHub();
   await click("任务列表"); await click("下载设置");
+  await openHub("downloads");
   await page.waitForSelector('button[role="switch"][aria-label="分时段限速"][aria-checked="true"]');
-  assert.deepEqual(await page.$$eval('.settingsCard input[type="time"]', fields => fields.map(field => field.value)), ["22:30", "06:15"]);
+  assert.deepEqual(await page.$$eval('.settingsSpeedCard input[type="time"]', fields => fields.map(field => field.value)), ["22:30", "06:15"]);
+  await click("5 MB/s");
+  await backToHub();
+  await openHub("network");
   await page.evaluate(() => {
     Array.from(document.querySelectorAll("details.settingsFold")).forEach(fold => { fold.open = true; });
   });
@@ -2358,7 +2392,8 @@ try {
   assert.deepEqual(await page.evaluate(() => window.lastCall), { name: "proxy_test", args: {
     proxy_url: "https://proxy.example.org:8443", username: "", password: "synthetic-password", use_saved_password: false,
   } });
-  await click("5 MB/s");
+  await backToHub();
+  await openHub("data");
   await page.type('input[aria-label="新标签名称"]', "重要归档");
   await click("添加"); await has("重要归档");
   await click("编辑标签 工作资料");
@@ -2367,12 +2402,14 @@ try {
   await click("颜色 #6f42c1");
   await click("保存标签"); await has("已更新标签「项目资料」");
   assert.deepEqual(await page.evaluate(() => window.updatedTag), { id: "tag-work", name: "项目资料", color: "#6f42c1" });
+  await backToHub();
   await click("任务列表");
   await click("搜索任务");
   await page.locator('input[aria-label="搜索文件名、链接或标签"]').fill("项目资料");
   await page.waitForFunction(() => [...document.querySelectorAll(".taskTitle")].some(el => el.textContent === "Linux-2026-ARM64.iso"));
   await click("搜索任务");
   await click("下载设置");
+  await openHub("network");
   await page.waitForSelector(".settingsFold");
   await page.evaluate(() => { document.querySelectorAll("details.settingsFold").forEach(fold => { fold.open = true; }); });
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
@@ -2381,10 +2418,11 @@ try {
     await page.$eval(".settingsFold", n => n.scrollIntoView());
     await page.screenshot({ path: join(out, `v2-settings-advanced-${theme}.png`) });
   }
+  await backToHub();
 
   // 5b. Phase 4: Startup Update Reminder, UpdateModal (checksum failure -> download progress -> verify -> install), About, Sessions, Rules
   assert.equal(await page.$eval(".app", el => el.getAttribute("data-has-update")), "true", "Expected Settings tab update badge");
-  await page.$eval(".settingsNavList", n => n.scrollIntoView());
+  await page.$eval('[data-hub-row="about"]', n => n.scrollIntoView());
   await page.evaluate(() => {
     Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("关于与检查更新")).click();
   });
@@ -2447,7 +2485,7 @@ try {
     return Boolean(quark && quark.innerText.includes("已验证") && !quark.innerText.includes("未验证"));
   }, { timeout: 5000 });
   assert.equal(await page.evaluate(() => window.phase4Calls.at(-1).name), "platform_compatibility_verify");
-  await click("全部 15 平台");
+  await click("全部（6）");
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
   for (const theme of ["light", "dark"]) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
@@ -2475,10 +2513,10 @@ try {
   await click("稍后安装");
   await click("返回设置");
 
-  // Site Sessions Sub-page (zero plaintext cookie check + single-site clear)
-  await page.evaluate(() => {
-    Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("站点登录态管理")).click();
-  });
+  // Site Sessions accordion inside Tools
+  await openHub("tools");
+  await page.click('[data-tool-toggle="sessions"]');
+  await page.waitForSelector(".sessPage");
   await has("已登录 3 个站点"); await has("绝不展示明文 Cookie");
   assert(!(await page.evaluate(() => /SESSDATA|BDUSS|auth_token=/i.test(document.body.innerText))), "Must never leak raw cookie tokens");
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
@@ -2501,12 +2539,10 @@ try {
   await click("删除 Twitter/X 命名模板"); await click("确认删除模板");
   await has("已删除平台命名模板");
   assert.equal(await page.$('button[aria-label="删除 Twitter/X 命名模板"]'), null);
-  await page.evaluate(() => window.maobuBack());
 
-  // Rules & Presets Sub-page (cleanup rule add/preview + speed preset)
-  await page.evaluate(() => {
-    Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("清理规则与预设")).click();
-  });
+  // Rules & Presets accordion inside Tools
+  await page.click('[data-tool-toggle="rules"]');
+  await page.waitForSelector(".rulesPage");
   await has("文件名自动清理规则"); await has("快捷限速档位");
   await click("新增");
   await page.type('.ruleForm input[placeholder="例如：去除广告后缀"]', "去掉测试后缀");
@@ -2519,7 +2555,7 @@ try {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }]);
     await page.screenshot({ path: join(out, `v4-rules-${theme}.png`) });
   }
-  await page.evaluate(() => window.maobuBack());
+  await backToHub();
 
   // 6. Phase 3: LAN Drop Sheet (deep-link pull -> Composer, TaskDetail push, SSRF/port-17433 rejection)
   await click("任务列表");
@@ -2590,9 +2626,10 @@ try {
 
   // 6b. Wave 5: Download Save Directory, Category & Templates, ToggleSwitch, SegmentedSlider, Composer Templates/Headers, ActionMenu & Export Links
   await click("下载设置");
+  await page.click('[data-hub-row="storage"]');
+  await page.waitForSelector(".settingsHubStorageDrawer");
   await has("下载保存目录"); await has("Download/MaobuFetch");
-  assert(await page.$$eval('button[role="switch"]', els => els.length >= 6), "Expected ToggleSwitch role=switch controls in Settings");
-  assert(await page.$(".bottomNav .navSlider") !== null, "Expected BottomNav sliding pill indicator");
+  assert(await page.$$eval('button[role="switch"]', els => els.length >= 2), "Expected ToggleSwitch role=switch controls in inline storage drawer");
   await click("更改目录");
   await has("Documents/MyDownloads");
   await click("按文件类型自动分目录归档");
@@ -2607,11 +2644,14 @@ try {
   }
   await click("恢复默认");
   await has("Download/MaobuFetch");
+  await page.click('[data-hub-row="storage"]');
+  await page.waitForSelector(".settingsHubStorageDrawer", { hidden: true });
+  assert(await page.$(".bottomNav .navSlider") !== null, "Expected BottomNav sliding pill indicator");
 
-  // Category & Templates sub-page
-  await page.evaluate(() => {
-    Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("分类归档与任务模板")).click();
-  });
+  // Category & Templates accordion inside Tools
+  await openHub("tools");
+  await page.click('[data-tool-toggle="categories"]');
+  await page.waitForSelector(".catPage");
   await has("分类归档规则"); await has("视频归档");
   await page.evaluate(() => { document.querySelector(".toast")?.click(); });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
@@ -2646,7 +2686,7 @@ try {
   await settle();
   await page.screenshot({ path: join(out, "v5-templates-dark.png") });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
-  await page.evaluate(() => window.maobuBack());
+  await backToHub();
 
   await page.evaluate(() => window.maobuIncoming({ text: "https://cdn.example.org/template-file.zip" }));
   await has("域名模板保存到");
@@ -2671,7 +2711,7 @@ try {
   assert.deepEqual(domainBatch.map(task => task.url), ["https://cdn.example.org/a.zip", "https://cdn.example.org/b.zip", "https://other.example.org/c.zip"]);
   assert(domainBatch.every(task => task.use_domain_defaults && !task.domain_completion_shown && !task.use_global_directory));
   await click("下载设置");
-
+  await openHub("network");
   await has("默认重试策略");
   await page.evaluate(() => {
     [...document.querySelectorAll(".settingsFold > summary")].find(n => n.textContent === "默认重试策略").parentElement.open = true;
@@ -2680,7 +2720,9 @@ try {
   await click("保存设置");
   assert.equal(await page.evaluate(() => window.lastSavedSettings.default_retry_policy.max_retries), 7);
   assert.equal(await page.evaluate(() => "bt_pex_enabled" in window.lastSavedSettings), false);
+  await backToHub();
 
+  await openHub("data");
   await page.evaluate(() => {
     [...document.querySelectorAll(".settingsFold > summary")].find(n => n.textContent === "配置备份与恢复").parentElement.open = true;
   });
@@ -2788,8 +2830,11 @@ try {
 
   // Standalone task JSON uses SAF and a task-only confirmation sheet.
   const settingsRestoreCountBeforeTaskList = await page.evaluate(() => window.settingsRestoreCalls.length);
-  await page.evaluate(() => Array.from(document.querySelectorAll("summary"))
-    .find(summary => summary.textContent === "任务清单 JSON").click());
+  await page.evaluate(() => {
+    const details = Array.from(document.querySelectorAll("summary"))
+      .find(summary => summary.textContent === "任务清单 JSON")?.parentElement;
+    if (details) details.open = true;
+  });
   await click("导出任务 JSON");
   await has("已导出任务清单（2 项，跳过 1 项）");
   assert.deepEqual(await page.evaluate(() => window.taskListCalls.at(-1)), { name: "task_list_export", args: {} });
@@ -2850,6 +2895,7 @@ try {
 
 
   // Composer: per-task dir picker, template apply, custom headers & completion action
+  await backToHub();
   await click("任务列表");
   await click("新建下载");
   await page.waitForSelector('.sheet[data-state="open"]');
@@ -3321,18 +3367,20 @@ try {
     }]);
   });
   await click("下载设置");
-  await has("直播录制完成后自动无损转 MP4");
-  await click("直播录制完成后自动无损转 MP4");
+  await openHub("downloads");
+  await has("直播录制自动转 MP4");
+  await click("直播录制自动转 MP4");
   await click("保存设置");
   await has("设置已保存");
   assert.equal(await page.evaluate(() => window.lastSavedSettings?.live_remux_mp4), false, "Expected live_remux_mp4=false persisted");
-  await click("直播录制完成后自动无损转 MP4");
+  await click("直播录制自动转 MP4");
   await click("保存设置");
   await page.waitForFunction(() => window.lastSavedSettings?.live_remux_mp4 === true);
+  await backToHub();
 
-  await page.evaluate(() => {
-    Array.from(document.querySelectorAll(".settingsNavRow")).find(b => b.innerText.includes("计划任务与下载统计")).click();
-  });
+  await openHub("tools");
+  await page.click('[data-tool-toggle="schedule"]');
+  await page.waitForSelector(".schedPage");
   await has("定时计划任务");
   await has("nightly-build.iso");
   const scheduleViewport = page.viewport();
@@ -3369,7 +3417,7 @@ try {
     await page.screenshot({ path: join(out, `v8-schedule-stats-${theme}.png`) });
   }
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]);
-  await page.evaluate(() => window.maobuBack());
+  await backToHub();
   await click("任务列表");
 
   // Verify native PiP HUD hiding (.mpOverlay.isPip) + multi-track selector (audio + embedded subtitle)
@@ -3675,10 +3723,12 @@ try {
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent)), ['普通任务']);
   async function openCompletedHistorySettings() {
     await click('下载设置');
+    await openHub('alerts');
     await has('已完成任务归档');
     await page.evaluate(() => {
-      [...document.querySelectorAll('.settingsPage details.settingsFold > summary')]
-        .find(summary => summary.textContent.trim() === '已完成任务归档').click();
+      const d = [...document.querySelectorAll('.settingsPage details.settingsFold > summary')]
+        .find(summary => summary.textContent.trim() === '已完成任务归档')?.parentElement;
+      if (d) d.open = true;
     });
   }
   await openCompletedHistorySettings();
@@ -3696,6 +3746,7 @@ try {
   }
   await click('保存设置');
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("maobu_mobile_completed_history_v1") || "{}").keepCompleted === 1);
+  await backToHub();
   await click('任务列表');
   await has('超过归档天数.pdf');
   assert.deepEqual(await page.$$eval('.taskTitle', titles => titles.map(title => title.textContent).sort()),
@@ -3767,6 +3818,7 @@ try {
   await click('自动归入历史');
   await click('保存设置');
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("maobu_mobile_completed_history_v1") || "{}").enabled === false);
+  await backToHub();
   await click('任务列表');
   await has('超过归档天数.pdf');
   assert.equal(await page.$$eval('.taskTitle', titles => titles.length), 2);
@@ -3777,22 +3829,23 @@ try {
 
   // Global completion preference is a composer default, not a background or batch action.
   await click('下载设置');
+  await openHub('downloads');
   const defaultCompletionField = '[aria-label="默认完成动作"]';
   await page.waitForSelector(`${defaultCompletionField}:enabled`);
   assert.equal(await getSelectValue(page, defaultCompletionField), 'none');
   await pickSelect(page, defaultCompletionField, 'open');
   await page.evaluate(() => document.querySelector('.toast')?.click());
   for (const theme of ["light", "dark"]) {
-    await click(theme === "light" ? "浅色" : "深色");
-    await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, {}, theme);
+    await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
     await page.$eval(defaultCompletionField, select => select.scrollIntoView({ block: "center" }));
     assert.equal(await page.$eval(".settingsPage", panel => panel.scrollWidth <= panel.clientWidth), true);
     await page.screenshot({ path: join(out, `settings-default-completion-320-${theme}.png`) });
   }
-  await click("浅色");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await click('保存设置');
   await page.waitForFunction(() => window.mobileBackupState().mobilePrefs.default_completion_action === 'open');
   assert.equal(await page.evaluate(() => window.taskCompletionActions['queue-normal']), 'none');
+  await backToHub();
   await click('任务列表');
   async function openDefaultCompletionDraft(url) {
     await page.evaluate(text => window.maobuIncoming({ text }), url);

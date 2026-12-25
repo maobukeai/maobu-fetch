@@ -15,11 +15,12 @@ type Preview = {
 type BackupFile = { name: string; content: string };
 type PickedBackup = BackupFile & { preview?: Preview; password?: string };
 
-export function BackupSettings({ onChanged, onNotify, onReview, backRef }: {
+export function BackupSettings({ onChanged, onNotify, onReview, backRef, defaultOpen = false }: {
   onChanged: (settingsApplied: boolean, tagsImported: boolean, workspaceApplied: boolean, prefs?: PortableMobilePrefs) => Promise<void>;
   onNotify: (message: string) => void;
   onReview?: () => void;
   backRef?: RefObject<(() => boolean) | null>;
+  defaultOpen?: boolean;
 }) {
   const text = useSettingsText();
   const [picked, setPicked] = useState<PickedBackup>();
@@ -130,51 +131,66 @@ export function BackupSettings({ onChanged, onNotify, onReview, backRef }: {
   </div>;
 
   const backupBadge = formatBackupSummary(protect, text);
-  return <details className="settingsFold"><summary data-summary={backupBadge.text} data-summary-tone={backupBadge.tone}><ShieldCheck size={14} aria-hidden="true" /><span>{text("backup")}</span></summary>
-    <p className="muted">{text("backupHint")}</p>
-    <ToggleSwitch checked={protect} disabled={busy} label={text("backupProtect")}
-      onChange={value => { setProtect(value); setExportPassword(""); setConfirmPassword(""); setExportRecentUrls(false); }} />
-    {protect && <div className="pair">
-      <label className="field">{text("backupPassword")}<input type="password" aria-label={text("backupPassword")} autoComplete="new-password" maxLength={1024} value={exportPassword}
-        disabled={busy} onChange={e => setExportPassword(e.target.value)} /><small>{text("backupPasswordMin")}</small></label>
-      <label className="field">{text("backupConfirmPassword")}<input type="password" aria-label={text("backupConfirmPassword")} autoComplete="new-password" maxLength={1024} value={confirmPassword}
-        disabled={busy} onChange={e => setConfirmPassword(e.target.value)} />
-        {!!confirmPassword && exportPassword !== confirmPassword && <small>{text("backupPasswordMismatch")}</small>}</label>
-    </div>}
-    {protect && <ToggleSwitch checked={exportRecentUrls} disabled={busy} label={text("backupRecent")}
-      onChange={setExportRecentUrls} />}
-    <div className="tools">
-      <button type="button" disabled={busy || (protect && !exportPasswordConfirmed)} onClick={exportBackup}>
-        <Download />{text(protect ? "exportEncrypted" : "exportPlain")}</button>
-      <button type="button" disabled={busy} onClick={selectBackup}><Upload />{text("chooseBackup")}</button>
+  return <div className="settingsHubGroup">
+    <div className="settingsCardHead settingsBtGroupHead">
+      <h3 className="settingsHubGroupLabel">{text("backup")}</h3>
+      <span className={`settingsStateBadge tone-${backupBadge.tone}`}>{backupBadge.text}</span>
     </div>
-    {error && !picked && <p className="error" role="alert">{error}</p>}
-    {picked && <Sheet title={text(preview ? "importBackup" : "unlockBackup")} subtitle={picked.name}
-      close={cancelImport} closeLabel={text("close")} dismissible={!busy} className="backupRestoreSheet" footer={importFooter}>
-    {preview ? <div role="group" aria-label={text("selectImportItems")}>
-      {preview.has_settings && <ToggleSwitch checked={includeSettings} disabled={busy} label={text("applyBackup")} onChange={setIncludeSettings} />}
-      {preview.tag_count > 0 && <ToggleSwitch checked={includeTags} disabled={busy} label={text("importTags", { count: preview.tag_count })} onChange={setIncludeTags} />}
-      {preview.task_count > 0 && <ToggleSwitch checked={includeTasks} disabled={busy} label={text("importTasks", { count: preview.task_count })}
-        hint={text("importTasksHint")} onChange={setIncludeTasks} />}
-      {!!preview.workspace_count && <ToggleSwitch checked={includeWorkspace} disabled={busy}
-        label={text("mergeWorkspace", { count: preview.workspace_count })} hint={text("mergeWorkspaceHint")}
-        onChange={setIncludeWorkspace} />}
-      {preview.has_mobile_prefs && <ToggleSwitch checked={includeMobilePrefs} disabled={busy}
-        label={text("restoreMobile")} hint={text("restoreMobileHint")} onChange={setIncludeMobilePrefs} />}
-      {!!preview.recent_url_count && <ToggleSwitch checked={includeRecentUrls} disabled={busy}
-        label={text("importRecent", { count: preview.recent_url_count })} hint={text("recentHistoryOnly")} onChange={setIncludeRecentUrls} />}
-      {(!!preview.media_task_count || !!preview.magnet_task_count) && <div className="mutedSmall">
-        {[
-          preview.media_task_count ? text("mediaTaskCount", { count: preview.media_task_count }) : "",
-          preview.magnet_task_count ? text("magnetTaskCount", { count: preview.magnet_task_count }) : "",
-        ].filter(Boolean).join(text("separator"))}{text("fullStop")}
+    <details className="settingsFold settingsFlatHeaderFold" open={defaultOpen || undefined} data-focus-target="backup">
+      <summary data-summary={backupBadge.text} data-summary-tone={backupBadge.tone}><ShieldCheck size={14} aria-hidden="true" /><span>{text("backup")}</span></summary>
+      <div className="settingsCard settingsFlatCard settingsDataCard">
+        <div className="settingsToggleList">
+          <ToggleSwitch checked={protect} disabled={busy} label={text("backupProtect")}
+            onChange={value => { setProtect(value); setExportPassword(""); setConfirmPassword(""); setExportRecentUrls(false); }} />
+          {protect && <ToggleSwitch checked={exportRecentUrls} disabled={busy} label={text("backupRecent")}
+            onChange={setExportRecentUrls} />}
+        </div>
+        {protect && <div className="pair settingsDataPwdPair settingsCardSectionDivider">
+          <label className="field">{text("backupPassword")}<input type="password" aria-label={text("backupPassword")} autoComplete="new-password" maxLength={1024} value={exportPassword}
+            disabled={busy} onChange={e => setExportPassword(e.target.value)} /><small>{text("backupPasswordMin")}</small></label>
+          <label className="field">{text("backupConfirmPassword")}<input type="password" aria-label={text("backupConfirmPassword")} autoComplete="new-password" maxLength={1024} value={confirmPassword}
+            disabled={busy} onChange={e => setConfirmPassword(e.target.value)} />
+            {!!confirmPassword && exportPassword !== confirmPassword && <small>{text("backupPasswordMismatch")}</small>}</label>
+        </div>}
+        <div className="settingsDataBtnRow">
+          <button type="button" disabled={busy || (protect && !exportPasswordConfirmed)}
+            aria-label={text(protect ? "exportEncrypted" : "exportPlain")} onClick={exportBackup}>
+            <Download size={14} aria-hidden="true" /><span>{text(protect ? "backupExportEncShort" : "backupExportPlainShort")}</span>
+          </button>
+          <button type="button" disabled={busy} aria-label={text("chooseBackup")} onClick={selectBackup}>
+            <Upload size={14} aria-hidden="true" /><span>{text("backupImportShort")}</span>
+          </button>
+        </div>
+        {error && !picked && <p className="error" role="alert">{error}</p>}
+      </div>
+      <p className="settingsGroupFooterNote">{text("backupHint")}</p>
+      {picked && <Sheet title={text(preview ? "importBackup" : "unlockBackup")} subtitle={picked.name}
+        close={cancelImport} closeLabel={text("close")} dismissible={!busy} className="backupRestoreSheet" footer={importFooter}>
+      {preview ? <div role="group" aria-label={text("selectImportItems")}>
+        {preview.has_settings && <ToggleSwitch checked={includeSettings} disabled={busy} label={text("applyBackup")} onChange={setIncludeSettings} />}
+        {preview.tag_count > 0 && <ToggleSwitch checked={includeTags} disabled={busy} label={text("importTags", { count: preview.tag_count })} onChange={setIncludeTags} />}
+        {preview.task_count > 0 && <ToggleSwitch checked={includeTasks} disabled={busy} label={text("importTasks", { count: preview.task_count })}
+          hint={text("importTasksHint")} onChange={setIncludeTasks} />}
+        {!!preview.workspace_count && <ToggleSwitch checked={includeWorkspace} disabled={busy}
+          label={text("mergeWorkspace", { count: preview.workspace_count })} hint={text("mergeWorkspaceHint")}
+          onChange={setIncludeWorkspace} />}
+        {preview.has_mobile_prefs && <ToggleSwitch checked={includeMobilePrefs} disabled={busy}
+          label={text("restoreMobile")} hint={text("restoreMobileHint")} onChange={setIncludeMobilePrefs} />}
+        {!!preview.recent_url_count && <ToggleSwitch checked={includeRecentUrls} disabled={busy}
+          label={text("importRecent", { count: preview.recent_url_count })} hint={text("recentHistoryOnly")} onChange={setIncludeRecentUrls} />}
+        {(!!preview.media_task_count || !!preview.magnet_task_count) && <div className="mutedSmall">
+          {[
+            preview.media_task_count ? text("mediaTaskCount", { count: preview.media_task_count }) : "",
+            preview.magnet_task_count ? text("magnetTaskCount", { count: preview.magnet_task_count }) : "",
+          ].filter(Boolean).join(text("separator"))}{text("fullStop")}
+        </div>}
+        {!!preview.skipped_tasks && <div className="mutedSmall">{text("backupSkipped", { count: preview.skipped_tasks })}</div>}
+      </div> : <div role="group" aria-label={text("unlockBackup")}>
+        <label className="field">{text("decryptPassword")}<input type="password" autoComplete="off" maxLength={1024}
+          value={importPassword} disabled={busy} onChange={e => setImportPassword(e.target.value)} /></label>
       </div>}
-      {!!preview.skipped_tasks && <div className="mutedSmall">{text("backupSkipped", { count: preview.skipped_tasks })}</div>}
-    </div> : <div role="group" aria-label={text("unlockBackup")}>
-      <label className="field">{text("decryptPassword")}<input type="password" autoComplete="off" maxLength={1024}
-        value={importPassword} disabled={busy} onChange={e => setImportPassword(e.target.value)} /></label>
-    </div>}
-    {error && <p className="error" role="alert">{error}</p>}
-    </Sheet>}
-  </details>;
+      {error && <p className="error" role="alert">{error}</p>}
+      </Sheet>}
+    </details>
+  </div>;
 }

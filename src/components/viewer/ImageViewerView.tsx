@@ -3,9 +3,10 @@ import {
   useEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useFileWindow } from "../useFileWindow";
 import {
   ChevronLeft,
@@ -26,8 +27,8 @@ import {
 } from "lucide-react";
 import { api, isDesktop } from "../../api";
 import type { ImageFileInfo, ImageItem } from "../../types";
-import { calculateOptimalViewerSize } from "./image-viewer-utils";
 import {
+  clampPanPosition,
   clampScale,
   computeCursorAnchoredZoom,
   computeViewerImageUrl,
@@ -93,13 +94,17 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
 
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragPointerIdRef = useRef<number | null>(null);
+  const dragMovedRef = useRef<boolean>(false);
   const posStartRef = useRef<ViewerPosition>({ x: 0, y: 0 });
   const clickStartRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
 
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [showControls, setShowControls] = useState<boolean>(true);
   const [isManualHidden, setIsManualHidden] = useState<boolean>(false);
+  const [pointerInsideWindow, setPointerInsideWindow] = useState<boolean>(true);
   const [showMoreMenu, setShowMoreMenu] = useState<boolean>(false);
   const [showThumbnailStrip, setShowThumbnailStrip] = useState<boolean>(false);
   const [showInfoModal, setShowInfoModal] = useState<boolean>(false);
@@ -114,10 +119,32 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isInitialLoadRef = useRef<boolean>(true);
   const fileRevision = useRef(0);
   const [actualSize, setActualSize] = useState(false);
   const [baseScale, setBaseScale] = useState(1);
+  const isRotatedQuarter = rotation % 180 !== 0;
+
+  const getClampedPosition = useCallback(
+    (rawPos: ViewerPosition, nextScale: number): ViewerPosition => {
+      const stage = stageRef.current;
+      const img = imgRef.current;
+      if (!stage || !img) return rawPos;
+      const stageW = stage.clientWidth;
+      const stageH = stage.clientHeight;
+      const rawW = img.clientWidth * nextScale;
+      const rawH = img.clientHeight * nextScale;
+      const displayedW = isRotatedQuarter ? rawH : rawW;
+      const displayedH = isRotatedQuarter ? rawW : rawH;
+      return clampPanPosition({
+        position: rawPos,
+        displayedWidth: displayedW,
+        displayedHeight: displayedH,
+        stageWidth: stageW,
+        stageHeight: stageH,
+      });
+    },
+    [isRotatedQuarter]
+  );
   useEffect(() => {
     const image = imgRef.current;
     if (!image || !naturalSize?.width) return;
@@ -148,12 +175,24 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     triggerToast("100% 原始尺寸");
   }, [triggerToast]);
 
+  const toggleFitOrActual = useCallback(() => {
+    if (actualSize || Math.abs(viewport.scale - 1) > 0.05) {
+      resetFit();
+      triggerToast("已适应窗口");
+    } else {
+      showActualSize();
+    }
+  }, [actualSize, resetFit, showActualSize, triggerToast, viewport.scale]);
+
   const stepScale = useCallback((factor: number) => {
-    setViewport((prev) => ({
-      ...prev,
-      scale: clampScale(prev.scale * factor),
-    }));
-  }, []);
+    setViewport((prev) => {
+      const nextScale = clampScale(prev.scale * factor);
+      return {
+        scale: nextScale,
+        position: getClampedPosition(prev.position, nextScale),
+      };
+    });
+  }, [getClampedPosition]);
 
   const cycleFilter = useCallback(() => {
     setFilterMode((prev) => {
@@ -216,8 +255,9 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     if (target) void loadImage(target.path, target.name, nextIdx);
   }, [gallery, currentIndex, loadImage]);
 
+  const slideshowPaused = viewport.scale > 1.05 || actualSize || showInfoModal;
   useEffect(() => {
-    if (!isPlayingSlideshow) {
+    if (!isPlayingSlideshow || slideshowPaused) {
       if (slideshowTimerRef.current) clearInterval(slideshowTimerRef.current);
       return;
     }
@@ -225,7 +265,40 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     return () => {
       if (slideshowTimerRef.current) clearInterval(slideshowTimerRef.current);
     };
-  }, [isPlayingSlideshow, handleNext]);
+  }, [isPlayingSlideshow, slideshowPaused, handleNext]);
+
+  // 静默预加载相邻图片，减少连续翻图闪黑
+  useEffect(() => {
+    if (gallery.length <= 1) return;
+    const neighbors = [
+      gallery[(currentIndex - 1 + gallery.length) % gallery.length],
+      gallery[(currentIndex + 1) % gallery.length],
+    ];
+    for (const item of neighbors) {
+      if (!item?.path) continue;
+      const img = new Image();
+      img.src = computeViewerImageUrl(item.path, false, isDesktop(), convertFileSrc);
+    }
+  }, [gallery, currentIndex]);
+
+  // 同步最大化 / 全屏真实状态
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    if (isDesktop()) {
+      const win = getCurrentWindow();
+      const sync = () => {
+        win.isMaximized().then(setIsMaximized).catch(() => {});
+        win.isFullscreen().then(setIsFullscreen).catch(() => {});
+      };
+      sync();
+      win.onResized(sync).then((fn) => {
+        unlisten = fn;
+      }).catch(() => {});
+    }
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current) {
@@ -236,14 +309,38 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
 
   const resetHideControlsTimer = useCallback(() => {
     if (isManualHidden) return;
+    setPointerInsideWindow(true);
     setShowControls(true);
     clearHideTimer();
     hideTimerRef.current = setTimeout(() => {
       if (!showThumbnailStrip && !showInfoModal && !showMoreMenu) {
         setShowControls(false);
+        setShowMoreMenu(false);
       }
     }, 1800);
   }, [isManualHidden, showThumbnailStrip, showInfoModal, showMoreMenu, clearHideTimer]);
+
+  const hideFloatingChrome = useCallback(() => {
+    setIsDragging(false);
+    setPointerInsideWindow(false);
+    clearHideTimer();
+    if (!showThumbnailStrip && !showInfoModal && !showMoreMenu) {
+      setShowControls(false);
+    }
+  }, [clearHideTimer, showInfoModal, showMoreMenu, showThumbnailStrip]);
+
+  useEffect(() => {
+    const onBlur = () => hideFloatingChrome();
+    const onVisibility = () => {
+      if (document.hidden) hideFloatingChrome();
+    };
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [hideFloatingChrome]);
 
   const toggleControls = useCallback(() => {
     setIsManualHidden((prev) => {
@@ -251,9 +348,8 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
       if (nextManual) {
         setShowControls(false);
         setShowMoreMenu(false);
-        setShowThumbnailStrip(false);
-        setShowInfoModal(false);
         clearHideTimer();
+        triggerToast("已隐藏工具栏，单击或移至边缘恢复");
       } else {
         setShowControls(true);
         clearHideTimer();
@@ -265,7 +361,7 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
       }
       return nextManual;
     });
-  }, [showThumbnailStrip, showInfoModal, showMoreMenu, clearHideTimer]);
+  }, [showThumbnailStrip, showInfoModal, showMoreMenu, clearHideTimer, triggerToast]);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -277,45 +373,59 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
       const rect = stageEl.getBoundingClientRect();
       const pointerX = e.clientX;
       const pointerY = e.clientY;
-      setViewport((prev) =>
-        computeCursorAnchoredZoom({
+      setViewport((prev) => {
+        const next = computeCursorAnchoredZoom({
           scale: prev.scale,
           position: prev.position,
           factor,
           pointerX,
           pointerY,
           stageRect: rect,
-        })
-      );
+        });
+        return {
+          scale: next.scale,
+          position: getClampedPosition(next.position, next.scale),
+        };
+      });
       resetHideControlsTimer();
     };
 
     stageEl.addEventListener("wheel", handleWheel, { passive: false });
     return () => stageEl.removeEventListener("wheel", handleWheel);
-  }, [resetHideControlsTimer]);
+  }, [getClampedPosition, resetHideControlsTimer]);
 
-  const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    dragPointerIdRef.current = e.pointerId;
+    dragMovedRef.current = false;
     setIsDragging(true);
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     posStartRef.current = { ...viewport.position };
     clickStartRef.current = { time: Date.now(), x: e.clientX, y: e.clientY };
   };
 
-  const handleMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    setPointerInsideWindow(true);
     if (isManualHidden) {
       if (e.clientY < 36 || e.clientY > window.innerHeight - 48) {
         setIsManualHidden(false);
         setShowControls(true);
+        clearHideTimer();
+        hideTimerRef.current = setTimeout(() => {
+          if (!showThumbnailStrip && !showInfoModal && !showMoreMenu) {
+            setShowControls(false);
+          }
+        }, 1800);
       } else if (isDragging) {
         const dx = e.clientX - dragStartRef.current.x;
         const dy = e.clientY - dragStartRef.current.y;
+        const rawPos = {
+          x: posStartRef.current.x + dx,
+          y: posStartRef.current.y + dy,
+        };
         setViewport((prev) => ({
           ...prev,
-          position: {
-            x: posStartRef.current.x + dx,
-            y: posStartRef.current.y + dy,
-          },
+          position: getClampedPosition(rawPos, prev.scale),
         }));
         return;
       } else {
@@ -327,28 +437,50 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     if (!isDragging) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
+    if (!dragMovedRef.current && Math.hypot(dx, dy) >= 5) {
+      dragMovedRef.current = true;
+      const stage = stageRef.current;
+      if (stage && dragPointerIdRef.current !== null && !stage.hasPointerCapture(dragPointerIdRef.current)) {
+        try { stage.setPointerCapture(dragPointerIdRef.current); } catch {}
+      }
+    }
+    if (!dragMovedRef.current) return;
+    const rawPos = {
+      x: posStartRef.current.x + dx,
+      y: posStartRef.current.y + dy,
+    };
     setViewport((prev) => ({
       ...prev,
-      position: {
-        x: posStartRef.current.x + dx,
-        y: posStartRef.current.y + dy,
-      },
+      position: getClampedPosition(rawPos, prev.scale),
     }));
   };
 
-  const handleMouseUp = (e: ReactMouseEvent<HTMLDivElement>) => {
+  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const stage = stageRef.current;
+    if (stage && dragPointerIdRef.current !== null && stage.hasPointerCapture(dragPointerIdRef.current)) {
+      try { stage.releasePointerCapture(dragPointerIdRef.current); } catch {}
+    }
+    dragPointerIdRef.current = null;
     if (!isDragging) return;
     setIsDragging(false);
+    const wasMoved = dragMovedRef.current;
+    dragMovedRef.current = false;
     const duration = Date.now() - clickStartRef.current.time;
     const dx = Math.abs(e.clientX - clickStartRef.current.x);
     const dy = Math.abs(e.clientY - clickStartRef.current.y);
-    if (duration < 250 && dx < 5 && dy < 5) {
+    if (!wasMoved && duration < 250 && dx < 5 && dy < 5) {
       if (showMoreMenu) {
         setShowMoreMenu(false);
       } else {
         toggleControls();
       }
     }
+  };
+
+  const handlePointerCancel = () => {
+    dragPointerIdRef.current = null;
+    dragMovedRef.current = false;
+    setIsDragging(false);
   };
 
   const copyPath = useCallback(async () => {
@@ -362,41 +494,43 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
   }, [currentPath, triggerToast]);
 
   const copyImage = useCallback(async () => {
-    if (!currentPath) return;
+    if (!currentPath || !imgRef.current) {
+      triggerToast("当前无可复制的图片");
+      return;
+    }
     try {
-      if (imgRef.current) {
-        const canvas = document.createElement("canvas");
-        canvas.width = imgRef.current.naturalWidth;
-        canvas.height = imgRef.current.naturalHeight;
-        const ctx = canvas.getContext("2d");
-        if (ctx && canvas.width > 0 && canvas.height > 0) {
-          ctx.drawImage(imgRef.current, 0, 0);
-          canvas.toBlob(async (blob) => {
-            if (blob) {
-              try {
-                await navigator.clipboard.write([
-                  new ClipboardItem({ "image/png": blob }),
-                ]);
-                triggerToast("已复制图片到剪贴板");
-                return;
-              } catch {
-                await copyPath();
-                return;
-              }
-            }
-            await copyPath();
-          }, "image/png");
+      const canvas = document.createElement("canvas");
+      canvas.width = imgRef.current.naturalWidth;
+      canvas.height = imgRef.current.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx || canvas.width <= 0 || canvas.height <= 0) {
+        triggerToast("复制图片失败（可按 Ctrl+Shift+C 复制路径）");
+        return;
+      }
+      ctx.drawImage(imgRef.current, 0, 0);
+      canvas.toBlob(async (blob) => {
+        if (!blob || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+          triggerToast("复制图片失败（可按 Ctrl+Shift+C 复制路径）");
           return;
         }
-      }
-      await copyPath();
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": blob }),
+          ]);
+          triggerToast("已复制图片到剪贴板");
+        } catch {
+          triggerToast("复制图片失败（可按 Ctrl+Shift+C 复制路径）");
+        }
+      }, "image/png");
     } catch {
-      await copyPath();
+      triggerToast("复制图片失败（可按 Ctrl+Shift+C 复制路径）");
     }
-  }, [currentPath, copyPath, triggerToast]);
+  }, [currentPath, triggerToast]);
 
   const handleMinimize = () => void api.imageViewerWindowMinimize();
-  const handleToggleMaximize = () => void api.imageViewerWindowToggleMaximize();
+  const handleToggleMaximize = () => {
+    void api.imageViewerWindowToggleMaximize().then(setIsMaximized).catch(() => {});
+  };
   const handleClose = useCallback(() => void api.imageViewerWindowClose(), []);
   const handleToggleFullscreen = useCallback(async () => {
     const fs = await api.imageViewerWindowToggleFullscreen();
@@ -524,6 +658,10 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
             setShowInfoModal(false);
           } else if (showThumbnailStrip) {
             setShowThumbnailStrip(false);
+          } else if (isManualHidden) {
+            setIsManualHidden(false);
+            setShowControls(true);
+            clearHideTimer();
           } else if (isFullscreen) {
             void handleToggleFullscreen();
           } else {
@@ -544,6 +682,8 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
     showMoreMenu,
     showInfoModal,
     showThumbnailStrip,
+    isManualHidden,
+    clearHideTimer,
     isFullscreen,
     copyImage,
     copyPath,
@@ -566,10 +706,11 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
 
   return (
     <div
-      className={`maobu-viewer-root backdrop-${backdropMode}${backdropMode === "checkerboard" ? " checkerboard-bg" : ""}`}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={() => setIsDragging(false)}
+      className={`maobu-viewer-root backdrop-${backdropMode}${backdropMode === "checkerboard" ? " checkerboard-bg" : ""}${!showControls && !isDragging && pointerInsideWindow ? " hide-cursor" : ""}`}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onMouseLeave={hideFloatingChrome}
     >
       {/* 顶部标题栏 */}
       <div
@@ -589,6 +730,16 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           )}
           {filterLabel && (
             <span className="maobu-viewer-filter-badge">{filterLabel}</span>
+          )}
+          {isPlayingSlideshow && (
+            <button
+              type="button"
+              onClick={handleToggleSlideshow}
+              className="maobu-viewer-slideshow-badge"
+              title="点击暂停幻灯片轮播"
+            >
+              {slideshowPaused ? "轮播已暂停" : "轮播中"}
+            </button>
           )}
         </div>
 
@@ -614,10 +765,10 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
               <button
                 type="button"
                 onClick={handleToggleMaximize}
-                title="最大化 / 还原"
+                title={isMaximized ? "还原" : "最大化"}
                 className="maobu-viewer-icon-btn"
               >
-                <Maximize2 size={13} />
+                {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               </button>
               <button
                 type="button"
@@ -636,8 +787,8 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
       <div
         ref={stageRef}
         className={`maobu-viewer-stage ${isDragging ? "dragging" : ""}`}
-        onMouseDown={handleMouseDown}
-        onDoubleClick={resetFit}
+        onPointerDown={handlePointerDown}
+        onDoubleClick={toggleFitOrActual}
       >
         {gallery.length > 1 && (
           <>
@@ -656,12 +807,13 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
             <button
               type="button"
               onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 handleNext();
               }}
               title="下一张 (→ / D / 空格)"
-              className={`maobu-viewer-nav-btn right ${!showControls ? "hidden-controls" : ""}`}
+              className={`maobu-viewer-nav-btn right ${!showControls ? "hidden-controls" : ""} ${showInfoModal ? "with-info" : ""}`}
             >
               <ChevronRight size={18} />
             </button>
@@ -681,21 +833,16 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
               src={imgUrl}
               alt={imageTitle}
               className={`maobu-viewer-image ${actualSize ? "actual-size" : ""} ${filterMode !== "none" ? `filter-${filterMode}` : ""}`}
+              style={
+                !actualSize && isRotatedQuarter
+                  ? { maxWidth: "100vh", maxHeight: "100vw" }
+                  : undefined
+              }
               onLoad={(e) => {
                 const img = e.currentTarget;
                 const naturalW = img.naturalWidth;
                 const naturalH = img.naturalHeight;
                 setNaturalSize({ width: naturalW, height: naturalH });
-
-                if (isDesktop() && naturalW > 0 && naturalH > 0) {
-                  if (isInitialLoadRef.current) {
-                    isInitialLoadRef.current = false;
-                  } else {
-                    const optimal = calculateOptimalViewerSize(naturalW, naturalH);
-                    void api.imageViewerWindowSetSize(optimal.width, optimal.height, false);
-                  }
-                }
-
                 setViewport({ scale: 1, position: { x: 0, y: 0 } });
               }}
               onError={() => {
@@ -713,14 +860,12 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
       {/* 底部更多工具浮层（胶卷开启时自动上抬避免重叠） */}
       {showControls && showMoreMenu && (
         <ViewerMoreMenu
-          flipH={flipH}
           filterMode={filterMode}
-          isCheckerboard={backdropMode === "checkerboard"}
+          backdropMode={backdropMode}
           isPlayingSlideshow={isPlayingSlideshow}
           hasThumbnailStrip={hasGalleryStrip}
-          onToggleFlip={() => setFlipH((prev) => !prev)}
           onCycleFilter={cycleFilter}
-          onToggleCheckerboard={handleCycleBackdrop}
+          onCycleBackdrop={handleCycleBackdrop}
           onToggleSlideshow={handleToggleSlideshow}
           onCopyImage={() => void copyImage()}
           onPointerEnter={clearHideTimer}
@@ -890,6 +1035,13 @@ export function ImageViewerView({ initialFile, initialTitle }: ImageViewerProps)
           onClose={() => setShowInfoModal(false)}
           onCopyImage={() => void copyImage()}
           onCopyPath={() => void copyPath()}
+          onRevealInFolder={
+            isDesktop() && currentPath
+              ? () => {
+                  api.revealPathInFolder(currentPath).catch((err) => triggerToast(`定位文件失败: ${err}`));
+                }
+              : undefined
+          }
           onPointerEnter={clearHideTimer}
           onPointerLeave={resetHideControlsTimer}
         />

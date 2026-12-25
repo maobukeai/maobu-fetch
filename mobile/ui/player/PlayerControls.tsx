@@ -106,6 +106,7 @@ export function PlayerBottomBar({
   onTogglePlay,
   onToggleMute,
   onToggleVolumeOpen,
+  onCloseVolume,
   onToggleFullscreen,
   onVolumeChange,
 }: {
@@ -138,6 +139,7 @@ export function PlayerBottomBar({
   onTogglePlay: () => void;
   onToggleMute: () => void;
   onToggleVolumeOpen: () => void;
+  onCloseVolume?: () => void;
   onToggleFullscreen: () => void;
   onVolumeChange: (pct: number) => void;
 }) {
@@ -161,10 +163,11 @@ export function PlayerBottomBar({
         type="range"
         className="mpRange"
         aria-label={viewText("player.progress")}
+        disabled={duration <= 0}
         min={0}
         max={duration || 100}
         step={0.5}
-        value={Math.min(shownTime, duration || 100)}
+        value={duration > 0 ? Math.min(shownTime, duration) : 0}
         style={{ "--mp-pct": `${seekPct}%` } as CSSProperties}
         onChange={event => onDragTime(Number(event.target.value))}
         onPointerDown={event => {
@@ -253,7 +256,18 @@ export function PlayerBottomBar({
 
   return <>
     {volumeOpen && (
-      <div className="mpVolPopover" role="region" aria-label={viewText("player.volume")} onClick={event => event.stopPropagation()}>
+      <>
+        {onCloseVolume && (
+          <div
+            className="mpVolBackdrop"
+            aria-hidden="true"
+            onClick={event => {
+              event.stopPropagation();
+              onCloseVolume();
+            }}
+          />
+        )}
+        <div className="mpVolPopover" role="region" aria-label={viewText("player.volume")} onClick={event => event.stopPropagation()}>
         <div className="mpVolSliderRow">
           <button
             type="button"
@@ -281,7 +295,8 @@ export function PlayerBottomBar({
             {effectiveVol}%
           </span>
         </div>
-      </div>
+        </div>
+      </>
     )}
 
     <footer className="mpDock" onClick={event => event.stopPropagation()}>

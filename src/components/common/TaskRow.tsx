@@ -114,7 +114,7 @@ export function TaskRow({
   showCompletedAt: boolean;
   taskTagList: Tag[];
   notify: (text: string, kind?: "ok" | "error") => void;
-  onSelect: () => void;
+  onSelect: (event?: MouseEvent) => void;
   onOpen: () => void;
   onContext: (event: MouseEvent) => void;
   onMouseDown: (task: DownloadTask, event: React.MouseEvent) => void;
@@ -174,6 +174,11 @@ export function TaskRow({
     <div
       className={selected ? "task-row selected" : "task-row"}
       data-task-id={task.id}
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("button, label, input, a")) return;
+        onSelect(e);
+      }}
       onDoubleClick={onOpen}
       onContextMenu={onContext}
       onMouseDown={(e) => onMouseDown(task, e)}
@@ -200,7 +205,7 @@ export function TaskRow({
           readOnly
         />
       </label>
-      <div className="name-cell" onClick={onSelect}>
+      <div className="name-cell">
         <FileIcon category={task.category} fileName={task.file_name} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="name-title-row">

@@ -28,6 +28,7 @@ export function LanDropModal({
   const startSeqRef = useRef(0);
   const lastAttemptedKeyRef = useRef<string | null>(null);
   const notifyRef = useRef(notify);
+  const copyTimerRef = useRef<number | null>(null);
   notifyRef.current = notify;
 
   const [interfaces, setInterfaces] = useState<string[]>([]);
@@ -178,13 +179,23 @@ export function LanDropModal({
     };
   }, [isSessionActive, outboundKey, sessionLinksKey, outboundLinks]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   function copyValue(kind: "uri" | "addr" | "key", text: string) {
     if (!text) return;
     void navigator.clipboard
       ?.writeText(text)
       .then(() => {
         setCopied(kind);
-        window.setTimeout(() => setCopied(""), 1600);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopied("");
+        }, 1600);
       })
       .catch(() => notify(t("lanDrop.copyFailed"), "error"));
   }
@@ -284,9 +295,19 @@ export function LanDropModal({
                   <path d={qrSvg.path} fill="#000000" />
                 </svg>
               ) : (
-                <span className="lan-drop-qr-placeholder">
-                  {busy ? t("lanDrop.startingService") : t("lanDrop.clickRegenerate")}
-                </span>
+                <div className="lan-drop-qr-placeholder">
+                  {busy ? (
+                    t("lanDrop.startingService")
+                  ) : (
+                    <button
+                      type="button"
+                      className="input-button compact"
+                      onClick={() => void startSession(selectedIp, outboundLinks)}
+                    >
+                      {t("lanDrop.regenerate")}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             <div className="lan-drop-qr-title">{t("lanDrop.scanGuide")}</div>

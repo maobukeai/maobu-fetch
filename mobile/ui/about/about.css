@@ -536,18 +536,168 @@
   padding: 5px 10px 7px;
   flex-shrink: 0;
 }
+.aboutSegBar button:focus:not(:focus-visible),
+.aboutMatrixCard .mbSegBtn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
 .aboutPage .subScroll {
-  padding: 10px 10px 24px;
-  gap: 10px;
+  padding: 12px 12px 26px;
+  gap: 12px;
+}
+.aboutFlatStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.aboutGroup {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.aboutGroupLabel {
+  margin: 0;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
 }
 .aboutPage .aboutCard {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   box-shadow: var(--cardShadow);
-  padding: 11px 12px;
-  gap: 9px;
+  padding: 12px;
+  gap: 10px;
   min-width: 0;
+}
+.aboutPage .aboutHeroClean {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+}
+.aboutHeroClean .aboutHeroText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.aboutHeroClean .aboutHeroText strong {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.aboutHeroMeta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.aboutHeroEngine {
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aboutPage .aboutFlatCard {
+  padding: 2px 12px;
+  gap: 0;
+}
+.aboutUpdateRowClean {
+  padding: 10px 0;
+  flex-wrap: nowrap;
+}
+.aboutUpdateMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.aboutUpdatePrimary {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.aboutCheckBtn {
+  flex-shrink: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.aboutSectionDivider {
+  border-top: 1px solid var(--line);
+  padding-top: 2px;
+}
+.aboutFlatCard .mbToggleRow {
+  min-height: 46px;
+  padding: 6px 0;
+}
+.aboutFlatCard .aboutUpdateBanner {
+  margin: 4px 0 10px;
+}
+.aboutFlatCard .error {
+  margin: 4px 0 10px;
+}
+.aboutDiagRow {
+  padding: 10px 0;
+  display: grid;
+  gap: 9px;
+}
+.aboutDiagHint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.aboutDiagBtn {
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.aboutFlatCard .aboutLegalList {
+  padding: 10px 0;
+  gap: 7px;
+  font-size: 12px;
+}
+.aboutFlatCard .aboutLinks {
+  padding: 10px 0;
+}
+.aboutPage .aboutMatrixCard {
+  gap: 9px;
+}
+.aboutMatrixTitle {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.aboutMatrixHint {
+  line-height: 1.45;
 }
 .aboutPage .aboutStatCell {
   background: var(--soft);
@@ -559,14 +709,41 @@
 .aboutPage .compatItem.isExpanded {
   padding-bottom: 9px;
 }
-.aboutPage .compatTag {
+.aboutPage .compatTagClean {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.aboutPage .compatStatusDot {
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--compat-color, var(--line)) 32%, var(--line));
-  border-left-width: 3px;
-  border-left-color: var(--compat-color, var(--line));
-  background: var(--soft);
-  padding: 2px 8px;
-  font-size: 11px;
+  background: var(--compat-color, var(--muted));
+  flex-shrink: 0;
+}
+.aboutPage .compatVerifyBtnClean {
+  min-height: 29px;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.aboutPage .compatVerifyBtnClean svg {
+  color: var(--blue);
 }
 .aboutPage .compatBody {
   padding: 8px 10px;

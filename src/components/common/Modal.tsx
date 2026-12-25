@@ -32,6 +32,8 @@ export function Modal({
   escapeClosable?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const backdropDownRef = useRef(false);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -39,6 +41,8 @@ export function Modal({
   escapeClosableRef.current = escapeClosable;
 
   useEffect(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const entry = () => {
       if (escapeClosableRef.current) onCloseRef.current();
     };
@@ -84,11 +88,28 @@ export function Modal({
       const index = modalEscapeStack.indexOf(entry);
       if (index >= 0) modalEscapeStack.splice(index, 1);
       window.removeEventListener("keydown", handleKeyDown, true);
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) {
+        try {
+          prev.focus({ preventScroll: true });
+        } catch {}
+      }
     };
   }, []);
 
   const content = (
-    <div className="modal-layer" onMouseDown={onClose}>
+    <div
+      className="modal-layer"
+      onMouseDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropDownRef.current = false;
+      }}
+    >
       <div
         className="dialog-material"
         role="dialog"

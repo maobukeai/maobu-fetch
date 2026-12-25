@@ -1,10 +1,12 @@
 package app.maobu.fetch;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
 import android.media.audiofx.LoudnessEnhancer;
@@ -15,6 +17,7 @@ import android.os.SystemClock;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.WebView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -32,6 +35,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
     private final LocalPage.SafeShell shell;
     private final WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final NativePlayerPip pip = new NativePlayerPip();
     private final NativePlayerSeek seek;
     private final PausedVideoFrame pausedFrame;
     private PausedVideoFrame.Source frameSource;
@@ -44,6 +48,8 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
     private Surface surface;
     private int generation, pendingReply = -1, videoWidth, videoHeight, durationMs, lastCurrentMs, volumePct = 100;
     private boolean active, pendingPrepare, prepared, playing, buffering, ended, muted, remuxed, frameReady;
+    private boolean pipAllowedByUi = true;
+    private boolean systemVolumeActive;
     private boolean waitingForFrame;
     private int queuedPlayReply = -1, pendingPlayReply = -1;
     private long firstResumeFrameMs, nextResumeSampleMs;
@@ -83,13 +89,80 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
                 finishSeek(request, error, preview);
             }
         });
-        if (shell != null && shell.videoSurface != null) shell.videoSurface.setSurfaceTextureListener(this);
+        pip.register(activity, this::handlePipAction);
+        if (shell != null && shell.videoSurface != null) {
+            shell.videoSurface.setSurfaceTextureListener(this);
+            shell.videoSurface.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (r - l != or - ol || b - t != ob - ot) applyTransform();
+            });
+        }
     }
 
     boolean isActive() { return active; }
     boolean isPlaying() { return active && playing; }
+    boolean canAutoEnterPip() {
+        return active && playing && videoWidth > 0 && videoHeight > 0
+                && pipAllowedByUi && !activity.isExternalIntentPending();
+    }
     int videoWidth() { return videoWidth; }
     int videoHeight() { return videoHeight; }
+
+    void syncPipParams() {
+        pip.updateParams(
+                activity,
+                shell == null ? null : shell.videoSurface,
+                active && videoWidth > 0 && videoHeight > 0,
+                videoWidth,
+                videoHeight,
+                playing,
+                canAutoEnterPip()
+        );
+    }
+
+    boolean enterPipInternal() {
+        pip.register(activity, this::handlePipAction);
+        return pip.enterPip(
+                activity,
+                shell == null ? null : shell.videoSurface,
+                videoWidth,
+                videoHeight,
+                playing,
+                canAutoEnterPip()
+        );
+    }
+
+    private void handlePipAction(String cmd) {
+        main.post(() -> {
+            if (!active || player == null || !prepared) return;
+            switch (cmd) {
+                case NativePlayerPip.CMD_REW:
+                    seekRelativeMs(-10_000);
+                    break;
+                case NativePlayerPip.CMD_FWD:
+                    seekRelativeMs(10_000);
+                    break;
+                case NativePlayerPip.CMD_TOGGLE:
+                    if (playing) {
+                        pauseInternal();
+                    } else if (ended) {
+                        seek(-1, 0);
+                        startPlayback(-1);
+                    } else {
+                        startPlayback(-1);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        });
+    }
+
+    private void seekRelativeMs(int deltaMs) {
+        if (player == null || !prepared) return;
+        refreshPosition();
+        int target = lastCurrentMs + deltaMs;
+        seek(-1, target);
+    }
 
     boolean handleCommand(int id, String name, JSONObject args) {
         switch (name) {
@@ -108,6 +181,10 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
             case "native_player_seek": seek(id, args.optInt("ms", 0)); return true;
             case "native_player_set_rate": setRate(id, (float) args.optDouble("rate", 1.0)); return true;
             case "native_player_set_audio": setAudio(id, args); return true;
+            case "native_player_set_system_volume": setSystemVolume(id, args.optInt("volumePct", volumePct)); return true;
+            case "native_player_get_audio_state": getAudioState(id); return true;
+            case "native_player_set_brightness": setSystemBrightness(id, (float) args.optDouble("value", -1.0)); return true;
+            case "native_player_set_pip_allowed": setPipAllowed(id, args.optBoolean("allowed", true)); return true;
             case "native_player_set_fit": setFit(id, args.optString("fit", "contain")); return true;
             case "native_player_enter_pip": enterPip(id); return true;
             case "native_player_save_frame": captureFrame(id, false); return true;
@@ -122,9 +199,82 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
     private void enterPip(int replyId) {
         main.post(() -> {
             if (!active) { activity.fail(replyId, "当前没有正在播放的原生视频"); return; }
-            boolean ok = NativePlayerExtras.enterPip(activity, videoWidth, videoHeight);
+            boolean ok = enterPipInternal();
             if (!ok) { activity.fail(replyId, "当前设备不支持画中画模式"); return; }
             try { activity.done(replyId, NativeEngine.args("ok", true, "active", true)); } catch (Exception e) { activity.done(replyId, okJson()); }
+        });
+    }
+
+    private void setPipAllowed(int replyId, boolean allowed) {
+        main.post(() -> {
+            pipAllowedByUi = allowed;
+            syncPipParams();
+            activity.done(replyId, okJson());
+        });
+    }
+
+    private void setSystemBrightness(int replyId, float value) {
+        main.post(() -> {
+            try {
+                WindowManager.LayoutParams lp = activity.getWindow().getAttributes();
+                if (!Float.isFinite(value) || value < 0f) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                } else {
+                    lp.screenBrightness = Math.max(0.02f, Math.min(1.0f, value));
+                }
+                activity.getWindow().setAttributes(lp);
+                activity.done(replyId, NativeEngine.args("ok", true, "brightness", lp.screenBrightness));
+            } catch (Exception e) {
+                activity.fail(replyId, "调整屏幕亮度失败");
+            }
+        });
+    }
+
+    private void getAudioState(int replyId) {
+        main.post(() -> {
+            try {
+                AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+                int max = am == null ? 0 : am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                int cur = am == null ? 0 : am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int sysPct = max > 0 ? Math.round((cur * 100f) / max) : volumePct;
+                int effectivePct = (sysPct >= 100 && volumePct > 100) ? volumePct : sysPct;
+                float brightness = activity.getWindow().getAttributes().screenBrightness;
+                activity.done(replyId, NativeEngine.args(
+                        "ok", true,
+                        "volumePct", effectivePct,
+                        "systemVolumePct", sysPct,
+                        "maxSteps", max,
+                        "currentStep", cur,
+                        "brightness", brightness
+                ));
+            } catch (Exception e) {
+                activity.fail(replyId, "读取系统音量和亮度状态失败");
+            }
+        });
+    }
+
+    private void setSystemVolume(int replyId, int pct) {
+        main.post(() -> {
+            int clamped = clampVolume(pct);
+            volumePct = clamped;
+            muted = clamped == 0;
+            systemVolumeActive = true;
+            try {
+                AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+                int sysPct = Math.min(100, clamped);
+                if (am != null) {
+                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    if (max > 0) {
+                        int targetIdx = Math.max(0, Math.min(max, Math.round((sysPct / 100f) * max)));
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0);
+                    }
+                }
+                applyAudioParams();
+                activity.done(replyId, NativeEngine.args("ok", true, "volumePct", clamped, "systemVolumePct", sysPct));
+            } catch (Exception e) {
+                applyAudioParams();
+                activity.fail(replyId, "调整系统音量失败");
+            }
         });
     }
 
@@ -177,7 +327,13 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         });
     }
 
-    void onViewportChanged() { main.post(this::applyTransform); }
+    void onViewportChanged() { scheduleViewportRefresh(); }
+
+    void scheduleViewportRefresh() {
+        main.post(this::applyTransform);
+        main.postDelayed(this::applyTransform, 120L);
+        main.postDelayed(this::applyTransform, 320L);
+    }
 
     void load(int replyId, File canonicalFile, JSONObject args) {
         long ticket = loadTicket.incrementAndGet();
@@ -317,7 +473,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
             mp.setOnVideoSizeChangedListener((m, w, h) -> {
                 if (gen != generation) return;
                 videoWidth = Math.max(0, w); videoHeight = Math.max(0, h);
-                applyTransform(); emitState();
+                applyTransform(); syncPipParams(); emitState();
             });
             mp.setOnInfoListener((m, what, extra) -> {
                 if (gen != generation) return true;
@@ -334,6 +490,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
                 playing = false; buffering = false; ended = true;
                 if (!seek.pending() && !waitingForFrame && !pausedFrame.isVisible()) lastCurrentMs = durationMs;
                 finishPlayReply("视频已结束，无法继续显示跳转后的画面");
+                syncPipParams();
                 main.removeCallbacks(ticker); emitState();
             });
             mp.setOnErrorListener((m, what, extra) -> {
@@ -366,6 +523,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         try { mp.start(); playing = true; ended = false; } catch (RuntimeException e) { playing = false; }
         if (playing && requestedRate != rate) changeEngineRate(requestedRate);
         int reply = pendingReply; pendingReply = -1;
+        syncPipParams();
         emitState(); scheduleTick();
         if (reply >= 0) {
             try {
@@ -400,6 +558,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
                 firstResumeFrameMs = nextResumeSampleMs = 0;
                 main.postDelayed(resumeFrameDeadline, RESUME_FRAME_TIMEOUT_MS);
             } else activity.done(replyId, okJson());
+            syncPipParams();
             emitState();
             scheduleTick();
         } catch (RuntimeException error) { activity.fail(replyId, "无法恢复播放"); }
@@ -457,6 +616,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         cancelPlayReplies("播放已暂停");
         if (player != null && prepared) { try { if (player.isPlaying()) player.pause(); } catch (RuntimeException ignored) {} }
         playing = false; main.removeCallbacks(ticker);
+        syncPipParams();
         if (active) emitState();
     }
 
@@ -561,6 +721,7 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
     /** Synchronous teardown called from MainActivity.onDestroy() before WebView destruction. */
     void releaseImmediate() {
         loadTicket.incrementAndGet();
+        pip.unregister(activity);
         main.removeCallbacksAndMessages(null);
         ++generation;
         pendingReply = -1;
@@ -608,9 +769,11 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         if (pfd != null) { try { pfd.close(); } catch (IOException ignored) {} pfd = null; }
         if (restoreUi) {
             active = false;
+            systemVolumeActive = false;
             if (shell != null && shell.videoSurface != null) shell.videoSurface.setVisibility(View.GONE);
             activity.refreshSystemBars();
         }
+        syncPipParams();
     }
 
     private void initEnhancer(MediaPlayer mp) {
@@ -679,7 +842,10 @@ final class NativeMediaPlayer implements TextureView.SurfaceTextureListener {
         if (player == null || !prepared) return;
         try {
             if (muted || volumePct <= 0) { player.setVolume(0f, 0f); setEnhancerGain(0); }
-            else if (volumePct <= 100) { float v = volumePct / 100f; player.setVolume(v, v); setEnhancerGain(0); }
+            else if (systemVolumeActive) {
+                player.setVolume(1f, 1f);
+                setEnhancerGain(volumePct > 100 ? Math.round(1500f * ((volumePct - 100f) / 100f)) : 0);
+            } else if (volumePct <= 100) { float v = volumePct / 100f; player.setVolume(v, v); setEnhancerGain(0); }
             else { player.setVolume(1f, 1f); setEnhancerGain(Math.round(1500f * ((volumePct - 100f) / 100f))); }
         } catch (RuntimeException ignored) {}
     }

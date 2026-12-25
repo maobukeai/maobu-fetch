@@ -1,15 +1,13 @@
-import { Copy, FlipHorizontal, Grid, Pause, Play, Sun } from "lucide-react";
+import { Copy, Grid, Pause, Play, Sun } from "lucide-react";
 import type { ViewerFilterMode } from "./image-viewer-model";
 
 interface ViewerMoreMenuProps {
-  flipH: boolean;
   filterMode: ViewerFilterMode;
-  isCheckerboard: boolean;
+  backdropMode: "dark" | "checkerboard" | "light";
   isPlayingSlideshow: boolean;
   hasThumbnailStrip: boolean;
-  onToggleFlip: () => void;
   onCycleFilter: () => void;
-  onToggleCheckerboard: () => void;
+  onCycleBackdrop: () => void;
   onToggleSlideshow: () => void;
   onCopyImage: () => void;
   onPointerEnter: () => void;
@@ -17,14 +15,12 @@ interface ViewerMoreMenuProps {
 }
 
 export function ViewerMoreMenu({
-  flipH,
   filterMode,
-  isCheckerboard,
+  backdropMode,
   isPlayingSlideshow,
   hasThumbnailStrip,
-  onToggleFlip,
   onCycleFilter,
-  onToggleCheckerboard,
+  onCycleBackdrop,
   onToggleSlideshow,
   onCopyImage,
   onPointerEnter,
@@ -41,15 +37,6 @@ export function ViewerMoreMenu({
     >
       <button
         type="button"
-        onClick={onToggleFlip}
-        title="水平翻转 (H)"
-        className={`maobu-viewer-icon-btn ${flipH ? "active" : ""}`}
-      >
-        <FlipHorizontal size={13} />
-      </button>
-
-      <button
-        type="button"
         onClick={onCycleFilter}
         title="色彩滤镜 (高对比/黑白/反色)"
         className={`maobu-viewer-icon-btn ${filterMode !== "none" ? "active" : ""}`}
@@ -59,9 +46,9 @@ export function ViewerMoreMenu({
 
       <button
         type="button"
-        onClick={onToggleCheckerboard}
-        title="透明棋盘格背景 (B)"
-        className={`maobu-viewer-icon-btn ${isCheckerboard ? "active" : ""}`}
+        onClick={onCycleBackdrop}
+        title="切换画布背景：深色 / 透明棋盘格 / 浅灰 (B)"
+        className={`maobu-viewer-icon-btn ${backdropMode !== "dark" ? "active" : ""}`}
       >
         <Grid size={13} />
       </button>

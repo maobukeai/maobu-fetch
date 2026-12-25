@@ -629,7 +629,14 @@ export function TaskDetail({
         </details>}
 
         {canRename && <details><summary><Pencil size={15} aria-hidden="true" />{detailText("detail.rename")}</summary>
-          <label className="field">{detailText("detail.newFilename")}<input value={renameText} onChange={e => setRenameText(e.target.value)} placeholder={detailText("detail.newFilenameHint")} /></label>
+          <label className="field">{detailText("detail.newFilename")}<input value={renameText} onChange={e => setRenameText(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !busy && renameText.trim() && renameText.trim() !== taskName(t)) {
+                e.preventDefault();
+                void act("task_rename", { file_name: renameText.trim(), new_filename: renameText.trim() }, detailText("detail.filenameSaved"));
+              }
+            }}
+            placeholder={detailText("detail.newFilenameHint")} /></label>
           <div className="tools"><button type="button" disabled={busy || !renameText.trim() || renameText.trim() === taskName(t)}
             onClick={() => act("task_rename", { file_name: renameText.trim(), new_filename: renameText.trim() }, detailText("detail.filenameSaved"))}>{detailText("detail.saveFilename")}</button></div>
         </details>}

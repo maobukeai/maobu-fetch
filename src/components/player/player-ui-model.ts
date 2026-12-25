@@ -58,6 +58,28 @@ export function formatPlaybackRateLabel(rate: number): string {
   return `${rate}x`;
 }
 
+export interface MediaFilenameParts {
+  stem: string;
+  ext: string;
+}
+
+/**
+ * Splits a media filename into display stem and uppercase extension badge
+ * without truncating dotfiles or ambiguous long suffixes.
+ */
+export function splitMediaFilename(name: string): MediaFilenameParts {
+  if (!name) return { stem: "", ext: "" };
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) {
+    return { stem: name, ext: "" };
+  }
+  const ext = name.slice(dot + 1);
+  if (ext.length > 6 || !/^[A-Za-z0-9]+$/.test(ext)) {
+    return { stem: name, ext: "" };
+  }
+  return { stem: name.slice(0, dot), ext: ext.toUpperCase() };
+}
+
 /**
  * Computes relative seek ratio, clamped tooltip X coordinate inside the rail box, and target time.
  */

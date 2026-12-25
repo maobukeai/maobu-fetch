@@ -123,7 +123,9 @@ public final class LocalPage extends WebViewClient {
     static void applySystemBars(Activity activity, SafeShell shell, WebView web, String themeMode, boolean immersive, boolean nativePlayerActive) {
         boolean sysDark = (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         boolean dark = "dark".equals(themeMode) || (!"light".equals(themeMode) && sysDark);
-        int bg = Color.parseColor(immersive ? "#0B0C0F" : (dark ? "#181A1D" : "#FAFAFB"));
+        boolean inPip = Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode();
+        boolean hideBars = immersive || inPip;
+        int bg = Color.parseColor(hideBars ? "#0B0C0F" : (dark ? "#181A1D" : "#FAFAFB"));
         if (shell != null) {
             shell.root.setBackgroundColor(bg);
             shell.contentStage.setBackgroundColor(nativePlayerActive ? Color.parseColor("#0B0C0F") : bg);
@@ -131,7 +133,7 @@ public final class LocalPage extends WebViewClient {
             shell.bottomSpacer.setBackgroundColor(bg);
             shell.leftSpacer.setBackgroundColor(bg);
             shell.rightSpacer.setBackgroundColor(bg);
-            if (immersive) AppUpdater.setSpacers(shell, 0, 0, 0, 0);
+            if (hideBars) AppUpdater.setSpacers(shell, 0, 0, 0, 0);
             else if (shell.topPx == 0) AppUpdater.updateSize(shell.statusSpacer, -1, shell.topPx = AppUpdater.statusBarFloorPx(activity));
         }
         if (web != null) web.setBackgroundColor(nativePlayerActive ? Color.TRANSPARENT : bg);

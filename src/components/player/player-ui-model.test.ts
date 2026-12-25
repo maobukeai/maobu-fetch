@@ -4,6 +4,7 @@ import {
   computeSeekHover,
   formatPlaybackRateLabel,
   formatPlayerTime,
+  splitMediaFilename,
 } from "./player-ui-model";
 
 const assert = {
@@ -71,6 +72,33 @@ function runTests() {
     computeSeekHover(220, 20, 400, 0),
     { ratio: 0.5, clampedX: 200, time: 0 },
     "zero-duration keeps ratio and clampedX without NaN time"
+  );
+
+  // 5. splitMediaFilename separates clean stem and uppercase extension badge
+  assert.deepEqual(
+    splitMediaFilename("虚天战纪 导演剪辑版（上）.mp4"),
+    { stem: "虚天战纪 导演剪辑版（上）", ext: "MP4" },
+    "chinese title with mp4 extension"
+  );
+  assert.deepEqual(
+    splitMediaFilename("1.mkv"),
+    { stem: "1", ext: "MKV" },
+    "numeric episode filename"
+  );
+  assert.deepEqual(
+    splitMediaFilename("Movie.2026.1080p.HDR.webm"),
+    { stem: "Movie.2026.1080p.HDR", ext: "WEBM" },
+    "dotted title keeps dots in stem"
+  );
+  assert.deepEqual(
+    splitMediaFilename(".hidden"),
+    { stem: ".hidden", ext: "" },
+    "dotfile stays intact"
+  );
+  assert.deepEqual(
+    splitMediaFilename("clip.no_ext_here"),
+    { stem: "clip.no_ext_here", ext: "" },
+    "invalid long extension stays intact"
   );
 
   console.log("player-ui-model.test.ts: all assertions passed");

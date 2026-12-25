@@ -28,8 +28,33 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: max(10px, env(safe-area-inset-top)) 10px 14px;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 14px max(10px, env(safe-area-inset-left));
   background: linear-gradient(180deg, rgba(8, 10, 15, 0.88) 0%, rgba(8, 10, 15, 0.36) 65%, transparent 100%);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.mvOverlay.chromeHidden .mvTopBar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-10px);
+}
+
+.mvOverlay.chromeHidden .mvBottom {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px);
+}
+
+.mvOverlay.chromeHidden .mvNavBtn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mvToolsBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
 }
 
 .mvTitle {
@@ -337,7 +362,8 @@
   position: absolute;
   z-index: 8;
   left: 50%;
-  top: max(62px, calc(env(safe-area-inset-top) + 54px));
+  top: auto;
+  bottom: max(112px, calc(env(safe-area-inset-bottom) + 104px));
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
   width: max-content;

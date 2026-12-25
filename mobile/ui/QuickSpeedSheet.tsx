@@ -40,6 +40,17 @@ export function QuickSpeedSheet({ close, onNotify, onOpenSettings }: QuickSpeedS
   const aliveRef = useRef(true);
   const savingRef = useRef(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) {
+        try { prev.focus({ preventScroll: true }); } catch { /* ignore */ }
+      }
+    };
+  }, []);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -74,13 +85,17 @@ export function QuickSpeedSheet({ close, onNotify, onOpenSettings }: QuickSpeedS
       close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !savingRef.current) close();
+      if (event.key === "Escape" && !savingRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [close]);
 

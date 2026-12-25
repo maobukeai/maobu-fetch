@@ -227,143 +227,105 @@ async function seedOverhaulFixtures(page) {
   await page.waitForSelector(".taskRow", { timeout: 5000 });
 }
 
+async function openHubRow(page, rowId) {
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+  await page.click(`[data-hub-row="${rowId}"]`);
+  await page.waitForSelector(".settingsSubPage", { timeout: 5000 });
+}
+
+async function backToHub(page) {
+  await page.evaluate(() => window.maobuBack());
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+}
+
 async function checkSettingsFoldDataSummary(page) {
-  const summaries = await page.$$eval("details.settingsFold > summary", nodes =>
-    nodes.map(node => ({
-      text: (node.textContent || "").trim(),
-      dataSummary: (node.getAttribute("data-summary") || "").trim(),
-    }))
-  );
-
-  for (const exactTitle of PROTECTED_FOLD_SUMMARIES) {
-    const match = summaries.find(item => item.text === exactTitle);
-    assert.ok(
-      match,
-      `Protected settingsFold summary textContent must remain exactly "${exactTitle}" (found: ${summaries.map(s => s.text).join(", ")})`,
+  const checked = [];
+  for (const [rowId, expectedSummaries, requireCardBadge] of [
+    ["network", ["代理配置与连通性测试", "默认重试策略", "增强解析组件（yt-dlp）"], true],
+    ["alerts", ["下载通知与提示音", "已完成任务归档"], false],
+    ["data", ["配置备份与恢复", "任务清单 JSON"], false],
+  ]) {
+    await openHubRow(page, rowId);
+    const summaries = await page.$$eval("details.settingsFold > summary", nodes =>
+      nodes.map(node => ({
+        text: (node.textContent || "").trim(),
+        dataSummary: (node.getAttribute("data-summary") || "").trim(),
+      }))
     );
-    assert.ok(
-      match.dataSummary.length > 0,
-      `Fold "${exactTitle}" must expose a non-empty data-summary attribute without polluting summary.textContent`,
-    );
+    for (const exactTitle of expectedSummaries) {
+      const match = summaries.find(item => item.text === exactTitle);
+      assert.ok(
+        match,
+        `Protected settingsFold summary "${exactTitle}" must appear in ${rowId} (found: ${summaries.map(s => s.text).join(", ")})`,
+      );
+      assert.ok(
+        match.dataSummary.length > 0,
+        `Fold "${exactTitle}" must expose a non-empty data-summary attribute`,
+      );
+      checked.push(exactTitle);
+    }
+    if (requireCardBadge) {
+      const cardStateBadges = await page.$$eval(".settingsCardHead .settingsStateBadge", nodes =>
+        nodes.map(node => (node.textContent || "").trim()).filter(Boolean)
+      );
+      assert.ok(cardStateBadges.length > 0, "Network sub-page (BT) must expose a non-empty .settingsStateBadge");
+    }
+    await backToHub(page);
   }
-
-  for (const title of EXTRA_DATA_SUMMARY_FOLDS) {
-    const match = summaries.find(item => item.text === title);
-    assert.ok(match, `Expected settingsFold summary "${title}" to be mounted in default "all" view`);
-    assert.ok(match.dataSummary.length > 0, `Fold "${title}" must expose a non-empty data-summary attribute`);
+  for (const required of [...PROTECTED_FOLD_SUMMARIES, ...EXTRA_DATA_SUMMARY_FOLDS]) {
+    assert.ok(checked.includes(required), `Expected to verify fold "${required}"`);
   }
-
-  const cardStateBadges = await page.$$eval(".settingsCardHead .settingsStateBadge", nodes =>
-    nodes.map(node => (node.textContent || "").trim()).filter(Boolean)
-  );
-  assert.ok(cardStateBadges.length > 0, "Settings card headers (e.g. BT) should expose a non-empty .settingsStateBadge");
 }
 
 async function checkSettingsSearchAndCategories(page) {
-  const searchSelector = '.settingsPage input[type="search"], .settingsPage input[aria-label*="搜索"]';
+  // Default Plan A hub hides search input & category strip until search toggle is tapped.
+  assert.equal(await page.$('.settingsHubPage input[type="search"]'), null, "Settings hub must hide search input by default");
+  assert.equal(await page.$(".settingsCatStrip"), null, "Settings hub must not render legacy category strip");
+  assert.equal(await page.$(".settingsSaveBar"), null, "Clean Settings hub must hide save bar");
+
+  await page.click('[data-settings-search-toggle="true"]');
+  const searchSelector = '.settingsHubPage input[type="search"], .settingsHubPage input[aria-label*="搜索"]';
   await page.waitForSelector(searchSelector, { timeout: 5000 });
 
-  // Collapse proxy fold first to verify search auto-expands matched <details.settingsFold>.
-  await page.evaluate(() => {
-    for (const details of document.querySelectorAll("details.settingsFold")) {
-      const summary = details.querySelector(":scope > summary");
-      if (summary?.textContent?.trim() === "代理配置与连通性测试") {
-        details.open = false;
-      }
-    }
-  });
-
   await setControlledInput(page, searchSelector, "代理");
+  await page.waitForFunction(() => {
+    const rows = Array.from(document.querySelectorAll(".settingsHubBody .settingsHubRow"));
+    return rows.some(el => el.textContent?.includes("代理配置与连通性测试") && el.textContent?.includes("网络与 BT"));
+  }, { timeout: 5000 });
+
+  // Jump from search directly into Network sub-page with Proxy fold auto-expanded.
+  await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll(".settingsHubBody .settingsHubRow"));
+    rows.find(el => el.textContent?.includes("代理配置与连通性测试"))?.click();
+  });
   await page.waitForFunction(() => {
     const proxyDetails = Array.from(document.querySelectorAll("details.settingsFold")).find(
       d => d.querySelector(":scope > summary")?.textContent?.trim() === "代理配置与连通性测试"
     );
     return Boolean(proxyDetails && proxyDetails.open === true);
   }, { timeout: 5000 });
-
-  assert.equal(
-    await isHeadingOrSummaryVisible(page, ".settingsPage", "代理配置与连通性测试"),
-    true,
-    'Searching "代理" must keep the proxy settings fold visible',
-  );
-  assert.equal(
-    await isHeadingOrSummaryVisible(page, ".settingsPage", "外观与主题"),
-    false,
-    'Searching "代理" must filter out unrelated Appearance card',
-  );
-  assert.equal(
-    await isHeadingOrSummaryVisible(page, ".settingsPage", "下载保存目录"),
-    false,
-    'Searching "代理" must filter out unrelated Save Folder card',
-  );
+  await backToHub(page);
 
   // Empty search result + clear restore.
+  await page.click('[data-settings-search-toggle="true"]');
+  await page.waitForSelector(searchSelector, { timeout: 5000 });
   await setControlledInput(page, searchSelector, "zz-overhaul-no-match-999");
-  await page.waitForFunction(() => {
-    const visibleCards = Array.from(document.querySelectorAll(".settingsPage .settingsCard, .settingsPage details.settingsFold"))
-      .filter(el => {
-        if (el.closest("[hidden]")) return false;
-        const cs = getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
-      });
-    return visibleCards.length === 0;
-  }, { timeout: 5000 });
-
-  const clearedByButton = await page.evaluate(() => {
-    const root = document.querySelector(".settingsPage");
-    if (!root) return false;
-    const btn = Array.from(root.querySelectorAll("button")).find(b => {
-      if (b.disabled) return false;
-      const t = (b.innerText || "").trim();
-      const a = (b.getAttribute("aria-label") || "").trim();
-      return /清除搜索|清空搜索|重置搜索/.test(t) || /清除搜索|清空搜索|重置搜索/.test(a);
-    });
-    if (!btn) return false;
-    btn.click();
-    return true;
-  });
-  if (!clearedByButton) {
-    await setControlledInput(page, searchSelector, "");
-  }
-
-  await page.waitForFunction(sel => {
-    const input = document.querySelector(sel);
-    return input && input.value === "";
-  }, { timeout: 5000 }, searchSelector);
-  assert.equal(await isHeadingOrSummaryVisible(page, ".settingsPage", "下载保存目录"), true, "Clearing search restores Save Folder card");
-  assert.equal(await isHeadingOrSummaryVisible(page, ".settingsPage", "外观与主题"), true, "Clearing search restores Appearance card");
-  assert.equal(await isHeadingOrSummaryVisible(page, ".settingsPage", "下载通知与提示音"), true, "Clearing search restores Notification fold");
-
-  // Category pill filter: switch to "BT与网络", then back to "全部".
-  await clickButtonIn(page, ".settingsPage", /^BT\s*与\s*网络(?:\s*\d+)?$/, "BT与网络 category pill");
-  await page.waitForFunction(() => {
-    const hasHeading = text => Array.from(document.querySelectorAll(".settingsPage h3, .settingsPage summary")).some(el => {
-      if (!el.textContent?.includes(text) || el.closest("[hidden]")) return false;
-      const cs = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
-    });
-    return hasHeading("BT 与磁力") && hasHeading("代理配置与连通性测试") && !hasHeading("外观与主题");
-  }, { timeout: 5000 });
-
-  assert.equal(await isHeadingOrSummaryVisible(page, ".settingsPage", "下载保存目录"), false, "Category filter hides unrelated Save Folder group");
-  await clickButtonIn(page, ".settingsPage", /^全部(?:\s*\d+)?$/, "全部 category pill");
-  await page.waitForFunction(() => {
-    const hasHeading = text => Array.from(document.querySelectorAll(".settingsPage h3, .settingsPage summary")).some(el => {
-      if (!el.textContent?.includes(text) || el.closest("[hidden]")) return false;
-      const cs = getComputedStyle(el);
-      const r = el.getBoundingClientRect();
-      return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
-    });
-    return hasHeading("下载保存目录") && hasHeading("外观与主题") && hasHeading("BT 与磁力") && hasHeading("下载通知与提示音");
-  }, { timeout: 5000 });
+  await page.waitForSelector(".settingsSearchEmpty", { timeout: 5000 });
+  await clickButtonIn(page, ".settingsHubPage", /清除搜索/, "Clear empty settings search");
+  await page.waitForSelector('[data-hub-row="downloads"]', { timeout: 5000 });
+  await page.click('[data-settings-search-toggle="true"]');
+  await page.waitForSelector(searchSelector, { hidden: true, timeout: 4000 });
 }
 
 async function checkSettingsDirtyReset({ page, click }) {
+  await openHubRow(page, "downloads");
   const lowMemSwitch = 'button[role="switch"][aria-label="低内存模式"]';
   const speedInput = 'input[aria-label="全局下载限速"]';
   await page.waitForSelector(lowMemSwitch, { timeout: 5000 });
+  const initialActivePreset = await page.evaluate(() =>
+    document.querySelector(".settingsSpeedPresets .speedPresetBtn.active")?.textContent?.trim() || "",
+  );
+  await click("自定义");
   await page.waitForSelector(speedInput, { timeout: 5000 });
 
   const initialLowMem = await page.$eval(lowMemSwitch, el => el.getAttribute("aria-checked"));
@@ -376,33 +338,30 @@ async function checkSettingsDirtyReset({ page, click }) {
   await page.waitForFunction((sel, expected) => {
     return document.querySelector(sel)?.getAttribute("aria-checked") !== expected;
   }, { timeout: 5000 }, lowMemSwitch, initialLowMem);
+  await page.waitForSelector(".settingsSaveBar.isDirty", { timeout: 5000 });
+
+  // Draft persists when returning to Settings hub, showing dirty badge on row & floating save pill.
+  await backToHub(page);
+  await page.waitForSelector('[data-hub-row="downloads"] .settingsHubDirtyPill', { timeout: 5000 });
+  await page.waitForSelector(".settingsSaveBar.isDirty", { timeout: 5000 });
 
   await clickButtonIn(page, ".settingsSaveBar", /^(重置|撤销|放弃修改)/, "Settings dirty reset button");
+  await page.waitForSelector(".settingsSaveBar", { hidden: true, timeout: 5000 });
+  assert.equal(await page.$('[data-hub-row="downloads"] .settingsHubDirtyPill'), null, "Dirty badge must clear after reset");
 
+  await openHubRow(page, "downloads");
   await page.waitForFunction(
-    (swSel, expectedChecked, spSel, expectedSpeed) => {
+    (swSel, expectedChecked, presetText) => {
       const sw = document.querySelector(swSel);
-      const sp = document.querySelector(spSel);
-      return sw?.getAttribute("aria-checked") === expectedChecked && sp?.value === expectedSpeed;
+      const active = document.querySelector(".settingsSpeedPresets .speedPresetBtn.active")?.textContent?.trim() || "";
+      return sw?.getAttribute("aria-checked") === expectedChecked && (!presetText || active === presetText);
     },
     { timeout: 5000 },
     lowMemSwitch,
     initialLowMem,
-    speedInput,
-    initialSpeed,
+    initialActivePreset,
   );
-
-  const resetStillVisible = await page.evaluate(() => {
-    const bar = document.querySelector(".settingsSaveBar");
-    if (!bar) return false;
-    return Array.from(bar.querySelectorAll("button")).some(btn => {
-      const text = (btn.innerText || "").trim();
-      const aria = (btn.getAttribute("aria-label") || "").trim();
-      const rect = btn.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && (/^(重置|撤销|放弃修改)/.test(text) || /^(重置|撤销|放弃修改)/.test(aria));
-    });
-  });
-  assert.equal(resetStillVisible, false, "Reset button should disappear once settings return to clean baseline");
+  await backToHub(page);
 }
 
 async function checkWorkspaceDialogs({ page, click, has }) {
@@ -520,7 +479,7 @@ async function checkMediaLibrarySort({ page, click }) {
 async function checkViewportsAndReducedMotion({ page, click, out }) {
   // Switch to system theme so prefers-color-scheme controls light/dark cleanly.
   await click("下载设置");
-  await page.waitForSelector(".settingsPage", { timeout: 5000 });
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
   await click("跟随系统");
   await dismissToast(page);
 
@@ -547,10 +506,10 @@ async function checkViewportsAndReducedMotion({ page, click, out }) {
       }
 
       await click("下载设置");
-      await page.waitForSelector(".settingsPage", { timeout: 5000 });
+      await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
       await assertNoHorizontalOverflow(
         page,
-        [".settingsPage", ".settingsCard", ".settingsSaveBar"],
+        [".settingsHubPage", ".settingsHubBody"],
         `settings-${vp.tag}-${theme}`,
       );
       if (out && vp.tag === "360") {

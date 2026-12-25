@@ -164,3 +164,32 @@ export function nativePlayerSetFit(fit: NativeFitMode): Promise<unknown> {
 export function nativePlayerRelease(): Promise<unknown> {
   return call("native_player_release").catch(() => null);
 }
+
+export interface NativeAudioState {
+  ok?: boolean;
+  volumePct?: number;
+  systemVolumePct?: number;
+  maxSteps?: number;
+  currentStep?: number;
+  brightness?: number;
+}
+
+export function nativePlayerSetBrightness(value: number | null): Promise<{ ok?: boolean; brightness?: number } | null> {
+  const numeric = value === null ? -1 : Math.max(0.02, Math.min(1, value));
+  return call<{ ok?: boolean; brightness?: number }>("native_player_set_brightness", { value: numeric }).catch(() => null);
+}
+
+export function nativePlayerGetAudioState(): Promise<NativeAudioState | null> {
+  return call<NativeAudioState>("native_player_get_audio_state").catch(() => null);
+}
+
+export function nativePlayerSetSystemVolume(volumePct: number): Promise<{ ok?: boolean; volumePct?: number; systemVolumePct?: number } | null> {
+  return call<{ ok?: boolean; volumePct?: number; systemVolumePct?: number }>(
+    "native_player_set_system_volume",
+    { volumePct: Math.max(0, Math.min(200, Math.round(volumePct))) },
+  ).catch(() => null);
+}
+
+export function nativePlayerSetPipAllowed(allowed: boolean): Promise<unknown> {
+  return call("native_player_set_pip_allowed", { allowed }).catch(() => null);
+}

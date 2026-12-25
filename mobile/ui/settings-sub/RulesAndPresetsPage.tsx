@@ -17,6 +17,7 @@ export interface RulesAndPresetsPageProps {
   onApplySpeedLimit?: (kbps: number) => Promise<void> | void;
   onBack: () => void;
   onNotify: (msg: string) => void;
+  embedded?: boolean;
 }
 
 export function RulesAndPresetsPage({
@@ -24,6 +25,7 @@ export function RulesAndPresetsPage({
   onApplySpeedLimit,
   onBack,
   onNotify,
+  embedded = false,
 }: RulesAndPresetsPageProps) {
   const text = useSettingsPageText();
   const [rules, setRules] = useState<CleanupRule[]>([]);
@@ -192,15 +194,7 @@ export function RulesAndPresetsPage({
 
   const savedChars = Math.max(0, sampleName.length - (previewOutput || "").length);
 
-  return <section className="subPage rulesPage" aria-label={text("rulesAndShortcuts")}>
-    <header className="subBar">
-      <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
-      <h2>{text("rulesTitle")}</h2>
-      <button type="button" className="icon" aria-label={text("refreshRules")} disabled={loading || busy} onClick={() => void reload()}>
-        <RefreshCw className={loading ? "spin" : ""} />
-      </button>
-    </header>
-    <div className="subScroll">
+  const content = <div className={embedded ? "toolsPanelBody" : "subScroll"}>
       {error && <p className="error" role="alert">{error}</p>}
 
       <div className="subSectionCard rulesSpeedCard">
@@ -213,7 +207,7 @@ export function RulesAndPresetsPage({
             </button>
           </div>
         </div>
-        <div className="rulesSpeedScroll" role="group" aria-label={text("speedPresetsGroup")}>
+        <div className="rulesSpeedGrid" role="group" aria-label={text("speedPresetsGroup")}>
           {speedPresets.map(preset => (
             <span className={`rulesPresetPill${currentSpeed === preset.kbps ? " active" : ""}`} key={preset.kbps}>
               <button
@@ -284,16 +278,20 @@ export function RulesAndPresetsPage({
           </div>
         </div>}
 
-        <label className="field rulesPreviewLabel">
-          <span className="between">
-            <span>{text("cleanupPreview")}</span>
-            {savedChars > 0 && <span className="rulesSavedPill">{text("cleanupSavedChars", { count: savedChars })}</span>}
-          </span>
-          <input value={sampleName} onChange={e => setSampleName(e.target.value)} aria-label={text("testFilename")} />
-        </label>
-        <div className="rulePreviewBox rulesPreviewOut">
-          <small className="mutedSmall">{text("cleanupResult")}</small>
-          <strong>{previewOutput || "—"}</strong>
+        <div className="rulesPreviewCard">
+          <label className="field rulesPreviewLabel">
+            <span className="between">
+              <span>{text("cleanupPreview")}</span>
+              {savedChars > 0
+                ? <span className="rulesSavedPill">{text("cleanupSavedChars", { count: savedChars })}</span>
+                : <span className="rulesUnmatchedHint">未命中当前规则</span>}
+            </span>
+            <input value={sampleName} onChange={e => setSampleName(e.target.value)} aria-label={text("testFilename")} />
+          </label>
+          <div className={"rulesPreviewOutLine" + (savedChars > 0 ? " isChanged" : "")}>
+            <small className="mutedSmall">{text("cleanupResult")}</small>
+            <strong>{previewOutput || "—"}</strong>
+          </div>
         </div>
 
         {loading ? <p className="mutedSmall">{text("cleanupLoading")}</p> : rules.length === 0 ? (
@@ -338,6 +336,18 @@ export function RulesAndPresetsPage({
           </div>
         )}
       </div>
-    </div>
+    </div>;
+
+  if (embedded) return <div className="rulesPage rulesEmbedded">{content}</div>;
+
+  return <section className="subPage rulesPage" aria-label={text("rulesAndShortcuts")}>
+    <header className="subBar">
+      <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
+      <h2>{text("rulesTitle")}</h2>
+      <button type="button" className="icon" aria-label={text("refreshRules")} disabled={loading || busy} onClick={() => void reload()}>
+        <RefreshCw className={loading ? "spin" : ""} />
+      </button>
+    </header>
+    {content}
   </section>;
 }

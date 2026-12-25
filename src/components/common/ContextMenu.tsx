@@ -766,13 +766,18 @@ export function ContextMenu({
       close();
       return;
     }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const buttons = Array.from(
       listRef.current?.querySelectorAll<HTMLButtonElement>(
         "button:not(:disabled)"
       ) ?? []
     );
     if (buttons.length === 0) return;
+    if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      buttons[e.key === "Home" ? 0 : buttons.length - 1]?.focus();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const activeIndex = buttons.indexOf(
       document.activeElement as HTMLButtonElement

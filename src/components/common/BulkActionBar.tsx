@@ -13,6 +13,7 @@ import { t, useLocale } from "../../i18n";
 import { TASK_PRIORITY_PRESETS } from "../../priority";
 import type { Tag, TaskTagsMap } from "../../types";
 import { BatchTagPopover } from "../workspace/BatchTagPopover";
+import { modalEscapeStack } from "./Modal";
 
 export function BulkActionBar({
   selectedCount,
@@ -48,6 +49,7 @@ export function BulkActionBar({
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const priorityMenuRef = useRef<HTMLDivElement | null>(null);
+  const priorityTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (selectedCount <= 1) {
@@ -58,6 +60,14 @@ export function BulkActionBar({
 
   useEffect(() => {
     if (!priorityMenuOpen) return;
+    const closeMenu = () => {
+      setPriorityMenuOpen(false);
+      priorityTriggerRef.current?.focus({ preventScroll: true });
+    };
+    modalEscapeStack.push(closeMenu);
+    const focusTimer = window.setTimeout(() => {
+      priorityMenuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    }, 0);
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
@@ -66,14 +76,31 @@ export function BulkActionBar({
       setPriorityMenuOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && modalEscapeStack[modalEscapeStack.length - 1] === closeMenu) {
         event.preventDefault();
-        setPriorityMenuOpen(false);
+        event.stopPropagation();
+        closeMenu();
+        return;
+      }
+      if (!priorityMenuRef.current?.contains(document.activeElement)) return;
+      const items = Array.from(priorityMenuRef.current.querySelectorAll<HTMLButtonElement>("button"));
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        items[(idx + delta + items.length) % items.length]?.focus();
+      } else if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        items[event.key === "Home" ? 0 : items.length - 1]?.focus();
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
+      window.clearTimeout(focusTimer);
+      const stackIdx = modalEscapeStack.indexOf(closeMenu);
+      if (stackIdx >= 0) modalEscapeStack.splice(stackIdx, 1);
       document.removeEventListener("mousedown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
@@ -197,6 +224,7 @@ export function BulkActionBar({
 
         {onSetPriority && (
           <button
+            ref={priorityTriggerRef}
             type="button"
             data-bulk-priority-trigger="true"
             className={priorityMenuOpen ? "bulk-btn active" : "bulk-btn"}

@@ -91,6 +91,37 @@ export function computeCursorAnchoredZoom(input: CursorAnchoredZoomInput): {
   };
 }
 
+export interface ClampPanInput {
+  position: ViewerPosition;
+  displayedWidth: number;
+  displayedHeight: number;
+  stageWidth: number;
+  stageHeight: number;
+}
+
+/**
+ * Clamps pan offsets so the image cannot be dragged off-screen.
+ * When the image fits inside the stage on an axis, it stays centered at 0.
+ */
+export function clampPanPosition(input: ClampPanInput): ViewerPosition {
+  const { position, displayedWidth, displayedHeight, stageWidth, stageHeight } = input;
+  const maxX =
+    Number.isFinite(displayedWidth) && Number.isFinite(stageWidth) && displayedWidth > stageWidth
+      ? (displayedWidth - stageWidth) / 2
+      : 0;
+  const maxY =
+    Number.isFinite(displayedHeight) && Number.isFinite(stageHeight) && displayedHeight > stageHeight
+      ? (displayedHeight - stageHeight) / 2
+      : 0;
+
+  const x = Number.isFinite(position.x) ? Math.max(-maxX, Math.min(maxX, position.x)) : 0;
+  const y = Number.isFinite(position.y) ? Math.max(-maxY, Math.min(maxY, position.y)) : 0;
+  return {
+    x: parseFloat(x.toFixed(2)),
+    y: parseFloat(y.toFixed(2)),
+  };
+}
+
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
   let y = Math.abs(Math.round(b));

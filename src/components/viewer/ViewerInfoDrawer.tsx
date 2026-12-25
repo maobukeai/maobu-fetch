@@ -11,6 +11,7 @@ interface ViewerInfoDrawerProps {
   onClose: () => void;
   onCopyImage: () => void;
   onCopyPath: () => void;
+  onRevealInFolder?: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
 }
@@ -23,6 +24,7 @@ export function ViewerInfoDrawer({
   onClose,
   onCopyImage,
   onCopyPath,
+  onRevealInFolder,
   onPointerEnter,
   onPointerLeave,
 }: ViewerInfoDrawerProps) {
@@ -117,9 +119,20 @@ export function ViewerInfoDrawer({
           title="复制路径 (Ctrl+Shift+C)"
           className="maobu-viewer-info-action-btn"
         >
-          <FolderOpen size={12} />
+          <Copy size={12} />
           <span>复制路径</span>
         </button>
+        {onRevealInFolder && (
+          <button
+            type="button"
+            onClick={onRevealInFolder}
+            title="在文件夹中显示"
+            className="maobu-viewer-info-action-btn"
+          >
+            <FolderOpen size={12} />
+            <span>定位</span>
+          </button>
+        )}
       </div>
     </aside>
   );

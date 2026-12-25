@@ -558,9 +558,11 @@ async function checkScheduleAndStatsUpgrades(page, showcaseDir) {
   await dismissToast(page);
 
   await clickButtonIn(page, ".bottomNav", "下载设置", "Navigate to Settings tab");
-  await page.waitForSelector(".settingsPage", { timeout: 5000 });
-  await clickButtonIn(page, ".settingsPage", /计划任务与下载统计/, "Open ScheduleAndStatsPage");
-  await page.waitForSelector(".subPage.schedPage", { timeout: 5000 });
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+  await clickButtonIn(page, ".settingsHubPage", /实用工具/, "Open Tools sub-page");
+  await page.waitForSelector(".settingsSubPage", { timeout: 5000 });
+  await clickButtonIn(page, ".settingsSubPage", /计划任务与下载统计/, "Expand ScheduleAndStats accordion");
+  await page.waitForSelector(".schedPage", { timeout: 5000 });
 
   // Verify Schedule tab with >= 2 scheduled tasks shows 全部立即开始
   await page.waitForSelector(".schedStartAllBtn", { timeout: 5000 });
@@ -605,7 +607,7 @@ async function checkScheduleAndStatsUpgrades(page, showcaseDir) {
 
   await assertNoHorizontalOverflow(
     page,
-    [".subPage.schedPage", ".schedKpiStrip", ".schedTypeGrid"],
+    [".schedPage", ".schedKpiStrip", ".schedTypeGrid"],
     "stats-summary-390-dark",
   );
   if (showcaseDir) {
@@ -613,8 +615,8 @@ async function checkScheduleAndStatsUpgrades(page, showcaseDir) {
     await page.screenshot({ path: join(showcaseDir, "r4-mobile-stats-summary-dark.png") });
   }
 
-  await clickButtonIn(page, ".subBar", "返回设置", "Return from ScheduleAndStatsPage to Settings");
-  await page.waitForSelector(".settingsPage", { timeout: 5000 });
+  await clickButtonIn(page, ".subBar", "返回设置", "Return from Tools to Settings hub");
+  await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
 }
 
 async function checkResponsiveMatrix(page) {
@@ -658,15 +660,17 @@ async function checkResponsiveMatrix(page) {
 
       // 4. ScheduleAndStatsPage (Schedule batch start + Stats 2x2 KPI)
       await clickButtonIn(page, ".bottomNav", "下载设置", `Settings (${tag})`);
-      await page.waitForSelector(".settingsPage", { timeout: 5000 });
-      await clickButtonIn(page, ".settingsPage", /计划任务与下载统计/, `ScheduleAndStats (${tag})`);
+      await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
+      await clickButtonIn(page, ".settingsHubPage", /实用工具/, `Open Tools (${tag})`);
+      await page.waitForSelector(".settingsSubPage", { timeout: 5000 });
+      await clickButtonIn(page, ".settingsSubPage", /计划任务与下载统计/, `ScheduleAndStats (${tag})`);
       await page.waitForSelector(".schedStartAllBtn", { timeout: 5000 });
-      await assertNoHorizontalOverflow(page, [".subPage.schedPage", ".schedSecHead"], `matrix-sched-${tag}`);
+      await assertNoHorizontalOverflow(page, [".schedPage", ".schedSecHead"], `matrix-sched-${tag}`);
       await clickButtonIn(page, ".schedSegBar", /下载统计趋势/, `Stats tab (${tag})`);
       await page.waitForSelector(".schedKpiStrip", { timeout: 5000 });
-      await assertNoHorizontalOverflow(page, [".subPage.schedPage", ".schedKpiStrip", ".schedTypeGrid"], `matrix-stats-${tag}`);
+      await assertNoHorizontalOverflow(page, [".schedPage", ".schedKpiStrip", ".schedTypeGrid"], `matrix-stats-${tag}`);
       await clickButtonIn(page, ".subBar", "返回设置", `Back to Settings (${tag})`);
-      await page.waitForSelector(".settingsPage", { timeout: 5000 });
+      await page.waitForSelector(".settingsHubPage", { timeout: 5000 });
 
       // 5. MobileImageViewer (checker + zoom pill)
       await clickButtonIn(page, ".bottomNav", "媒体库", `Media tab (${tag})`);

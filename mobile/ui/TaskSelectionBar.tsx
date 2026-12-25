@@ -40,6 +40,9 @@ export function TaskSelectionBar({
 
   useEffect(() => {
     if (!moreOpen) return;
+    const focusTimer = window.setTimeout(() => {
+      moreRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }, 0);
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -47,13 +50,31 @@ export function TaskSelectionBar({
       setMoreOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMoreOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMoreOpen(false);
+        moreBtnRef.current?.focus();
+        return;
+      }
+      if (!moreRef.current?.contains(document.activeElement)) return;
+      const items = Array.from(moreRef.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(idx + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+      } else if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [moreOpen]);
 
@@ -143,6 +164,7 @@ export function TaskSelectionBar({
         >
           <button
             type="button"
+            role="menuitem"
             className="selectMoreItem"
             aria-label={text("selection.sendToDesktopAria")}
             disabled={!count || working}
@@ -153,6 +175,7 @@ export function TaskSelectionBar({
           </button>
           <button
             type="button"
+            role="menuitem"
             className="selectMoreItem"
             aria-label={text("selection.exportLinksAria")}
             disabled={!count || working}
@@ -163,6 +186,7 @@ export function TaskSelectionBar({
           </button>
           <button
             type="button"
+            role="menuitem"
             className="selectMoreItem"
             aria-label={text("selection.priorityAria")}
             disabled={working || !canPrioritize}
@@ -173,6 +197,7 @@ export function TaskSelectionBar({
           </button>
           <button
             type="button"
+            role="menuitem"
             className="selectMoreItem"
             aria-label={text("selection.tagAria")}
             disabled={working || !count}

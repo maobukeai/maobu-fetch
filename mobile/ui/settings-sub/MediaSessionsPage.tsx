@@ -13,6 +13,7 @@ export interface MediaSessionsPageProps {
   onNotify: (msg: string) => void;
   onOpenLanDrop?: () => void;
   refreshKey?: number;
+  embedded?: boolean;
 }
 
 type SessionFilter = "all" | "signed" | "media" | "drive";
@@ -44,7 +45,7 @@ interface ClearReply {
   sites?: SiteSession[];
 }
 
-export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey = 0 }: MediaSessionsPageProps) {
+export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey = 0, embedded = false }: MediaSessionsPageProps) {
   const text = useSettingsPageText();
   const [sites, setSites] = useState<SiteSession[]>(DEFAULT_SITE_SESSIONS);
   const [loading, setLoading] = useState(true);
@@ -179,15 +180,7 @@ export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey 
     return groups;
   }, [filteredSites, sites, text]);
 
-  return <section className="subPage sessPage" aria-label={text("sessionsTitle")}>
-    <header className="subBar">
-      <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
-      <h2>{text("sessionsTitle")}</h2>
-      <button type="button" className="icon" aria-label={text("sessionsRefresh")} disabled={loading || !!busyKey} onClick={() => void reload()}>
-        <RefreshCw className={loading ? "spin" : ""} />
-      </button>
-    </header>
-    <div className="subScroll">
+  const content = <div className={embedded ? "toolsPanelBody" : "subScroll"}>
       <div className="subSectionCard sessSummaryCard">
         <div className="between">
           <span className="sessSummaryText">
@@ -218,14 +211,11 @@ export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey 
           </div>
         )}
         {onOpenLanDrop && (
-          <div className="sessPcSyncCard">
-            <div className="sessPcSyncInfo">
-              <span className="sessPcSyncIcon" aria-hidden="true"><Laptop /></span>
-              <div className="sessPcSyncText">
-                <strong>{text("syncFromPcTitle")}</strong>
-                <small>{text("syncFromPcHint")}</small>
-              </div>
-            </div>
+          <div className="sessPcSyncRow">
+            <span className="sessPcSyncText">
+              <Laptop size={14} aria-hidden="true" />
+              <strong>{text("syncFromPcTitle")}</strong>
+            </span>
             <button
               type="button"
               className="sessPcSyncBtn"
@@ -233,7 +223,6 @@ export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey 
               disabled={busyKey !== ""}
               onClick={onOpenLanDrop}
             >
-              <Laptop aria-hidden="true" />
               <span>{text("syncFromPc")}</span>
             </button>
           </div>
@@ -273,49 +262,44 @@ export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey 
                   {text("sessionGroupCount", { signed: group.signed, total: group.total })}
                 </span>
               </div>
-              <div className="sessTileGrid">
+              <div className="sessList">
                 {group.items.map(site => {
                   const itemBusy = busyKey === site.key || busyKey === "__all__";
                   const siteName = settingsSiteLabel(site.key, site.name);
                   const badge = siteBadge(site.key, siteName);
-                  return <div className={`sessionRow sessTile${site.logged_in ? " isSignedIn" : ""}${itemBusy ? " isBusy" : ""}`} key={site.key}>
-                    <div className="sessTileTop">
-                      <span
-                        className={`sessMono${badge.mono.length >= 3 ? " isCompactMono" : ""}`}
-                        style={{ background: badge.color }}
-                      >
-                        {badge.mono}
-                        <i className={"sessDot" + (site.logged_in ? " on" : "")} aria-hidden="true" />
-                      </span>
-                      <div className="sessTileInfo">
-                        <strong>{siteName}</strong>
-                        <small className="sessHost">{site.host}</small>
-                      </div>
+                  return <div className={`sessionRow sessListRow${itemBusy ? " isBusy" : ""}`} key={site.key}>
+                    <span
+                      className={`sessMono${badge.mono.length >= 3 ? " isCompactMono" : ""}`}
+                      style={{ background: badge.color }}
+                    >
+                      {badge.mono}
+                    </span>
+                    <div className="sessListInfo">
+                      <strong>{siteName}</strong>
+                      <small className="sessHost">
+                        {site.logged_in && <i className="sessSignedDot" aria-hidden="true" />}
+                        <span>{site.logged_in ? text("signedIn") : site.host}</span>
+                      </small>
                     </div>
-                    <div className="sessTileFoot">
-                      <span className={`sessionStatus ${site.logged_in ? "loggedIn" : "guest"}`}>
-                        {site.logged_in ? text("signedIn") : text("guest")}
-                      </span>
-                      <div className="sessionActions">
-                        <button
-                          type="button"
-                          className={`sessActionBtn${site.logged_in ? "" : " isSignIn"}`}
-                          disabled={itemBusy}
-                          onClick={() => void openLogin(site)}
-                        >
-                          {itemBusy ? <LoaderCircle className="spin" /> : <ExternalLink />}
-                          <span>{site.logged_in ? text("officialPage") : text("signIn")}</span>
-                        </button>
-                        {site.logged_in && <button
-                          type="button"
-                          className="icon sessTrashBtn"
-                          aria-label={text("clearSession", { name: siteName })}
-                          disabled={itemBusy}
-                          onClick={() => void clearSite(site)}
-                        >
-                          <Trash2 />
-                        </button>}
-                      </div>
+                    <div className="sessionActions">
+                      <button
+                        type="button"
+                        className={`sessActionBtn${site.logged_in ? "" : " isSignIn"}`}
+                        disabled={itemBusy}
+                        onClick={() => void openLogin(site)}
+                      >
+                        {itemBusy ? <LoaderCircle className="spin" /> : <ExternalLink />}
+                        <span>{site.logged_in ? text("officialPage") : text("signIn")}</span>
+                      </button>
+                      {site.logged_in && <button
+                        type="button"
+                        className="icon sessTrashBtn"
+                        aria-label={text("clearSession", { name: siteName })}
+                        disabled={itemBusy}
+                        onClick={() => void clearSite(site)}
+                      >
+                        <Trash2 />
+                      </button>}
                     </div>
                   </div>;
                 })}
@@ -330,6 +314,18 @@ export function MediaSessionsPage({ onBack, onNotify, onOpenLanDrop, refreshKey 
       <p className="mutedSmall pair sessPrivacyFoot">
         <ShieldCheck />{text("officialSignInHint")}
       </p>
-    </div>
+    </div>;
+
+  if (embedded) return <div className="sessPage sessEmbedded">{content}</div>;
+
+  return <section className="subPage sessPage" aria-label={text("sessionsTitle")}>
+    <header className="subBar">
+      <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
+      <h2>{text("sessionsTitle")}</h2>
+      <button type="button" className="icon" aria-label={text("sessionsRefresh")} disabled={loading || !!busyKey} onClick={() => void reload()}>
+        <RefreshCw className={loading ? "spin" : ""} />
+      </button>
+    </header>
+    {content}
   </section>;
 }

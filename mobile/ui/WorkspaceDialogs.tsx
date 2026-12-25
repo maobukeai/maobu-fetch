@@ -83,13 +83,33 @@ export function BatchActionsDialog({
       close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !working) close();
+      if (event.key === "Escape" && !working) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+      if (!popoverRef.current?.contains(document.activeElement)) return;
+      const items = Array.from(popoverRef.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(idx + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+      } else if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+      }
     };
+    const focusTimer = window.setTimeout(() => {
+      popoverRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }, 0);
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [close, working]);
 
@@ -103,6 +123,7 @@ export function BatchActionsDialog({
     >
       <button
         type="button"
+        role="menuitem"
         className="sortItem wsBatchMenuItem"
         aria-label={pauseAllLabel}
         disabled={!pauseableCount || working}
@@ -117,6 +138,7 @@ export function BatchActionsDialog({
 
       <button
         type="button"
+        role="menuitem"
         className="sortItem wsBatchMenuItem"
         aria-label={resumeAllLabel}
         disabled={!resumableCount || working}
@@ -133,6 +155,7 @@ export function BatchActionsDialog({
 
       <button
         type="button"
+        role="menuitem"
         className="sortItem wsBatchMenuItem"
         aria-label={lanLabel}
         onClick={() => { close(); onLanDrop(); }}
@@ -145,6 +168,7 @@ export function BatchActionsDialog({
 
       <button
         type="button"
+        role="menuitem"
         className="sortItem wsBatchMenuItem"
         aria-label={quickSpeedLabel}
         disabled={working}
@@ -158,6 +182,7 @@ export function BatchActionsDialog({
 
       <button
         type="button"
+        role="menuitem"
         className="sortItem wsBatchMenuItem"
         aria-label={exportAllLabel}
         disabled={!totalCount || working}

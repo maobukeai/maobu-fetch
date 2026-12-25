@@ -53,8 +53,9 @@ final class DocumentActions {
 
     private void pickLocalMedia(int id, int request, Intent picker) {
         if (!begin(id, request)) return;
+        activity.markExternalIntentPending();
         try { activity.startActivityForResult(picker, request); }
-        catch (RuntimeException e) { clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
+        catch (RuntimeException e) { activity.clearExternalIntentPending(); clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
     }
 
     void close() {
@@ -89,16 +90,18 @@ final class DocumentActions {
     void pick(int id) {
         if (!begin(id, PICK)) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        activity.markExternalIntentPending();
         try { activity.startActivityForResult(intent, PICK); }
-        catch (RuntimeException e) { clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
+        catch (RuntimeException e) { activity.clearExternalIntentPending(); clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
     }
 
     void pickJson(int id) {
         if (!begin(id, PICK_JSON)) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain"});
+        activity.markExternalIntentPending();
         try { activity.startActivityForResult(intent, PICK_JSON); }
-        catch (RuntimeException e) { clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
+        catch (RuntimeException e) { activity.clearExternalIntentPending(); clear(); activity.fail(id, "手机上没有可用的文件选择器"); }
     }
 
     void exportJson(int id, String filename, String content) {

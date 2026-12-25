@@ -3723,6 +3723,43 @@ async fn open_path_direct(path: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+async fn reveal_path_in_folder(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("目标路径为空".to_string());
+    }
+    let raw = PathBuf::from(trimmed);
+    if !raw.exists() {
+        return Err("目标文件不存在".to_string());
+    }
+    let canonical = std::fs::canonicalize(&raw)
+        .map_err(|e| format!("无法解析文件路径: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        let display = canonical.to_string_lossy();
+        let clean = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        if canonical.is_dir() {
+            open::that(clean).map_err(|e| format!("打开文件夹失败: {e}"))
+        } else {
+            let mut cmd = std::process::Command::new("explorer.exe");
+            cmd.arg(format!("/select,{clean}"));
+            cmd.spawn()
+                .map(|_| ())
+                .map_err(|e| format!("定位文件失败: {e}"))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let target = if canonical.is_dir() {
+            canonical.as_path()
+        } else {
+            canonical.parent().unwrap_or(canonical.as_path())
+        };
+        open::that(target).map_err(|e| format!("打开文件夹失败: {e}"))
+    }
+}
+
 /// 打开或聚焦媒体播放器独立窗口并加载指定视频
 pub fn open_or_focus_player_window(
     app: &tauri::AppHandle,
@@ -4897,6 +4934,7 @@ fn run_with_presentation(presentation: startup_failure::Presentation) -> i32 {
             player_window_set_always_on_top,
             player_window_toggle_mini_mode,
             open_path_direct,
+            reveal_path_in_folder,
             player_save_screenshot,
             player_get_folder_videos,
             player_get_matched_subtitles,

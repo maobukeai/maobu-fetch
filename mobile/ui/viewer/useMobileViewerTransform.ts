@@ -7,7 +7,7 @@ const CENTER = { x: 0, y: 0 };
 
 export function useMobileViewerTransform(dims: ImageSize, onStep: (delta: -1 | 1) => void) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef({ origin: CENTER, distance: 0, zoom: 1, basePan: CENTER, moved: false, lastTap: 0 });
+  const gesture = useRef({ origin: CENTER, distance: 0, zoom: 1, basePan: CENTER, moved: false, lastTap: 0, lastTouchEndAt: 0 });
   const [stage, setStage] = useState<ImageSize>({ w: 0, h: 0 });
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -87,6 +87,7 @@ export function useMobileViewerTransform(dims: ImageSize, onStep: (delta: -1 | 1
 
   function touchEnd(event: TouchEvent<HTMLDivElement>) {
     const g = gesture.current;
+    g.lastTouchEndAt = Date.now();
     if (g.distance > 0 || event.touches.length > 0) {
       if (event.touches.length === 0) { g.distance = 0; g.lastTap = 0; }
       return;
@@ -104,6 +105,18 @@ export function useMobileViewerTransform(dims: ImageSize, onStep: (delta: -1 | 1
     }
   }
 
+  function touchCancel() {
+    const g = gesture.current;
+    g.lastTouchEndAt = Date.now();
+    g.distance = 0;
+    g.moved = false;
+    g.lastTap = 0;
+  }
+
+  function wasRecentTouch() {
+    return Date.now() - gesture.current.lastTouchEndAt < 500;
+  }
+
   return { stageRef, fitScale, renderedScale, actual, zoom, rotation, pos, fit, actualSize, reset, rotate,
-    updateZoom, zoomAt, touchStart, touchMove, touchEnd };
+    updateZoom, zoomAt, touchStart, touchMove, touchEnd, touchCancel, wasRecentTouch };
 }

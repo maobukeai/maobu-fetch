@@ -64,6 +64,7 @@ export function MobileImageViewer({
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [infoOpen, setInfoOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [chromeVisible, setChromeVisible] = useState(true);
   const [flipped, setFlipped] = useState(false);
   const [flippedV, setFlippedV] = useState(false);
   const [filter, setFilter] = useState<ViewerFilterMode>("none");
@@ -75,10 +76,12 @@ export function MobileImageViewer({
 
   const cacheRef = useRef<Map<string, PreviewInfo>>(new Map());
   const thumbRef = useRef<HTMLButtonElement>(null);
+  const localImagesRef = useRef<ViewerItem[]>(gallery);
+  localImagesRef.current = gallery;
 
   useEffect(() => { setCurrent(image); }, [image]);
 
-  useEffect(() => () => { void releaseLocalImages(gallery).catch(() => {}); }, [gallery]);
+  useEffect(() => () => { void releaseLocalImages(localImagesRef.current).catch(() => {}); }, []);
 
   const index = Math.max(0, gallery.findIndex(item => fileKey(item) === currentKey));
   const activeInfo = urls.get(currentKey);
@@ -129,13 +132,14 @@ export function MobileImageViewer({
     if (nextIdx >= 0 && nextIdx < gallery.length) goTo(gallery[nextIdx]);
   }
 
+  const isZoomed = transform.actual || Math.abs(transform.zoom - 1) > 0.02;
   useEffect(() => {
-    if (!slideshow || gallery.length < 2 || infoOpen || toolsOpen || (!dims.w && !loadError)) return;
+    if (!slideshow || gallery.length < 2 || infoOpen || toolsOpen || isZoomed || (!dims.w && !loadError)) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) goTo(gallery[(index + 1) % gallery.length]);
     }, SLIDESHOW_MS);
     return () => window.clearInterval(timer);
-  }, [slideshow, gallery, index, infoOpen, toolsOpen, dims.w, loadError]);
+  }, [slideshow, gallery, index, infoOpen, toolsOpen, isZoomed, dims.w, loadError]);
 
   function toggleSlideshow() {
     setSlideshow(active => !active);
@@ -264,7 +268,7 @@ export function MobileImageViewer({
   const sizeLabel = size > 0 ? bytes(size) : viewText("viewer.sizeUnknown");
 
   return (
-    <div className="mvOverlay" role="dialog" aria-label={viewText("viewer.dialog")}>
+    <div className={`mvOverlay${!chromeVisible && !infoOpen && !toolsOpen ? " chromeHidden" : ""}`} role="dialog" aria-label={viewText("viewer.dialog")}>
       <header className="mvTopBar">
         <button type="button" className="mvBtn" aria-label={viewText("viewer.back")} onClick={onClose}>
           <ArrowLeft size={20} />
@@ -286,7 +290,10 @@ export function MobileImageViewer({
           onClick={() => { setInfoOpen(false); setToolsOpen(open => !open); }}><Ellipsis size={20} /></button>
       </header>
 
-      {toolsOpen && <div className="mvExtraTools" role="group" aria-label={viewText("viewer.tools")} onClick={event => event.stopPropagation()}>
+      {toolsOpen && (
+        <>
+          <div className="mvToolsBackdrop" aria-hidden="true" onClick={() => setToolsOpen(false)} />
+          <div className="mvExtraTools" role="group" aria-label={viewText("viewer.tools")} onClick={event => event.stopPropagation()}>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={flipped}
           onClick={() => setFlipped(value => !value)}><FlipHorizontal size={16} />{viewText("viewer.flip")}</button>
         <button type="button" className="mvBtn" disabled={!dims.w} aria-pressed={flippedV}
@@ -301,7 +308,9 @@ export function MobileImageViewer({
         {!slideshow && gallery.length > 1 && <button type="button" className="mvBtn" onClick={toggleSlideshow}>
           <Play size={16} />{viewText("viewer.startSlide")}
         </button>}
-      </div>}
+          </div>
+        </>
+      )}
 
       <div
         ref={transform.stageRef}
@@ -309,10 +318,17 @@ export function MobileImageViewer({
         onTouchStart={transform.touchStart}
         onTouchMove={transform.touchMove}
         onTouchEnd={transform.touchEnd}
+        onTouchCancel={transform.touchCancel}
         onClick={event => {
-          if (toolsOpen && !(event.target as Element).closest("button")) setToolsOpen(false);
+          if ((event.target as Element).closest("button")) return;
+          if (toolsOpen) { setToolsOpen(false); return; }
+          if (infoOpen) { setInfoOpen(false); return; }
+          setChromeVisible(v => !v);
         }}
-        onDoubleClick={event => { if (!(event.target as Element).closest("button")) transform.zoomAt(event.clientX, event.clientY); }}
+        onDoubleClick={event => {
+          if (transform.wasRecentTouch() || (event.target as Element).closest("button")) return;
+          transform.zoomAt(event.clientX, event.clientY);
+        }}
       >
         {gallery.length > 1 && index > 0 && (
           <button type="button" className="mvNavBtn mvNavPrev" aria-label={viewText("viewer.prev")} onClick={() => step(-1)}>
@@ -355,7 +371,7 @@ export function MobileImageViewer({
       </div>
 
       <footer className="mvBottom">
-        {dims.w > 0 && !loadError && Math.abs(transform.zoom - 1) > 0.02 && (
+        {dims.w > 0 && !loadError && (transform.actual || Math.abs(transform.zoom - 1) > 0.02) && (
           <button
             type="button"
             className="mvZoomPill"

@@ -1320,18 +1320,18 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--blue); f
 .updateTag { font-size: 10.5px; font-weight: 600; color: var(--bad); background: var(--badSoft); padding: 1px 6px; border-radius: 999px; }
 
 .subHost { overflow: hidden; display: flex; flex-direction: column; }
-.list, .subBody, .aboutBody, .settingsBody, .mlBody {
+.list, .subBody, .subScroll, .aboutBody, .settingsBody, .settingsSubScroll, .mlBody {
   scrollbar-width: thin;
   scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
 }
-:is(.list, .subBody, .aboutBody, .settingsBody, .mlBody)::-webkit-scrollbar {
+:is(.list, .subBody, .subScroll, .aboutBody, .settingsBody, .settingsSubScroll, .mlBody)::-webkit-scrollbar {
   width: 4px;
   height: 4px;
 }
-:is(.list, .subBody, .aboutBody, .settingsBody, .mlBody)::-webkit-scrollbar-track {
+:is(.list, .subBody, .subScroll, .aboutBody, .settingsBody, .settingsSubScroll, .mlBody)::-webkit-scrollbar-track {
   background: transparent;
 }
-:is(.list, .subBody, .aboutBody, .settingsBody, .mlBody)::-webkit-scrollbar-thumb {
+:is(.list, .subBody, .subScroll, .aboutBody, .settingsBody, .settingsSubScroll, .mlBody)::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.28);
   border-radius: 999px;
 }

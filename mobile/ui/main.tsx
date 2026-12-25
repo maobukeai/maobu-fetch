@@ -53,6 +53,8 @@ import { RulesAndPresetsPage } from "./settings-sub/RulesAndPresetsPage";
 import { CategoryAndTemplatesPage } from "./settings-sub/CategoryAndTemplatesPage";
 import { ScheduleAndStatsPage } from "./settings-sub/ScheduleAndStatsPage";
 import { setMobileLocale, useMobileLocale } from "./locale";
+import { isHubSubPage, type SettingsHubSubPage } from "./settings-hub-model";
+import { settingsText } from "./settings-text";
 import { FILE_TYPE_LABELS, PAGE_LABELS, SHORT_SORT_LABELS, SORT_LABELS, STATUS_LABELS, useWorkspaceText, workspaceText } from "./workspace-text";
 import "./style.css";
 import "./tablet.css";
@@ -82,6 +84,8 @@ function App() {
   const [mediaQuery, setMediaQuery] = useState("");
   const [sessionsRevision, setSessionsRevision] = useState(0);
   const [settingsSub, setSettingsSub] = useState<SettingsSubPage | null>(null);
+  const [settingsReturnSub, setSettingsReturnSub] = useState<SettingsHubSubPage | null>(null);
+  const [settingsSearchOpen, setSettingsSearchOpen] = useState(false);
   const [completedHistory, setCompletedHistory] = useState(loadCompletedHistoryPolicy);
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const [queueSettingsRevision, setQueueSettingsRevision] = useState(0);
@@ -337,11 +341,16 @@ function App() {
       if (search) { setSearch(false); setQuery(""); return true; }
       if (mainTab === "media" && (mediaSearchOpen || mediaQuery)) { setMediaSearchOpen(false); setMediaQuery(""); return true; }
       if (mainTab === "settings" && backupBackRef.current?.()) return true;
-      if (mainTab === "settings" && settingsSub) { setSettingsSub(null); return true; }
+      if (mainTab === "settings" && settingsSub) {
+        setSettingsSub(settingsReturnSub);
+        setSettingsReturnSub(null);
+        return true;
+      }
+      if (mainTab === "settings" && settingsSearchOpen) { setSettingsSearchOpen(false); return true; }
       if (mainTab !== "tasks") { setMainTab("tasks"); return true; }
       return false;
     };
-  }, [working, updateModal, deleting.length, completedClear.length, historyRedownload.length, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchMenu, batchTagIds.length, queuePriorityIds.length, filterOpen, draft, details, selecting, search, mediaSearchOpen, mediaQuery, mainTab, settingsSub, playerState, viewerState, closeComposer]);
+  }, [working, updateModal, deleting.length, completedClear.length, historyRedownload.length, menuTaskId, queuePlacement, lanDrop, quickSpeedOpen, batchMenu, batchTagIds.length, queuePriorityIds.length, filterOpen, draft, details, selecting, search, mediaSearchOpen, mediaQuery, mainTab, settingsSub, settingsReturnSub, settingsSearchOpen, playerState, viewerState, closeComposer]);
 
   const archived = useMemo(() => completedHistoryIds(tasks, completedHistory), [tasks, completedHistory, mainTab]);
   const counts = useMemo(() => computeStatusCounts(tasks, archived), [tasks, archived]);
@@ -740,6 +749,15 @@ function App() {
 
   const openUpdateModal = (res: AppUpdateCheckResult) => { setUpdateProgress(null); setUpdateModal(res); };
   const inSubPage = mainTab === "settings" && settingsSub !== null;
+  const openSettingsSub = useCallback((next: SettingsSubPage | null, returnSub: SettingsHubSubPage | null = null) => {
+    setSettingsSub(next);
+    setSettingsReturnSub(next ? returnSub : null);
+  }, []);
+  const backFromExternalSub = useCallback(() => {
+    setSettingsSub(settingsReturnSub);
+    setSettingsReturnSub(null);
+  }, [settingsReturnSub]);
+  const settingsShowingHub = settingsSub === null || isHubSubPage(settingsSub);
 
   useEffect(() => {
     if (!completionPreviewId || draft) return;
@@ -775,7 +793,6 @@ function App() {
             ? mediaText("library.summary", { count: completedMedia.length, size: bytes(mediaTotalBytes) })
             : mediaText("library.summaryCount", { count: completedMedia.length })}
         </span>}
-        {mainTab === "settings" && version && <small className="verPill">v{version}</small>}
       </div>
       {mainTab === "tasks" && <div className="iconGroup">
         <button className="icon" aria-label={t("searchButton")} aria-pressed={search} onClick={() => {
@@ -857,6 +874,18 @@ function App() {
           onClick={() => setMediaLayout(current => (current === "grid" ? "list" : "grid"))}
         >
           {mediaLayout === "grid" ? <List /> : <LayoutGrid />}
+        </button>
+      </div>}
+      {mainTab === "settings" && <div className="iconGroup">
+        <button
+          type="button"
+          className="icon"
+          data-settings-search-toggle="true"
+          aria-label={settingsText("searchSettingsLabel")}
+          aria-pressed={settingsSearchOpen}
+          onClick={() => setSettingsSearchOpen(open => !open)}
+        >
+          <Search />
         </button>
       </div>}
     </header>}
@@ -976,21 +1005,25 @@ function App() {
 
     {mainTab === "settings" && <section className={"mainPane" + (inSubPage ? " subHost" : "")} id={panelId("settings")} role="tabpanel"
       data-tab-dir={tabDir !== "none" ? tabDir : undefined} aria-labelledby={tabId("settings")}>
-      {settingsSub === "about" ? <AboutPage version={version} appInfo={appInfo} updateResult={updateResult}
+      <div className={"settingsKeepAlive" + (inSubPage ? " isSubHost" : "")} hidden={!settingsShowingHub}>
+        <Settings version={version} themeMode={themeMode} onThemeChange={setThemeMode} tags={tags} tasks={tasks} sessionsRevision={sessionsRevision} online={online} metered={metered}
+          onTagsReload={loadTags} onSavedViewsReload={loadSavedViews} discardClipboard={() => setCopied(undefined)} appInfo={appInfo}
+          subPage={settingsShowingHub ? settingsSub : null}
+          onReview={() => setToast("")} backupBackRef={backupBackRef}
+          completedHistory={completedHistory} onCompletedHistorySave={saveHistoryPolicy}
+          updateResult={updateResult} onOpenSubPage={openSettingsSub} onOpenUpdateModal={openUpdateModal}
+          onOpenLanDrop={() => setLanDrop({})} onNotify={notify}
+          searchOpen={settingsSearchOpen} onSearchOpenChange={setSettingsSearchOpen} />
+      </div>
+      {settingsSub === "about" && <AboutPage version={version} appInfo={appInfo} updateResult={updateResult}
         autoCheckUpdate={autoCheckUpdate} checkingUpdate={checkingUpdate} lastCheckedAt={lastCheckedAt}
-        onBack={() => setSettingsSub(null)} onCheckUpdate={() => checkAppUpdate(false)}
-        onToggleAutoCheck={toggleAutoCheck} onOpenUpdateModal={openUpdateModal} onNotify={notify} />
-      : settingsSub === "categories" ? <CategoryAndTemplatesPage onBack={() => setSettingsSub(null)} onNotify={notify} />
-      : settingsSub === "sessions" ? <MediaSessionsPage onBack={() => setSettingsSub(null)} onNotify={notify}
-        onOpenLanDrop={() => setLanDrop({})} refreshKey={sessionsRevision} />
-      : settingsSub === "rules" ? <RulesAndPresetsPage onBack={() => setSettingsSub(null)} onNotify={notify} />
-      : settingsSub === "schedule" ? <ScheduleAndStatsPage tasks={tasks} onBack={() => setSettingsSub(null)} onNotify={notify} />
-      : <Settings version={version} themeMode={themeMode} onThemeChange={setThemeMode} tags={tags} online={online} metered={metered}
-        onTagsReload={loadTags} onSavedViewsReload={loadSavedViews} discardClipboard={() => setCopied(undefined)} appInfo={appInfo}
-        onReview={() => setToast("")} backupBackRef={backupBackRef}
-        completedHistory={completedHistory} onCompletedHistorySave={saveHistoryPolicy}
-        updateResult={updateResult} onOpenSubPage={setSettingsSub} onOpenUpdateModal={openUpdateModal}
-        onOpenLanDrop={() => setLanDrop({})} onNotify={notify} />}
+        onBack={backFromExternalSub} onCheckUpdate={() => checkAppUpdate(false)}
+        onToggleAutoCheck={toggleAutoCheck} onOpenUpdateModal={openUpdateModal} onNotify={notify} />}
+      {settingsSub === "categories" && <CategoryAndTemplatesPage onBack={backFromExternalSub} onNotify={notify} />}
+      {settingsSub === "sessions" && <MediaSessionsPage onBack={backFromExternalSub} onNotify={notify}
+        onOpenLanDrop={() => setLanDrop({})} refreshKey={sessionsRevision} />}
+      {settingsSub === "rules" && <RulesAndPresetsPage onBack={backFromExternalSub} onNotify={notify} />}
+      {settingsSub === "schedule" && <ScheduleAndStatsPage tasks={tasks} onBack={backFromExternalSub} onNotify={notify} />}
     </section>}
 
     {mainTab === "tasks" && ready && !selecting && (
@@ -1013,7 +1046,7 @@ function App() {
         setHistoryRedownload(toRedownload.map(({ id, status, completed_at }) => ({ id, status, completed_at })));
       }} onSendToDesktop={() => void sendSelectedToDesktop(selectedIds)}
       onExport={() => void exportLinks(selectedIds)} onRemove={() => confirmRemove(selectedIds)} />
-      : !inSubPage && <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); selectMainTab(t); }}
+      : !inSubPage && <BottomNav current={mainTab} onSelect={t => { closeSelection(); setSettingsSub(null); setSettingsReturnSub(null); setSettingsSearchOpen(false); selectMainTab(t); }}
       activeCount={activeTasks.length} mediaCount={completedMedia.length} />}
 
     {toast && (() => {

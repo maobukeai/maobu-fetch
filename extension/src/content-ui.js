@@ -163,11 +163,16 @@
   /// 两者同用页面右上角，不堆叠会互相遮挡（ask 模式点"用猫步下载"后
   /// 接管成功徽章会盖住"记住选择"轻提示）。
   function followupTopPx() {
+    let top = 16;
+    if (overlayState?.element?.isConnected) {
+      const rect = overlayState.element.getBoundingClientRect();
+      top = Math.max(top, Math.round(rect.bottom + 8));
+    }
     if (badgeElement && badgeElement.isConnected) {
       const rect = badgeElement.getBoundingClientRect();
-      return `${Math.round(rect.bottom + 8)}px`;
+      top = Math.max(top, Math.round(rect.bottom + 8));
     }
-    return "16px";
+    return `${top}px`;
   }
 
   function showBadge(kind, text, options = {}) {
@@ -248,22 +253,59 @@
       });
     }
     const duration = isError ? 5000 : actions.length ? 6500 : 3000;
+    let remaining = duration;
+    let startedAt = Date.now();
+    let paused = false;
     const removeBadge = () => {
+      clearTimeout(badgeTimer);
+      document.removeEventListener("keydown", onBadgeKey, true);
       badge.remove();
       if (badgeElement === badge) {
         badgeElement = null;
-        // 徽章消失后轻提示回到顶部默认位置。
-        if (followupElement) followupElement.style.top = "16px";
+        if (followupElement) followupElement.style.top = followupTopPx();
       }
     };
-    badgeTimer = setTimeout(() => {
-      if (reduced) {
-        removeBadge();
-        return;
-      }
+    const dismissBadge = () => {
+      clearTimeout(badgeTimer);
+      if (reduced) { removeBadge(); return; }
       card.style.opacity = "0";
       setTimeout(removeBadge, 200);
-    }, duration);
+    };
+    const scheduleBadge = () => {
+      clearTimeout(badgeTimer);
+      startedAt = Date.now();
+      badgeTimer = setTimeout(dismissBadge, Math.max(300, remaining));
+    };
+    const pauseBadge = () => {
+      if (paused) return;
+      paused = true;
+      remaining = Math.max(300, remaining - (Date.now() - startedAt));
+      clearTimeout(badgeTimer);
+    };
+    const resumeBadge = () => {
+      if (!paused) return;
+      paused = false;
+      scheduleBadge();
+    };
+    const onBadgeKey = (event) => {
+      if (event.key === "Escape") dismissBadge();
+    };
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", "关闭提示");
+    Object.assign(closeBtn.style, {
+      marginLeft: "auto", padding: "0 4px", border: "none", background: "transparent",
+      color: theme.muted, cursor: "pointer", fontSize: "14px", lineHeight: "1", flexShrink: "0",
+    });
+    closeBtn.onclick = (event) => { event.stopPropagation(); dismissBadge(); };
+    contentRow.appendChild(closeBtn);
+    card.addEventListener("mouseenter", pauseBadge);
+    card.addEventListener("mouseleave", resumeBadge);
+    card.addEventListener("focusin", pauseBadge);
+    card.addEventListener("focusout", resumeBadge);
+    document.addEventListener("keydown", onBadgeKey, true);
+    scheduleBadge();
   }
 
   // ==================== 轻提示（记住选择 / 学习式建议） ====================
@@ -315,57 +357,121 @@
     };
     const confirmBtn = makeChipButton(confirmLabel, true);
     const dismissBtn = makeChipButton(dismissLabel, false);
+    let remaining = ms;
+    let startedAt = Date.now();
+    let paused = false;
+    const onFollowupKey = (event) => {
+      if (event.key === "Escape") close();
+    };
     const close = () => {
       clearTimeout(followupTimer);
+      document.removeEventListener("keydown", onFollowupKey, true);
       chip.remove();
       if (followupElement === chip) followupElement = null;
     };
+    const schedule = () => {
+      clearTimeout(followupTimer);
+      startedAt = Date.now();
+      followupTimer = setTimeout(close, Math.max(400, remaining));
+    };
+    const pause = () => {
+      if (paused) return;
+      paused = true;
+      remaining = Math.max(400, remaining - (Date.now() - startedAt));
+      clearTimeout(followupTimer);
+    };
+    const resume = () => {
+      if (!paused) return;
+      paused = false;
+      schedule();
+    };
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", "关闭提示");
+    Object.assign(closeBtn.style, {
+      padding: "0 4px", border: "none", background: "transparent",
+      color: theme.muted, cursor: "pointer", fontSize: "14px", lineHeight: "1", flexShrink: "0",
+    });
+    closeBtn.onclick = () => close();
     confirmBtn.onclick = () => { close(); onConfirm?.(); };
     dismissBtn.onclick = () => { close(); onDismiss?.(); };
-    card.append(confirmBtn, dismissBtn);
+    card.append(confirmBtn, dismissBtn, closeBtn);
     (document.body || document.documentElement).appendChild(chip);
     followupElement = chip;
+    card.addEventListener("mouseenter", pause);
+    card.addEventListener("mouseleave", resume);
+    card.addEventListener("focusin", pause);
+    card.addEventListener("focusout", resume);
+    document.addEventListener("keydown", onFollowupKey, true);
     if (!reduced) {
       requestAnimationFrame(() => {
         card.style.opacity = "1";
         card.style.transform = "translateY(0)";
       });
     }
-    followupTimer = setTimeout(close, ms);
+    schedule();
   }
 
   // ==================== FAB 右键菜单 ====================
   let menuElement = null;
+  let menuAnchor = null;
   const onMenuOutside = (event) => {
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];
     if (menuElement && !menuElement.contains(event.target) && !path.includes(menuElement)) closeFabMenu();
   };
   const onMenuKey = (event) => {
-    if (event.key === "Escape") closeFabMenu();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeFabMenu(true);
+      return;
+    }
+    if (!menuElement) return;
+    const rows = Array.from(menuElement.shadowRoot?.querySelectorAll("[role='menuitem']") ?? []);
+    if (!rows.length) return;
+    const active = menuElement.shadowRoot?.activeElement;
+    const idx = rows.indexOf(active);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      rows[(idx + delta + rows.length) % rows.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      rows[event.key === "Home" ? 0 : rows.length - 1]?.focus();
+    }
   };
-  function closeFabMenu() {
+  function closeFabMenu(restoreFocus = false) {
+    const anchorToRestore = menuAnchor;
+    menuAnchor = null;
     if (menuElement) { menuElement.remove(); menuElement = null; }
     try {
       document.removeEventListener("pointerdown", onMenuOutside, true);
       document.removeEventListener("keydown", onMenuKey, true);
     } catch {}
+    if (restoreFocus && anchorToRestore?.isConnected) {
+      try { anchorToRestore.focus({ preventScroll: true }); } catch {}
+    }
   }
-  /// 在锚点元素上方弹出深浅色自适应菜单。items：[{label, value, checked?}]；
-  /// 选中后回调 onPick(value) 并自动关闭。点击外部 / Esc 关闭。
+  /// 在锚点元素上方/下方自适应弹出深浅色菜单。items：[{label, value, checked?}]；
+  /// 选中后回调 onPick(value) 并自动关闭。点击外部 / Esc 关闭并归还焦点。
   function showFabMenu(anchor, items, onPick) {
     closeFabMenu();
     const list = (Array.isArray(items) ? items : []).slice(0, 8);
     if (!list.length) return;
+    menuAnchor = anchor;
     const theme = overlayTheme(prefersDark());
     const reduced = prefersReducedMotion();
-    let anchorRect = { right: 18, top: 0 };
+    let anchorRect = { right: 18, top: window.innerHeight - 60, bottom: window.innerHeight - 24 };
     try { anchorRect = anchor.getBoundingClientRect(); } catch {}
     const rightPx = `${Math.max(8, Math.round(window.innerWidth - anchorRect.right))}px`;
-    const above = window.innerHeight - anchorRect.top + 8;
-    const bottomPx = `${Math.max(8, Math.round(above))}px`;
+    const estHeight = list.length * 32 + 12;
+    const openBelow = anchorRect.top < estHeight + 16 && (window.innerHeight - anchorRect.bottom) > anchorRect.top;
+    const posStyle = openBelow
+      ? { right: rightPx, top: `${Math.max(8, Math.min(window.innerHeight - 60, Math.round(anchorRect.bottom + 8)))}px`, zIndex: "2147483647" }
+      : { right: rightPx, bottom: `${Math.max(8, Math.min(window.innerHeight - 24, Math.round(window.innerHeight - anchorRect.top + 8)))}px`, zIndex: "2147483647" };
     const { host: menu, card } = createShadowSurface(
       "maobu-fetch-fab-menu",
-      { right: rightPx, bottom: bottomPx, zIndex: "2147483647" },
+      posStyle,
       {
         minWidth: "184px", padding: "5px", borderRadius: "9px",
         background: theme.background, color: theme.text,
@@ -412,6 +518,8 @@
       document.addEventListener("pointerdown", onMenuOutside, true);
       document.addEventListener("keydown", onMenuKey, true);
     } catch {}
+    const firstRow = card.querySelector("[role='menuitem']");
+    try { firstRow?.focus({ preventScroll: true }); } catch {}
   }
 
   // ==================== 接管确认浮层 ====================
@@ -524,14 +632,20 @@
     }
     card.appendChild(buttonRow);
 
-    // Esc = 本次由浏览器下载（键盘用户直觉操作）。
-    card.tabIndex = -1;
-    card.addEventListener("keydown", (event) => {
+    // Esc 挂到 document，保证焦点离开卡片时依然可取消接管。
+    const onOverlayKey = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         resolveOverlay(true, "user");
       }
-    });
+    };
+    card.tabIndex = -1;
+    card.addEventListener("mouseenter", () => pauseOverlayCountdown());
+    card.addEventListener("mouseleave", () => resumeOverlayCountdown());
+    card.addEventListener("focusin", () => pauseOverlayCountdown());
+    card.addEventListener("focusout", () => resumeOverlayCountdown());
+    document.addEventListener("keydown", onOverlayKey, true);
+    overlay._maobuCleanup = () => document.removeEventListener("keydown", onOverlayKey, true);
     return { element: overlay, root };
   }
 
@@ -550,11 +664,15 @@
     subtitle.textContent = parts.join(" · ");
   }
 
-  function startOverlayCountdown() {
+  function startOverlayCountdown(customRemainingMs) {
     if (!overlayState) return;
     const state = overlayState;
-    const duration = state.mode === "ask" ? ASK_TIMEOUT_MS
+    const baseDuration = state.mode === "ask" ? ASK_TIMEOUT_MS
       : Math.max(0, Number(state.delayMs ?? AUTO_TAKEOVER_MS) || AUTO_TAKEOVER_MS);
+    const duration = customRemainingMs !== undefined ? Math.max(0, customRemainingMs) : baseDuration;
+    state.remainingMs = duration;
+    state.startedAt = Date.now();
+    state.paused = false;
     const deadline = Date.now() + duration;
     const label = state.root.querySelector(".maobu-countdown");
     const barFill = state.root.querySelector(".maobu-bar > span");
@@ -562,15 +680,16 @@
     const tick = () => {
       if (overlayState !== state) return;
       const remaining = Math.max(0, deadline - Date.now());
+      state.remainingMs = remaining;
       const seconds = Math.ceil(remaining / 1000);
       if (label) {
         label.textContent = state.mode === "ask"
           ? `${seconds} 秒后由浏览器下载`
           : remaining === 0 ? "" : `${seconds} 秒后自动开始`;
       }
-      if (reduced && barFill && duration > 0) {
+      if (reduced && barFill && baseDuration > 0) {
         barFill.style.transition = "none";
-        barFill.style.width = `${Math.max(0, Math.min(100, Math.round((remaining / duration) * 100)))}%`;
+        barFill.style.width = `${Math.max(0, Math.min(100, Math.round((remaining / baseDuration) * 100)))}%`;
       }
       if (remaining <= 0) return;
     };
@@ -578,15 +697,35 @@
     state.tickId = setInterval(tick, 250);
     if (barFill && duration > 0 && !reduced) {
       barFill.style.transition = "none";
-      barFill.style.width = "100%";
+      barFill.style.width = `${baseDuration > 0 ? Math.min(100, (duration / baseDuration) * 100) : 100}%`;
       void barFill.offsetWidth; // 强制 reflow，重启动画
       barFill.style.transition = `width ${duration}ms linear`;
       barFill.style.width = "0%";
     }
     state.timeoutId = setTimeout(() => {
-      // auto：超时自动接管；ask：超时放行浏览器（安全回退，不丢下载）。
       resolveOverlay(state.mode === "ask", "timeout");
     }, duration);
+  }
+
+  function pauseOverlayCountdown() {
+    if (!overlayState || overlayState.paused) return;
+    const state = overlayState;
+    state.paused = true;
+    state.remainingMs = Math.max(300, (state.remainingMs ?? 0) - (Date.now() - (state.startedAt ?? Date.now())));
+    stopOverlayTimers(state);
+    const label = state.root.querySelector(".maobu-countdown");
+    if (label) label.textContent = "已暂停倒计时";
+    const barFill = state.root.querySelector(".maobu-bar > span");
+    if (barFill) {
+      const computed = getComputedStyle(barFill).width;
+      barFill.style.transition = "none";
+      barFill.style.width = computed;
+    }
+  }
+
+  function resumeOverlayCountdown() {
+    if (!overlayState || !overlayState.paused) return;
+    startOverlayCountdown(overlayState.remainingMs);
   }
 
   function stopOverlayTimers(state) {
@@ -595,7 +734,6 @@
   }
 
   function restartOverlayCountdown() {
-    // 合并新下载时重置倒计时（auto 模式），给用户完整窗口期做决策。
     if (!overlayState || overlayState.mode === "ask") return;
     stopOverlayTimers(overlayState);
     startOverlayCountdown();
@@ -606,11 +744,12 @@
     const state = overlayState;
     stopOverlayTimers(state);
     overlayState = null;
+    try { state.element._maobuCleanup?.(); } catch {}
     for (const waiter of state.waiters) {
       try { waiter({ bypass }); } catch {}
     }
     state.element.remove();
-    // 只有用户显式点击才询问"记住选择"；倒计时自动决策不打扰。
+    if (followupElement) followupElement.style.top = followupTopPx();
     if (source === "user") void maybeFollowupAfterDecision(state.host, bypass);
   }
 

@@ -1,0 +1,1315 @@
+/* Plan A Settings Hub: calm grouped list index, dedicated sub-pages, dirty-only floating save pill */
+
+.settingsKeepAlive {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.settingsKeepAlive.isSubHost {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.settingsKeepAlive[hidden] {
+  display: none;
+}
+
+.settingsHubPage {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  min-width: 0;
+  background: var(--page);
+  padding: 0 0 calc(68px + env(safe-area-inset-bottom, 0px));
+}
+
+.settingsHubBody {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 12px 12px 18px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.settingsHubSearchRow {
+  min-width: 0;
+}
+
+.settingsHubGroups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.settingsHubGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.settingsHubGroupLabel {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.settingsHubCard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--cardShadow);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.settingsHubThemeRow {
+  padding: 9px 10px;
+}
+
+.settingsHubInlineRow {
+  position: relative;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.settingsHubInlineRow > .settingsHubRowTitle {
+  flex: 1;
+  min-width: 0;
+}
+.settingsHubThemeRow + .settingsHubInlineRow::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.settingsHubInlineRow + .settingsHubRow::before {
+  content: "";
+  position: absolute;
+  left: 52px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.settingsHubStorageWrap {
+  position: relative;
+  min-width: 0;
+}
+.settingsHubInlineRow + .settingsHubStorageWrap::before {
+  content: "";
+  position: absolute;
+  left: 52px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+  z-index: 1;
+}
+.settingsHubStorageToggle {
+  min-height: 54px;
+  padding: 7px 12px;
+}
+.settingsHubStorageTitleLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.settingsHubStorageTitleLine > .settingsHubRowTitle {
+  min-width: 0;
+}
+.settingsHubDirBadge {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.settingsHubAccordionChevron {
+  transition: transform 180ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.settingsHubStorageToggle[aria-expanded="true"] .settingsHubAccordionChevron {
+  transform: rotate(180deg);
+}
+@keyframes settingsStorageDrawerIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.settingsHubStorageDrawer {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--soft) 55%, transparent);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  animation: settingsStorageDrawerIn 160ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.settingsHubStorageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.settingsHubDirBtn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 550;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.settingsHubDirBtn:not(.primary) {
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.settingsHubDirResetBtn {
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.settingsHubStorageToggles {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 0 12px;
+  display: grid;
+  min-width: 0;
+}
+.settingsHubStorageToggles .mbToggleRow {
+  min-height: 40px;
+  padding: 4px 0;
+}
+.settingsHubStorageToggles .mbToggleRow + .mbToggleRow {
+  border-top: 1px solid var(--line);
+}
+.settingsHubStorageCache {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.settingsHubStorageCacheHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.settingsHubStorageCacheMeta {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.settingsHubStorageCache .settingsStorageBar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  margin: 0;
+  overflow: hidden;
+}
+.settingsHubStorageCache .settingsStorageBar > i {
+  border-radius: 999px;
+  min-width: 6px;
+}
+.settingsHubStorageCache > .tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.settingsHubStorageCache > .tools button {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settingsHubStorageDrawer .cacheReview {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.settingsHubStorageDrawer .cacheReview .tools button {
+  min-height: 44px;
+}
+.settingsHubInlineRow > .mbSelectTrigger {
+  flex: 0 1 auto;
+  width: auto;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  gap: 6px;
+}
+.settingsHubInlineRow > .mbSelectTrigger.isOpen {
+  background: var(--surface);
+}
+
+.settingsHubRow {
+  position: relative;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  transition: background-color 140ms ease, transform 120ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.settingsHubRowTall {
+  min-height: 58px;
+  padding: 10px 12px;
+}
+.settingsHubRow + .settingsHubRow::before {
+  content: "";
+  position: absolute;
+  left: 52px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.settingsHubCard[role="list"] .settingsHubRow + .settingsHubRow::before {
+  left: 12px;
+}
+.settingsHubRow:not(:disabled):active {
+  background: var(--soft);
+  transform: scale(0.992);
+}
+@media (hover: hover) {
+  .settingsHubRow:not(:disabled):hover {
+    background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  }
+}
+
+.settingsHubIcon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--soft);
+  color: var(--muted);
+}
+.settingsHubIcon svg {
+  width: 16px;
+  height: 16px;
+}
+.settingsHubIcon.tileTone-blue { background: var(--blueSoft); color: var(--blue); }
+.settingsHubIcon.tileTone-indigo { background: var(--indigoSoft); color: var(--indigo); }
+.settingsHubIcon.tileTone-amber { background: var(--amberSoft); color: var(--amber); }
+.settingsHubIcon.tileTone-ok { background: var(--okSoft); color: var(--ok); }
+.settingsHubIcon.tileTone-soft { background: var(--soft); color: var(--muted); }
+
+.settingsHubRowText {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.settingsHubRowTitle {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settingsHubRow > .settingsHubRowTitle {
+  flex: 1;
+  min-width: 0;
+}
+.settingsHubRowSub {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsHubRowRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 52%;
+  flex-shrink: 0;
+}
+.settingsHubRowValue {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.settingsHubRowValue.isAccent {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--blueSoft);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 600;
+}
+.settingsHubDirtyPill {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--amberSoft);
+  color: var(--amber);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.settingsHubChevron {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+/* Sub-page container */
+.settingsPage.settingsSubPage {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+.settingsSubScroll {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 12px 12px calc(22px + env(safe-area-inset-bottom, 0px));
+  gap: 12px;
+  scrollbar-gutter: stable;
+}
+.settingsSubScroll.hasSaveBar {
+  padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+}
+.settingsFlatStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.settingsSubPage .settingsCard,
+.settingsSubPage .settingsFold {
+  border-radius: 14px;
+}
+.settingsSubPage .settingsFlatCard {
+  padding: 2px 12px;
+  gap: 0;
+}
+.settingsSubPage .settingsFlatPad {
+  padding: 8px 10px;
+}
+.settingsSubPage .settingsSpeedCard {
+  padding: 2px 12px 10px;
+  gap: 0;
+}
+.settingsSubPage .settingsSpeedCard .settingsSpeedBlock {
+  padding: 10px 0 8px;
+  display: grid;
+  gap: 8px;
+}
+.settingsSubPage .settingsSpeedHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settingsSubPage .settingsSpeedTitle {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.settingsSubPage .settingsSpeedReadout {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.settingsSubPage .settingsSpeedPresets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.settingsSubPage .settingsSpeedPresets .speedPresetBtn {
+  min-width: 0;
+  padding: 6px 2px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-align: center;
+}
+.settingsSubPage .settingsSpeedCard .settingsScheduleWrap {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.settingsPage.settingsSubPage .settingsCardSectionDivider {
+  border-top: 1px solid var(--line);
+}
+.settingsPage.settingsSubPage .settingsBtGroupHead {
+  padding: 0 2px;
+  min-height: 0;
+  margin-bottom: 0;
+}
+.settingsPage.settingsSubPage .settingsBtGroupHead .settingsHubGroupLabel {
+  padding: 0 4px;
+}
+.settingsPage.settingsSubPage .settingsBtSeedRatio {
+  padding: 4px 0 8px;
+}
+.settingsPage.settingsSubPage .settingsBtSeedRatio input {
+  width: 84px;
+  flex: 0 0 auto;
+  text-align: right;
+}
+.settingsPage.settingsSubPage .settingsGroupFooterNote {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 6px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.settingsPage.settingsSubPage .settingsGroupFooterNote svg {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.settingsPage.settingsSubPage .settingsProxyFlatFold {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+.settingsPage.settingsSubPage .settingsProxyFlatFold > summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.settingsPage.settingsSubPage .settingsProxyManualFields {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0 8px;
+}
+.settingsPage.settingsSubPage .settingsProxyFlatFold > .notice,
+.settingsPage.settingsSubPage .settingsProxyFlatFold > .error {
+  margin: 0 0 8px;
+}
+.settingsPage.settingsSubPage .settingsGroupedFolds > .settingsFlushFold + .settingsFlushFold {
+  border-top: 1px solid var(--line);
+}
+.settingsPage.settingsSubPage .settingsFlushFold {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary {
+  min-height: 46px;
+  padding: 8px 20px 8px 0;
+  font-size: 13.5px;
+  font-weight: 550;
+  gap: 8px;
+  cursor: pointer;
+}
+.settingsPage.settingsSubPage .settingsFlushFold[open] > summary {
+  margin-bottom: 0;
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary > svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary[data-summary]::before {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  max-width: 56%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary[data-summary-tone="active"]::before {
+  color: var(--blue);
+}
+.settingsPage.settingsSubPage .settingsFlushFold[open] > summary[data-summary]::before {
+  background: transparent;
+  color: var(--blue);
+}
+.settingsPage.settingsSubPage .settingsFlushFold > summary::after {
+  right: 4px;
+}
+.settingsPage.settingsSubPage .settingsFlushFoldBody {
+  display: grid;
+  gap: 9px;
+  padding: 2px 0 12px;
+}
+.settingsPage.settingsSubPage .settingsFlushFoldBody .subHint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.settingsPage.settingsSubPage .settingsFlatHeaderFold {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+.settingsPage.settingsSubPage .settingsFlatHeaderFold[open] {
+  display: grid;
+  gap: 10px;
+}
+.settingsPage.settingsSubPage .settingsFlatHeaderFold > summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.settingsPage.settingsSubPage .settingsNotifySubGroup {
+  padding-top: 6px;
+}
+.settingsPage.settingsSubPage .settingsNotifySubLabel {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0 0 2px;
+  letter-spacing: 0.01em;
+}
+.settingsPage.settingsSubPage .settingsNotifySubGroup .mbToggleRow {
+  padding-left: 8px;
+}
+.settingsPage.settingsSubPage .settingsPermRow {
+  min-height: 46px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.settingsPage.settingsSubPage .settingsPermHealthyText {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  min-width: 0;
+}
+.settingsPage.settingsSubPage .settingsPermDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.settingsPage.settingsSubPage .settingsPermLinkBtn {
+  border: 0;
+  background: transparent;
+  padding: 4px 0 4px 8px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.settingsPage.settingsSubPage .settingsPermWarnCard {
+  padding: 11px 12px;
+  display: grid;
+  gap: 8px;
+  border-color: color-mix(in srgb, var(--amber) 38%, var(--line));
+  background: color-mix(in srgb, var(--amberSoft) 55%, var(--card));
+}
+.settingsPage.settingsSubPage .settingsPermWarnTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.settingsPage.settingsSubPage .settingsPermWarnTitle svg {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+.settingsPage.settingsSubPage .settingsPermWarnActions {
+  display: grid;
+  gap: 8px;
+}
+.settingsPage.settingsSubPage .settingsPermWarnActions button {
+  min-height: 36px;
+  font-size: 12.5px;
+  border-radius: 9px;
+  background: var(--card);
+}
+.settingsPage.settingsSubPage .settingsArchiveFields {
+  padding: 10px 0 10px;
+}
+.settingsPage.settingsSubPage .settingsDataCard {
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+.settingsPage.settingsSubPage .settingsDataCard .tagCreateRow {
+  margin-bottom: 0;
+}
+.settingsPage.settingsSubPage .settingsDataCard .tagColorOptions {
+  margin-bottom: 0;
+  gap: 10px;
+}
+.settingsPage.settingsSubPage .settingsDataCard .colorSwatch,
+.settingsPage.settingsSubPage .settingsDataCard input[type="color"] {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+.settingsPage.settingsSubPage .settingsCleanTagList {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+  margin-top: 2px;
+}
+.settingsPage.settingsSubPage .settingsCleanTagList .tagManageItem {
+  min-height: 42px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.settingsPage.settingsSubPage .settingsDataEmpty {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.settingsPage.settingsSubPage .settingsDataPwdPair {
+  padding: 10px 0 2px;
+}
+.settingsPage.settingsSubPage .settingsDataBtnRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.settingsPage.settingsSubPage .settingsDataBtnRow > button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--page);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.settingsPage.settingsSubPage .settingsDataBtnRow > button svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+/* Single-page Tools Accordion & embedded utility polish */
+.settingsToolsAccordionStack {
+  gap: 12px;
+}
+.settingsToolsAccordionCard {
+  overflow: hidden;
+}
+.settingsToolAccordionItem {
+  position: relative;
+  min-width: 0;
+}
+.settingsToolAccordionItem + .settingsToolAccordionItem::before {
+  content: "";
+  position: absolute;
+  left: 52px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+  z-index: 1;
+}
+.settingsToolToggle {
+  min-height: 54px;
+  padding: 8px 12px;
+}
+.settingsToolToggle[aria-expanded="true"] .settingsHubAccordionChevron {
+  transform: rotate(180deg);
+}
+.settingsToolPanel {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--soft) 48%, transparent);
+  padding: 10px;
+  min-width: 0;
+  animation: settingsStorageDrawerIn 160ms var(--mb-ease-snappy, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.toolsPanelBody {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.catEmbedded .catSegBar,
+.schedEmbedded .schedSegBar {
+  background: transparent;
+  border: 0;
+  padding: 0 0 8px;
+}
+.catEmbedded .subSectionCard,
+.sessEmbedded .subSectionCard,
+.rulesEmbedded .subSectionCard,
+.schedEmbedded .subSectionCard {
+  box-shadow: none;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.catInlineAddBtn {
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--blue);
+  background: var(--blueSoft);
+  border: 0;
+}
+.catRuleCardV2 {
+  display: grid !important;
+  gap: 6px;
+  padding: 9px 10px !important;
+}
+.catRuleTopRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.catRuleHeading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.catRuleHeading > strong {
+  font-size: 13.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catRuleBottomRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 34px;
+  min-width: 0;
+}
+.catRuleBottomRow .rulePattern {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catRuleBottomRow .ruleControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.catRuleBottomRow .catActBtn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+.sessPcSyncRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.sessPcSyncText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink);
+  min-width: 0;
+}
+.sessPcSyncText svg {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.sessPcSyncRow .sessPcSyncBtn {
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.sessList {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.sessListRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.sessListRow + .sessListRow::before {
+  content: "";
+  position: absolute;
+  left: 52px;
+  right: 12px;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.sessListInfo {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.sessListInfo strong {
+  font-size: 13.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessListInfo .sessHost {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessSignedDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.sessListRow .sessionActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.sessListRow .sessMono {
+  position: relative;
+  flex-shrink: 0;
+}
+.schedCardList {
+  display: grid;
+  gap: 8px;
+  border-top: 0;
+}
+.schedStatusText {
+  color: var(--blue);
+  font-weight: 550;
+}
+.schedStatusText.isPaused {
+  color: var(--amber);
+}
+.schedPage .schedCardActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  justify-content: stretch;
+}
+.schedPage .schedCardActions .schedActBtn {
+  width: 100%;
+  justify-content: center;
+  min-height: 34px;
+}
+.schedEmbedded .schedCardActions {
+  padding-top: 2px;
+}
+@media (max-width: 340px) {
+  .settingsToolAccordionItem + .settingsToolAccordionItem::before {
+    left: 46px;
+    right: 10px;
+  }
+  .settingsToolToggle {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .settingsToolPanel {
+    padding: 8px;
+  }
+  .catRuleBottomRow {
+    padding-left: 0;
+  }
+  .sessListRow + .sessListRow::before {
+    left: 48px;
+    right: 10px;
+  }
+  .rulesSpeedGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.settingsSubPage .settingsDirCard {
+  padding: 12px;
+  gap: 10px;
+}
+.settingsSubPage .settingsDirCard .dirPathText {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+.settingsSubPage .settingsFlatDivider {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.settingsSubPage .settingsCacheCard {
+  padding: 12px;
+  gap: 10px;
+}
+.settingsCacheHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settingsCacheMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.settingsCacheMeta h3 {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.settingsCacheMeta .storageMeta {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.settingsSubPage .settingsToggleList .mbToggleRow {
+  min-height: 44px;
+  padding: 5px 0;
+}
+.settingsSubPage .settingsInlineList {
+  gap: 0;
+}
+.settingsSubPage .settingsInlineList .field.fieldInline {
+  min-height: 44px;
+  padding: 6px 0;
+}
+.settingsSubPage .settingsInlineList .field.fieldInline + .field.fieldInline {
+  padding-top: 6px;
+}
+.settingsSubPage .settingsInsetGroup {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.settingsSubPage .settingsStatusPanel {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 10px 0 0;
+  margin-top: 4px;
+  gap: 6px;
+}
+.settingsSubPage .settingsCard > .settingsFold:not(.settingsFlushFold):not(.settingsProxyFlatFold) {
+  background: var(--page);
+  border-radius: 10px;
+  padding: 0 10px 8px;
+}
+.settingsSubPage .settingsFold > summary {
+  min-height: 44px;
+  padding: 8px 22px 8px 0;
+  font-size: 13.5px;
+}
+.settingsSubPage .settingsFold[open] > summary {
+  margin-bottom: 8px;
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold > summary {
+  padding-right: 0;
+  cursor: default;
+  pointer-events: none;
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold > summary::after {
+  display: none;
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold[open] > summary > svg {
+  color: var(--muted);
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold .mbToggleRow {
+  min-height: 44px;
+  padding: 5px 0;
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold .mbToggleRow + .mbToggleRow {
+  border-top: 1px solid var(--line);
+}
+.settingsSubPage[data-flat-folds="true"] .settingsFold .mbSwitch {
+  height: 32px;
+  min-height: 32px;
+  width: 44px;
+}
+.settingsSubPage .settingsFold .tagManageList {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+}
+.settingsSubPage .settingsSaveBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  margin: 0 auto;
+  z-index: 6;
+}
+.settingsHubPage .settingsSaveBar {
+  margin-top: auto;
+}
+
+/* Override legacy grid/bottom padding inside hub mode */
+.settingsHubPage .settingsSaveBar.isDirty {
+  position: sticky;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  margin: 8px auto 0;
+}
+
+@media (max-width: 340px) {
+  .settingsHubBody {
+    padding: 10px 8px 16px;
+    gap: 10px;
+  }
+  .settingsHubGroups {
+    gap: 10px;
+  }
+  .settingsHubThemeRow {
+    padding: 8px;
+  }
+  .settingsHubInlineRow {
+    padding: 8px 10px;
+    gap: 8px;
+    min-height: 48px;
+  }
+  .settingsHubThemeRow + .settingsHubInlineRow::before {
+    left: 10px;
+    right: 10px;
+  }
+  .settingsHubInlineRow + .settingsHubStorageWrap::before {
+    left: 46px;
+    right: 10px;
+  }
+  .settingsHubStorageToggle {
+    padding: 7px 10px;
+    gap: 8px;
+    min-height: 52px;
+  }
+  .settingsHubStorageDrawer {
+    padding: 9px 10px 11px;
+  }
+  .settingsHubInlineRow + .settingsHubRow::before {
+    left: 46px;
+    right: 10px;
+  }
+  .settingsHubInlineRow > .mbSelectTrigger {
+    max-width: 52%;
+    min-width: 0;
+    font-size: 12px;
+    padding: 0 8px 0 10px;
+  }
+  .settingsHubRow {
+    padding: 8px 10px;
+    gap: 8px;
+    min-height: 48px;
+  }
+  .settingsHubRow + .settingsHubRow::before {
+    left: 46px;
+    right: 10px;
+  }
+  .settingsHubIcon {
+    width: 28px;
+    height: 28px;
+  }
+  .settingsHubRowTitle {
+    font-size: 13.5px;
+  }
+  .settingsHubRowRight {
+    max-width: 48%;
+    gap: 4px;
+  }
+  .settingsHubRowValue {
+    font-size: 11px;
+  }
+  .settingsSubScroll {
+    padding: 10px 8px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+  .settingsSubPage .settingsSpeedPresets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .settingsSubPage .settingsSpeedPresets .speedPresetBtn {
+    padding: 5px 8px;
+  }
+}
+
+@media (min-width: 640px) {
+  .settingsHubPage {
+    padding-bottom: 18px;
+  }
+  .settingsHubPage .settingsSaveBar.isDirty {
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .settingsHubBody {
+    padding: 16px 20px 24px;
+  }
+  .settingsSubScroll {
+    padding: 16px 20px 32px;
+  }
+  .settingsSubScroll.hasSaveBar {
+    padding-bottom: 78px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settingsHubRow,
+  .settingsHubAccordionChevron,
+  .settingsHubStorageDrawer {
+    transition: none;
+    animation: none;
+  }
+}

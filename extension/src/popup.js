@@ -316,14 +316,21 @@ if (visiblePageMedia.length) {
       const copyBtn = row.querySelector(".media-copy");
       copyBtn.onclick = () => void copyUrlWithFeedback(item.url, copyBtn, "已复制媒体链接");
       // 媒体 URL 来自当前页面元素，附带页面 Referer 提升鉴权 CDN 的成功率。
-      row.querySelector(".media-send").onclick = () => send(item.url, name, { headers: { Referer: currentTabUrl } });
+      const mediaSendBtn = row.querySelector(".media-send");
+      mediaSendBtn.onclick = async () => {
+        const ok = await send(item.url, name, { headers: { Referer: currentTabUrl } });
+        if (ok) {
+          mediaSendBtn.textContent = "✓";
+          setTimeout(() => { mediaSendBtn.textContent = "＋"; }, 1400);
+        }
+      };
       mediaEl.append(row);
     });
   }
 }
 
 async function send(url, fileName, extra) {
-  if (!url) return;
+  if (!url) return false;
   message("正在发送…");
   const response = await call({
     type: "send",
@@ -333,6 +340,7 @@ async function send(url, fileName, extra) {
     extra,
   });
   message(response?.ok ? "已发送到桌面端" : `发送失败：${response?.error || "请检查配对状态"}`, !response?.ok);
+  return Boolean(response?.ok);
 }
 
 const sendEl = $("send");
@@ -481,15 +489,17 @@ if (useAuthDownloadEl) {
   const authSyncCredentialEl = $("authSyncCredential");
   const authExportCookiesEl = $("authExportCookies");
 
-  const closeAuthMenu = () => {
+  const closeAuthMenu = (restoreFocus = false) => {
     if (authMenuEl) authMenuEl.classList.add("hidden");
     useAuthDownloadEl.setAttribute("aria-expanded", "false");
+    if (restoreFocus) useAuthDownloadEl.focus();
   };
   const toggleAuthMenu = () => {
     if (!authMenuEl) return;
     const willOpen = authMenuEl.classList.contains("hidden");
     authMenuEl.classList.toggle("hidden", !willOpen);
     useAuthDownloadEl.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    if (willOpen) authMenuEl.querySelector("[role='menuitem']")?.focus();
   };
 
   useAuthDownloadEl.onclick = () => {
@@ -504,11 +514,27 @@ if (useAuthDownloadEl) {
   document.addEventListener("click", (event) => {
     if (authMenuEl?.classList.contains("hidden")) return;
     const dropdown = $("authDropdown");
-    if (dropdown && !dropdown.contains(event.target)) closeAuthMenu();
+    if (dropdown && !dropdown.contains(event.target)) closeAuthMenu(false);
   });
-  // ESC 收起
+  // ESC 收起并方向键导航
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeAuthMenu();
+    if (authMenuEl?.classList.contains("hidden")) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAuthMenu(true);
+      return;
+    }
+    const items = Array.from(authMenuEl.querySelectorAll("[role='menuitem']"));
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      items[(idx + delta + items.length) % items.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+    }
   });
 
   if (authOneShotEl) {
@@ -1021,9 +1047,26 @@ await renderDiag().catch(() => {});
 
 const clearDiagEl = $("clearDiag");
 if (clearDiagEl) {
+  let clearConfirmTimer = 0;
+  let clearArmed = false;
   clearDiagEl.onclick = async () => {
+    if (!clearArmed) {
+      clearArmed = true;
+      const orig = clearDiagEl.textContent;
+      clearDiagEl.textContent = "确定清除？";
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = setTimeout(() => {
+        clearArmed = false;
+        clearDiagEl.textContent = orig;
+      }, 3000);
+      return;
+    }
+    clearArmed = false;
+    clearTimeout(clearConfirmTimer);
+    clearDiagEl.textContent = "清除";
     await chrome.storage.local.remove(["lastIgnored", "ignoredList"]).catch(() => {});
     await renderDiag().catch(() => {});
+    message("已清除放行历史");
   };
 }
 

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useId, ReactNode }
 import { createPortal } from "react-dom";
 import { ChevronDown, Check } from "lucide-react";
 import { nextEnabledIndex } from "./select-navigation";
+import { modalEscapeStack } from "./common/Modal";
 
 export interface SelectOption<T extends string | number = string | number> {
   value: T;
@@ -98,9 +99,14 @@ export function Select<T extends string | number = string | number>({
     };
   }, [isOpen]);
 
-  // 点击外部收起
+  // 点击外部收起，并接入 modalEscapeStack 确保下拉展开时按 Esc 只收起下拉不误关外层弹窗
   useEffect(() => {
     if (!isOpen) return;
+
+    const closeDropdown = () => {
+      setIsOpen(false);
+    };
+    modalEscapeStack.push(closeDropdown);
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -115,16 +121,23 @@ export function Select<T extends string | number = string | number>({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (
+        event.key === "Escape" &&
+        modalEscapeStack[modalEscapeStack.length - 1] === closeDropdown
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
         setIsOpen(false);
       }
     };
 
     document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
+      const idx = modalEscapeStack.indexOf(closeDropdown);
+      if (idx >= 0) modalEscapeStack.splice(idx, 1);
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [isOpen]);
 

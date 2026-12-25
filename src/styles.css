@@ -376,6 +376,7 @@ svg { flex: 0 0 auto; }
 .column-resizer { position: absolute; top: 4px; right: -3px; bottom: 4px; width: 6px; cursor: col-resize; border-right: 1px solid transparent; }
 .column-resizer:hover { border-right-color: var(--accent); }
 .task-rows { overflow: auto; scrollbar-width: thin; }
+.content-grid:has(~ .bulk-action-dock) .task-rows { padding-bottom: 72px; }
 .task-row { min-height: var(--task-row-height); padding: 0 var(--task-row-padding-x); border-bottom: 1px solid var(--border); font-size: var(--task-row-font-size); outline: none; transition: background-color 0.15s; user-select: none; -webkit-user-select: none; cursor: grab; }
 /* 长列表滚动优化（2026-08-17）：视口外的行跳过渲染；contain-intrinsic-size
    提供占位高度（auto 记住渲染后的实际高度），滚动条与排序/多选/右键行为不变。 */
@@ -420,8 +421,10 @@ svg { flex: 0 0 auto; }
   transform: scale(0.9);
   transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.task-row:hover .task-status-btn {
-  opacity: 0.7;
+.task-row:hover .task-status-btn,
+.task-row.selected .task-status-btn,
+.task-row:focus-within .task-status-btn {
+  opacity: 0.72;
   transform: scale(1);
 }
 .task-status-btn:hover {

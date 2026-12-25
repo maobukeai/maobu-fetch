@@ -74,10 +74,12 @@ export function ScheduleAndStatsPage({
   tasks,
   onBack,
   onNotify,
+  embedded = false,
 }: {
   tasks: DownloadTask[];
   onBack: () => void;
   onNotify: (msg: string) => void;
+  embedded?: boolean;
 }) {
   const text = useSettingsPageText();
   const [tab, setTab] = useState<TabKey>("schedule");
@@ -238,12 +240,7 @@ export function ScheduleAndStatsPage({
   }, [selectedDay, stats]);
   const activeDay = stats.days[activeDayIdx] ?? stats.days[6];
 
-  return (
-    <section className="subPage schedPage" aria-label={text("scheduleTitle")}>
-      <header className="subBar">
-        <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
-        <h2>{text("scheduleTitle")}</h2>
-      </header>
+  const content = <>
       <div className="schedSegBar">
         <SegmentedSlider
           options={TABS.map(item => ({
@@ -260,7 +257,7 @@ export function ScheduleAndStatsPage({
         />
       </div>
 
-      <div className="subScroll">
+      <div className={embedded ? "toolsPanelBody" : "subScroll"}>
         {error && <p className="error" role="alert">{error}</p>}
 
         {tab === "schedule" && (
@@ -283,41 +280,39 @@ export function ScheduleAndStatsPage({
               )}
             </div>
             {scheduledTasks.length > 0 ? (
-              <div className="ruleList schedTimeline">
+              <div className="ruleList schedCardList">
                 {scheduledTasks.map(t => {
                   const target = t.scheduled_at || 0;
                   const busy = busyId === t.id;
                   const paused = t.status === "paused";
                   const clock = formatClockParts(target);
                   return (
-                    <div key={t.id} className="schedTimelineItem">
-                      <span className={"schedTimelineDot" + (paused ? " isPaused" : "")} aria-hidden="true" />
-                      <div className="ruleRow scheduledTaskRow schedTimelineCard">
-                        <div className="schedCardTop">
-                          <div className={"schedClockTile" + (paused ? " isPaused" : "")}>
-                            <span className="schedClockHm num">{clock.hm}</span>
-                            {clock.day && <span className="schedClockDay num">{clock.day}</span>}
+                    <div key={t.id} className="ruleRow scheduledTaskRow schedTimelineCard">
+                      <div className="schedCardTop">
+                        <div className={"schedClockTile" + (paused ? " isPaused" : "")}>
+                          <span className="schedClockHm num">{clock.hm}</span>
+                          {clock.day && <span className="schedClockDay num">{clock.day}</span>}
+                        </div>
+                        <div className="ruleMeta">
+                          <div className="ruleTitle">
+                            <strong>{taskName(t)}</strong>
                           </div>
-                          <div className="ruleMeta">
-                            <div className="ruleTitle">
-                              <strong>{taskName(t)}</strong>
-                              {target > 0 && <span className={"ruleBuiltin num schedStatusPill" + (paused ? " isPaused" : "")}>
+                          <small className="subHint num">
+                            {target > 0 ? (
+                              <span className={"schedStatusText" + (paused ? " isPaused" : "")}>
                                 {paused ? text("schedulePaused") : formatCountdown(target, now, text)}
-                              </span>}
-                            </div>
-                            <small className="subHint num">
-                              {target > 0 ? text("scheduledAt", { time: new Date(target).toLocaleString(locale) }) : text("scheduleWaiting")}
-                            </small>
-                          </div>
+                              </span>
+                            ) : text("scheduleWaiting")}
+                          </small>
                         </div>
-                        <div className="sessionActions schedCardActions">
-                          <button type="button" className="primary schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, "start")}>
-                            <Play size={13} />{busy ? text("scheduleBusy") : text("startNow")}
-                          </button>
-                          <button type="button" className="schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, paused ? "resume" : "pause")}>
-                            {paused ? <Play size={13} /> : <Pause size={13} />}{paused ? text("resumeSchedule") : text("pauseSchedule")}
-                          </button>
-                        </div>
+                      </div>
+                      <div className="sessionActions schedCardActions">
+                        <button type="button" className="primary schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, "start")}>
+                          <Play size={13} />{busy ? text("scheduleBusy") : text("startNow")}
+                        </button>
+                        <button type="button" className="schedActBtn" disabled={!!busyId} onClick={() => void runAction(t.id, paused ? "resume" : "pause")}>
+                          {paused ? <Play size={13} /> : <Pause size={13} />}{paused ? text("resumeSchedule") : text("pauseSchedule")}
+                        </button>
                       </div>
                     </div>
                   );
@@ -486,6 +481,17 @@ export function ScheduleAndStatsPage({
           </>
         )}
       </div>
+    </>;
+
+  if (embedded) return <div className="schedPage schedEmbedded">{content}</div>;
+
+  return (
+    <section className="subPage schedPage" aria-label={text("scheduleTitle")}>
+      <header className="subBar">
+        <button type="button" className="icon" aria-label={text("back")} onClick={onBack}><ArrowLeft /></button>
+        <h2>{text("scheduleTitle")}</h2>
+      </header>
+      {content}
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  clampPanPosition,
   clampScale,
   computeCursorAnchoredZoom,
   computeViewerImageUrl,
@@ -112,6 +113,34 @@ assert(
     throw new Error("boom");
   }).startsWith("stream://localhost?file="),
   "convertFn 抛出异常时应安全降级至 stream 协议"
+);
+
+// 6. 平移边界钳制
+assert(
+  (() => {
+    const p = clampPanPosition({
+      position: { x: 300, y: -200 },
+      displayedWidth: 600,
+      displayedHeight: 400,
+      stageWidth: 800,
+      stageHeight: 600,
+    });
+    return p.x === 0 && p.y === 0;
+  })(),
+  "图片小于视口时应保持居中禁止拖偏"
+);
+assert(
+  (() => {
+    const p = clampPanPosition({
+      position: { x: 500, y: -500 },
+      displayedWidth: 1200,
+      displayedHeight: 1000,
+      stageWidth: 800,
+      stageHeight: 600,
+    });
+    return p.x === 200 && p.y === -200;
+  })(),
+  "图片大于视口时平移应停留在边缘不拖丢"
 );
 
 console.log("✔ 全部 image-viewer-model 单元测试通过！");

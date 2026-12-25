@@ -803,7 +803,14 @@
   background: var(--card);
   border-radius: 12px;
   box-shadow: var(--cardShadow);
-  padding: 0 12px 10px;
+  padding: 0 12px;
+}
+.sessNamingFold:not([open]) {
+  display: block;
+  gap: 0;
+}
+.sessNamingFold[open] {
+  padding-bottom: 10px;
 }
 .sessNamingForm {
   background: var(--page);
@@ -914,6 +921,53 @@
 .rulesCustomBtn svg {
   width: 13px;
   height: 13px;
+}
+.rulesSpeedGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.rulesSpeedGrid .rulesPresetPill {
+  width: 100%;
+  justify-content: center;
+}
+.rulesSpeedGrid .rulesPresetBtn {
+  width: 100%;
+  text-align: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.rulesPreviewCard {
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+}
+.rulesPreviewCard .rulesPreviewLabel input {
+  background: var(--card);
+  font-size: 12px;
+}
+.rulesUnmatchedHint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.rulesPreviewOutLine {
+  display: grid;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.rulesPreviewOutLine.isChanged strong {
+  color: var(--ok);
+}
+.rulesPage .rulePattern {
+  font-size: 11px;
+  opacity: 0.78;
 }
 .rulesSpeedScroll {
   display: flex;

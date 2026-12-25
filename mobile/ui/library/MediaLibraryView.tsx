@@ -138,20 +138,63 @@ export function MediaLibraryView({
   const sortedAll = useMemo(() => sortMediaItems(allItems, sort), [allItems, sort]);
   const visible = useMemo(() => filterMediaItems(sortedAll, filter, query), [sortedAll, filter, query]);
 
-  const playableQueue = useMemo(
-    () => sortedAll.filter(item => item.kind === "video" || item.kind === "audio").map(item => item.task),
-    [sortedAll]
+  const [thumbLimit, setThumbLimit] = useState(MAX_THUMBS);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setThumbLimit(MAX_THUMBS);
+  }, [filter, query, sort]);
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || visible.length <= thumbLimit || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        setThumbLimit(prev => Math.min(visible.length, prev + MAX_THUMBS));
+      }
+    }, { rootMargin: "240px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visible.length, thumbLimit]);
+
+  const videoQueue = useMemo(
+    () => visible.filter(item => item.kind === "video").map(item => item.task),
+    [visible]
+  );
+  const audioQueue = useMemo(
+    () => visible.filter(item => item.kind === "audio").map(item => item.task),
+    [visible]
   );
   const imageGallery = useMemo(
-    () => sortedAll.filter(item => item.kind === "image").map(item => item.task),
-    [sortedAll]
+    () => visible.filter(item => item.kind === "image").map(item => item.task),
+    [visible]
   );
+
+  // Release stale thumbnail tokens when items leave the library.
+  useEffect(() => {
+    const liveKeys = new Set(allItems.map(itemKey));
+    const removedKeys: string[] = [];
+    for (const [key, token] of tokensRef.current.entries()) {
+      if (!liveKeys.has(key)) {
+        tokensRef.current.delete(key);
+        removedKeys.push(key);
+        if (token) void call("preview_release", { token }).catch(() => {});
+      }
+    }
+    if (removedKeys.length) {
+      setThumbs(prev => {
+        const next = { ...prev };
+        for (const k of removedKeys) delete next[k];
+        return next;
+      });
+    }
+  }, [allItems]);
 
   // Lazily fetch real thumbnails & metadata via media_thumb (with preview_prepare fallback for images).
   useEffect(() => {
     let cancelled = false;
     const targets = visible
-      .slice(0, MAX_THUMBS)
+      .slice(0, thumbLimit)
       .filter(item => !tokensRef.current.has(itemKey(item)) && !pendingRef.current.has(itemKey(item)));
 
     if (!targets.length) return;
@@ -203,7 +246,7 @@ export function MediaLibraryView({
     };
     void Promise.all([worker(), worker()]);
     return () => { cancelled = true; };
-  }, [visible]);
+  }, [visible, thumbLimit]);
 
   useEffect(() => {
     return () => {
@@ -218,8 +261,10 @@ export function MediaLibraryView({
   function openItem(item: MediaLibraryItem) {
     if (item.kind === "image") {
       onOpenViewer(item.task, imageGallery);
+    } else if (item.kind === "audio") {
+      onOpenPlayer(item.task, audioQueue);
     } else {
-      onOpenPlayer(item.task, playableQueue);
+      onOpenPlayer(item.task, videoQueue);
     }
   }
 
@@ -364,7 +409,13 @@ export function MediaLibraryView({
                   <span className="mlKindBadge">{badge}</span>
                   {duration && <span className="mlThumbBadge">{duration}</span>}
                 </button>
-                <div className="mlCardInfo">
+                <div
+                  className="mlCardInfo"
+                  onClick={event => {
+                    if ((event.target as Element).closest("button")) return;
+                    openItem(item);
+                  }}
+                >
                   <span className="mlCardTitle" title={item.task.fileRelative || item.task.file_name}>{item.task.file_name}</span>
                   {folder && <small className="mlFolderChip" title={folder}><Folder size={10} aria-hidden="true" /><span>{folder}</span></small>}
                   <div className="mlCardMeta">
@@ -458,6 +509,7 @@ export function MediaLibraryView({
           })}
         </div>
       )}
+      {visible.length > thumbLimit && <div ref={loadMoreRef} style={{ height: 1 }} aria-hidden="true" />}
     </div>
   </section>;
 }

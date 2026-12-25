@@ -349,6 +349,7 @@ export default function App() {
   const [splash, setSplash] = useState(true);
   const [initialUrlFromClipboard, setInitialUrlFromClipboard] = useState("");
   const [toast, setToast] = useState<{ kind: "ok" | "error"; text: string }>();
+  const [toastPaused, setToastPaused] = useState(false);
   const [context, setContext] = useState<{
     x: number;
     y: number;
@@ -364,6 +365,8 @@ export default function App() {
       }
     | undefined
   >();
+  const [selfcheckPaused, setSelfcheckPaused] = useState(false);
+  const [failurePaused, setFailurePaused] = useState(false);
   const [detectedUpdate, setDetectedUpdate] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [lanDropOpen, setLanDropOpen] = useState(false);
@@ -826,10 +829,10 @@ export default function App() {
   }, [settings.notify_sound_enabled, settings.notify_failure_sound_enabled]);
 
   useEffect(() => {
-    if (!failureToast) return;
+    if (!failureToast || failurePaused) return;
     const timer = setTimeout(() => setFailureToast(undefined), 8000);
     return () => clearTimeout(timer);
-  }, [failureToast]);
+  }, [failureToast, failurePaused]);
 
   useEffect(() => {
     const applyColorScheme = () => {
@@ -900,20 +903,44 @@ export default function App() {
   useEffect(() => {
     const close = () => setContext(undefined);
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || toastPaused) return;
     const timer = setTimeout(() => setToast(undefined), 3500);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [toast, toastPaused]);
 
   useEffect(() => {
-    if (!selfcheckToast) return;
+    if (!selfcheckToast || selfcheckPaused) return;
     const timer = setTimeout(() => setSelfcheckToast(undefined), 12000);
     return () => clearTimeout(timer);
-  }, [selfcheckToast]);
+  }, [selfcheckToast, selfcheckPaused]);
+
+  const hasBlockingOverlay = Boolean(
+    newOpen ||
+      settingsOpen ||
+      lanDropOpen ||
+      refreshUrlTarget ||
+      updateModalOpen ||
+      youtubeModalTaskId ||
+      renameTarget ||
+      speedLimitTarget ||
+      aboutOpen ||
+      showCloseConfirm ||
+      deleteConfirm ||
+      context ||
+      commandPaletteOpen
+  );
 
   const allowClose = useRef(false);
 
@@ -1058,22 +1085,7 @@ export default function App() {
       event.preventDefault();
       dragDepth.current = 0;
       setDragOverlay(false);
-      if (
-        newOpen ||
-        settingsOpen ||
-        lanDropOpen ||
-        refreshUrlTarget ||
-        updateModalOpen ||
-        youtubeModalTaskId ||
-        renameTarget ||
-        speedLimitTarget ||
-        aboutOpen ||
-        showCloseConfirm ||
-        deleteConfirm ||
-        context ||
-        commandPaletteOpen
-      )
-        return;
+      if (hasBlockingOverlay) return;
       const transfer = event.dataTransfer;
       if (!transfer) return;
       const files = Array.from(transfer.files ?? []);
@@ -1139,17 +1151,7 @@ export default function App() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [
-    newOpen,
-    settingsOpen,
-    renameTarget,
-    speedLimitTarget,
-    aboutOpen,
-    showCloseConfirm,
-    deleteConfirm,
-    context,
-    commandPaletteOpen,
-  ]);
+  }, [hasBlockingOverlay]);
 
   const lastSelectedTaskId = useRef<string | undefined>(undefined);
   const skipAutoCollapseRef = useRef(false);
@@ -1793,15 +1795,7 @@ export default function App() {
       if (
         modalEscapeStack.length > 0 ||
         event.defaultPrevented ||
-        newOpen ||
-        settingsOpen ||
-        renameTarget ||
-        speedLimitTarget ||
-        aboutOpen ||
-        showCloseConfirm ||
-        deleteConfirm ||
-        context ||
-        commandPaletteOpen
+        hasBlockingOverlay
       )
         return;
 
@@ -1811,7 +1805,11 @@ export default function App() {
         !event.shiftKey &&
         event.key.toLowerCase() === "k"
       ) {
-        if (isEditing()) return;
+        if (
+          isEditing() &&
+          document.activeElement !== searchInputRef.current
+        )
+          return;
         event.preventDefault();
         setQuickSpeedOpen(false);
         setCommandPaletteOpen(true);
@@ -1830,7 +1828,39 @@ export default function App() {
         return;
       }
 
+      if (event.key === "Escape") {
+        if (isEditing()) {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          return;
+        }
+        if (context) {
+          event.preventDefault();
+          setContext(undefined);
+        } else if (selected.size > 0) {
+          event.preventDefault();
+          setSelected(new Set());
+        } else if (showDetails) {
+          event.preventDefault();
+          setShowDetails(false);
+        }
+        return;
+      }
+
       if (isEditing()) return;
+
+      if (event.key === "Enter" && selectedOne && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const active = document.activeElement;
+        if (active && active instanceof HTMLElement && active.closest("button, a, select")) {
+          return;
+        }
+        if (selectedOne.status === "completed") {
+          event.preventDefault();
+          openTaskMediaOrFile(selectedOne);
+          return;
+        }
+      }
 
       const keys = settings.shortcut_keys || DEFAULT_SHORTCUTS;
 
@@ -1948,15 +1978,9 @@ export default function App() {
     visible,
     visibleSelection,
     selectedOne,
-    newOpen,
-    settingsOpen,
-    renameTarget,
-    speedLimitTarget,
-    aboutOpen,
-    showCloseConfirm,
-    deleteConfirm,
-    context,
-    commandPaletteOpen,
+    hasBlockingOverlay,
+    openTaskMediaOrFile,
+    showDetails,
     view,
     requestDeleteConfirmation,
     settings.shortcut_keys,
@@ -1976,7 +2000,13 @@ export default function App() {
   const globalToastLayer = (
     <div className="toast-stack">
       {toast && (
-        <div className="toast">
+        <div
+          className="toast"
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocus={() => setToastPaused(true)}
+          onBlur={() => setToastPaused(false)}
+        >
           <span>
             {toast.kind === "ok" ? (
               <Check size={14} />
@@ -1988,7 +2018,14 @@ export default function App() {
         </div>
       )}
       {selfcheckToast && (
-        <div className="toast toast-with-action" role="status">
+        <div
+          className="toast toast-with-action"
+          role="status"
+          onMouseEnter={() => setSelfcheckPaused(true)}
+          onMouseLeave={() => setSelfcheckPaused(false)}
+          onFocus={() => setSelfcheckPaused(true)}
+          onBlur={() => setSelfcheckPaused(false)}
+        >
           <span className="toast-icon">
             <AlertTriangle size={14} />
           </span>
@@ -2033,7 +2070,14 @@ export default function App() {
         </div>
       )}
       {failureToast && (
-        <div className="toast toast-with-action" role="alert">
+        <div
+          className="toast toast-with-action"
+          role="alert"
+          onMouseEnter={() => setFailurePaused(true)}
+          onMouseLeave={() => setFailurePaused(false)}
+          onFocus={() => setFailurePaused(true)}
+          onBlur={() => setFailurePaused(false)}
+        >
           <span className="toast-icon">
             <AlertCircle size={14} />
           </span>
@@ -2942,15 +2986,38 @@ export default function App() {
                         taskTagList={taskTags[task.id] ?? []}
                         selected={selected.has(task.id)}
                         notify={notify}
-                        onSelect={() => {
+                        onSelect={(event) => {
+                          const multiKey = Boolean(event?.ctrlKey || event?.metaKey);
+                          const rangeKey = Boolean(event?.shiftKey);
+                          if (rangeKey && lastSelectedTaskId.current) {
+                            const ids = visible.map((item) => item.id);
+                            const startIdx = ids.indexOf(lastSelectedTaskId.current);
+                            const endIdx = ids.indexOf(task.id);
+                            if (startIdx >= 0 && endIdx >= 0) {
+                              const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+                              const rangeIds = ids.slice(lo, hi + 1);
+                              setSelected((current) => {
+                                const next = multiKey ? new Set(current) : new Set<string>();
+                                for (const id of rangeIds) next.add(id);
+                                return next;
+                              });
+                              setPrimaryTaskId(task.id);
+                              return;
+                            }
+                          }
+                          lastSelectedTaskId.current = task.id;
                           setPrimaryTaskId(task.id);
-                          setSelected((current) => {
-                            const next = new Set(current);
-                            next.has(task.id)
-                              ? next.delete(task.id)
-                              : next.add(task.id);
-                            return next;
-                          });
+                          if (multiKey || !event) {
+                            setSelected((current) => {
+                              const next = new Set(current);
+                              next.has(task.id)
+                                ? next.delete(task.id)
+                                : next.add(task.id);
+                              return next;
+                            });
+                          } else {
+                            setSelected(new Set([task.id]));
+                          }
                         }}
                         onOpen={() => openTaskMediaOrFile(task)}
                         onContext={(event) => {
@@ -3034,17 +3101,7 @@ export default function App() {
             onDeselectAll={() => setSelected(new Set())}
           />
         </main>
-        {dragOverlay &&
-          !newOpen &&
-          !lanDropOpen &&
-          !settingsOpen &&
-          !renameTarget &&
-          !speedLimitTarget &&
-          !aboutOpen &&
-          !showCloseConfirm &&
-          !deleteConfirm &&
-          !context &&
-          !commandPaletteOpen && (
+        {dragOverlay && !hasBlockingOverlay && (
             <div className="drop-overlay" aria-hidden="true">
               <div className="drop-overlay-card">
                 <Download size={20} strokeWidth={2} />

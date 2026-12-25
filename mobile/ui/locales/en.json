@@ -41,7 +41,7 @@
   "about.platforms": "Platform compatibility",
   "about.platformCount": "Platforms: {count}",
   "about.platformCategory": "Platform category",
-  "about.platformAll": "All {count} platforms",
+  "about.platformAll": "All ({count})",
   "about.platformMedia": "Media and social",
   "about.platformDrive": "Cloud storage",
   "about.platformHint": "Completed downloads count as verification. You can also verify individual platforms on demand.",

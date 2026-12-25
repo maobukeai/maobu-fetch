@@ -509,12 +509,13 @@
 
 .task-row .row-menu {
   border-radius: 4px;
-  opacity: 0.58;
+  opacity: 0.14;
   transition: opacity 120ms ease, background-color 120ms ease, transform 80ms ease;
 }
 
 .task-row:hover .row-menu,
 .task-row.selected .row-menu,
+.task-row:focus-within .row-menu,
 .task-row .row-menu:focus-visible {
   opacity: 1;
 }

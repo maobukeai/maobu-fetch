@@ -118,6 +118,7 @@ export function LanDropSheet({
   const [sendText, setSendText] = useState(initialSendText);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [showAllPulled, setShowAllPulled] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pulled, setPulled] = useState<LanDropPullResult | null>(null);
@@ -335,6 +336,18 @@ export function LanDropSheet({
       dismissible={!busy && !scanning}
       close={() => { if (!busy && !scanning) close(); }}
     >
+      <SegmentedSlider
+        variant="pill"
+        size="sm"
+        ariaLabel={t("lan.title")}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "receive", label: t("lan.tabReceive") },
+          { value: "send", label: t("lan.tabSend") },
+        ]}
+      />
+
       <div className="lanConnBlock">
         {targetReady && (
           <div className="lanConnectedBanner" role="status">
@@ -411,23 +424,11 @@ export function LanDropSheet({
         </div>
       </div>
 
-      <SegmentedSlider
-        variant="pill"
-        size="sm"
-        ariaLabel={t("lan.title")}
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: "receive", label: t("lan.tabReceive") },
-          { value: "send", label: t("lan.tabSend") },
-        ]}
-      />
-
       {tab === "receive" ? (
         <div key="receive" className="lanTabPanel mbFadeLift">
           <button
             type="button"
-            className="primary full"
+            className={(targetReady ? "primary " : "") + "full"}
             disabled={busy || !addr.trim() || !key.trim()}
             onClick={() => void pullFromDesktop()}
           >
@@ -444,8 +445,16 @@ export function LanDropSheet({
                 </button>
               </div>
               <div className="lanLinksList">
-                {pulled.links.slice(0, 5).map((u, i) => <small key={i} className="lanLinkItem">{u}</small>)}
-                {pulled.links.length > 5 && <small className="wsSheetHint">{t("lan.pulledMore", { count: pulled.links.length - 5 })}</small>}
+                {(showAllPulled ? pulled.links : pulled.links.slice(0, 5)).map((u, i) => <small key={i} className="lanLinkItem">{u}</small>)}
+                {pulled.links.length > 5 && (
+                  <button
+                    type="button"
+                    className="miniBtn"
+                    onClick={() => setShowAllPulled(v => !v)}
+                  >
+                    {showAllPulled ? "收起多余链接" : t("lan.pulledMore", { count: pulled.links.length - 5 })}
+                  </button>
+                )}
               </div>
             </section>
           )}
@@ -480,9 +489,14 @@ export function LanDropSheet({
               <ClipboardPaste />
               {t("lan.pasteClipboard")}
             </button>
+            {sendText.trim() && (
+              <button type="button" disabled={busy} onClick={() => { setSendText(""); setError(""); }}>
+                清空
+              </button>
+            )}
             <button
               type="button"
-              className="primary"
+              className={targetReady && sendText.trim() ? "primary" : undefined}
               disabled={busy || !addr.trim() || !key.trim() || !sendText.trim()}
               onClick={() => void pushToDesktop()}
             >

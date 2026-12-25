@@ -103,6 +103,7 @@ export function BottomNav({
             aria-selected={selected}
             aria-controls={selected ? panelId(id) : undefined}
             aria-label={aria}
+            aria-describedby={badge !== undefined ? `${tabId(id)}-count` : undefined}
             tabIndex={selected ? 0 : -1}
             ref={node => {
               if (node) buttonRefs.current.set(id, node);
@@ -127,7 +128,7 @@ export function BottomNav({
                 : <Settings strokeWidth={strokeWidth} aria-hidden="true" />}
             </span>
             <span className="navLabel">{label}</span>
-            {badge !== undefined && <em className="navCount num">{badge > 99 ? "99+" : badge}</em>}
+            {badge !== undefined && <em id={`${tabId(id)}-count`} className="navCount num">{badge > 99 ? "99+" : badge}</em>}
           </button>
         );
       })}

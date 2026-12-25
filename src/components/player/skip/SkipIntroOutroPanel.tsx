@@ -33,8 +33,15 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
   onClearSeriesSetting,
   onToast,
 }) => {
-  const effectiveIntro = config.enabled ? resolved.introSeconds : config.defaultIntroSeconds;
-  const effectiveOutro = config.enabled ? resolved.outroSeconds : config.defaultOutroSeconds;
+  const effectiveIntro = config.enabled ? resolved.introSeconds : 0;
+  const effectiveOutro = config.enabled ? resolved.outroSeconds : 0;
+  const isAutoNoMatch =
+    config.enabled &&
+    config.autoDetect &&
+    resolved.source !== "chapter" &&
+    resolved.source !== "series" &&
+    resolved.introSeconds === 0 &&
+    resolved.outroSeconds === 0;
   const [introDraft, setIntroDraft] = useState(String(effectiveIntro));
   const [outroDraft, setOutroDraft] = useState(String(effectiveOutro));
 
@@ -159,6 +166,7 @@ export const SkipIntroOutroPanel: React.FC<SkipIntroOutroPanelProps> = ({
             )}
             <span className="maobu-player-skip-status-text" title={resolved.sourceLabel}>
               {resolved.sourceLabel}
+              {isAutoNoMatch ? ` · 全局预设 ${formatPlayerTime(config.defaultIntroSeconds)} / ${formatPlayerTime(config.defaultOutroSeconds)}` : ""}
             </span>
           </div>
           {hasSeriesCustom && (

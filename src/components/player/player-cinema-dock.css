@@ -85,8 +85,8 @@
   -webkit-backdrop-filter: none;
   isolation: auto;
   overflow: visible;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -97,14 +97,161 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: rgba(16, 19, 26, 0.72);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
-  backdrop-filter: blur(24px) saturate(175%);
+  background: rgba(16, 19, 26, 0.50);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
+}
+
+/* 增强亮画面下通透底栏上的白字与图标可读性 */
+.maobu-player-controls-panel .maobu-player-time-display,
+.maobu-player-controls-panel .maobu-player-rate-btn,
+.maobu-player-controls-panel .maobu-player-aspect-btn,
+.maobu-player-controls-panel .maobu-player-skip-btn {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.maobu-player-controls-panel .maobu-player-time-total,
+.maobu-player-controls-panel .maobu-player-time-divider {
+  color: rgba(226, 232, 240, 0.82);
+}
+
+.maobu-player-controls-panel .maobu-player-icon-btn {
+  color: rgba(241, 245, 249, 0.92);
+}
+
+.maobu-player-controls-panel .maobu-player-icon-btn svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
 }
 
 .maobu-player-controls-panel.hidden {
   opacity: 0;
   transform: translateY(10px);
+}
+
+/* 字幕位置跟随底栏自动抬升，避免控制岛展开时遮挡外挂字幕 */
+.maobu-player-subtitles {
+  bottom: var(--player-sub-bottom, 7%);
+}
+
+.maobu-player-root.dock-full .maobu-player-subtitles {
+  bottom: max(var(--player-sub-bottom, 7%), 96px);
+}
+
+.maobu-player-root.mini-mode .maobu-player-subtitles {
+  bottom: max(var(--player-sub-bottom, 7%), 12px);
+}
+
+.maobu-player-root.mini-mode.dock-full .maobu-player-subtitles {
+  bottom: max(var(--player-sub-bottom, 7%), 68px);
+}
+
+/* 音量 100% 刻度 */
+.maobu-player-volume-slider-row {
+  position: relative;
+}
+
+.maobu-player-volume-tick {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 播放列表滚动隔离与键盘聚焦显现操作按钮 */
+.maobu-player-playlist-items {
+  overscroll-behavior: contain;
+}
+
+.maobu-player-playlist-item:focus-visible,
+.maobu-player-playlist-footer-btn:focus-visible,
+.maobu-player-playlist-clear-btn:focus-visible {
+  outline: 2px solid var(--player-accent-fg);
+  outline-offset: -2px;
+}
+
+.maobu-player-playlist-item:focus-within .maobu-player-item-actions {
+  display: inline-flex;
+}
+
+.maobu-player-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.maobu-player-toast-undo {
+  pointer-events: auto;
+  background: var(--player-accent-soft);
+  color: var(--player-accent-fg);
+  border: 1px solid var(--player-accent-border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.maobu-player-toast-undo:hover {
+  background: rgba(59, 130, 246, 0.30);
+}
+
+/* 方案 B：晃动鼠标时在最底边露出的极细进度线（0px 遮挡字幕） */
+.maobu-player-peek-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 55;
+  background: rgba(255, 255, 255, 0.20);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.maobu-player-peek-bar.is-visible {
+  opacity: 1;
+}
+
+.maobu-player-peek-buffered {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.maobu-player-peek-played {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--player-accent);
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.45);
+}
+
+.maobu-player-peek-intro-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  background: rgba(245, 158, 11, 0.72);
+}
+
+.maobu-player-peek-outro-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 2;
+  background: rgba(245, 158, 11, 0.72);
 }
 
 /* 进度条与精确坐标 Tooltip */
@@ -201,12 +348,12 @@
 .maobu-player-popup-menu,
 .maobu-player-volume-popover,
 .maobu-player-sort-menu {
-  background: rgba(18, 21, 29, 0.74);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
-  backdrop-filter: blur(24px) saturate(175%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(18, 21, 29, 0.64);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 10px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 16px 36px rgba(0, 0, 0, 0.60);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 28px rgba(0, 0, 0, 0.42);
 }
 
 .maobu-player-popup-menu,
@@ -357,25 +504,33 @@
   color: var(--player-accent-fg);
 }
 
-/* 跳过提示胶囊 & HUD / Toast 统一深色磨砂玻璃 */
+/* 跳过提示 & HUD / Toast 统一深色磨砂玻璃；片尾方案 B 无外层容器 */
 .maobu-player-skip-toast {
-  background: rgba(16, 19, 26, 0.74);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.maobu-player-skip-toast.intro {
+  background: rgba(16, 19, 26, 0.56);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.maobu-player-skip-toast.outro {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
 }
 
 .maobu-player-skip-toast.intro,
 .maobu-player-skip-toast.outro {
-  bottom: 92px;
+  bottom: 102px;
 }
 
-.maobu-player-skip-toast.intro {
-  border-left: 2px solid var(--player-accent);
-}
-
-.maobu-player-skip-toast.outro {
-  border-right: 2px solid #f59e0b;
+.maobu-player-root:not(.dock-full) .maobu-player-skip-toast.intro,
+.maobu-player-root:not(.dock-full) .maobu-player-skip-toast.outro {
+  bottom: 20px;
 }
 
 .maobu-player-skip-icon,
@@ -383,40 +538,119 @@
   color: var(--player-accent-fg);
 }
 
-.maobu-player-skip-toast.outro .maobu-player-skip-icon {
-  color: #f59e0b;
-}
-
-.maobu-player-skip-btn.undo {
+.maobu-player-skip-toast-btn.undo {
   background: var(--player-accent-soft);
   color: var(--player-accent-fg);
   border-color: var(--player-accent-border);
 }
 
-.maobu-player-skip-btn.undo:hover {
+.maobu-player-skip-toast-btn.undo:hover {
   background: rgba(59, 130, 246, 0.30);
   border-color: var(--player-accent);
 }
 
-.maobu-player-hud,
-.maobu-player-toast {
-  background: rgba(16, 19, 26, 0.74);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
-  border-color: rgba(255, 255, 255, 0.15);
+.maobu-player-next-main:focus-visible,
+.maobu-player-next-cancel:focus-visible,
+.maobu-player-skip-toast-btn:focus-visible {
+  outline: 2px solid var(--player-accent-fg);
+  outline-offset: 2px;
 }
 
-/* 右侧播放列表抽屉（磨砂置于 ::before 保证内部 .maobu-player-sort-menu 真磨砂） */
+.maobu-player-hud,
+.maobu-player-toast {
+  background: rgba(16, 19, 26, 0.56);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.maobu-player-hud {
+  flex-direction: column;
+  gap: 7px;
+}
+
+.maobu-player-hud-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.maobu-player-hud-meter {
+  width: 112px;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.maobu-player-hud-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--player-accent-fg);
+  transition: width 90ms ease-out;
+}
+
+.maobu-player-hud-meter-fill.is-boost {
+  background: #f59e0b;
+}
+
+.maobu-player-hold-speed-pill {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 38;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(16, 19, 26, 0.6);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
+  border: 1px solid rgba(124, 192, 255, 0.42);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  animation: maobuHoldSpeedPulse 1.4s ease-in-out infinite;
+}
+
+.maobu-player-hold-speed-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--player-accent-fg);
+  flex-shrink: 0;
+}
+
+@keyframes maobuHoldSpeedPulse {
+  0%, 100% {
+    opacity: 0.96;
+    border-color: rgba(124, 192, 255, 0.42);
+  }
+  50% {
+    opacity: 0.78;
+    border-color: rgba(124, 192, 255, 0.72);
+  }
+}
+
+/* 右侧播放列表悬浮玻璃岛（方案 C；磨砂置于 ::before 保证内部 .maobu-player-sort-menu 真磨砂） */
 .maobu-player-playlist-drawer {
-  width: 316px;
-  max-width: 88vw;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: 300px;
+  max-width: calc(100% - 24px);
+  border-radius: 14px;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   isolation: auto;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.62);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, visibility 180ms ease;
 }
 
 .maobu-player-playlist-drawer::before {
@@ -424,16 +658,17 @@
   position: absolute;
   inset: 0;
   z-index: -1;
+  border-radius: inherit;
   pointer-events: none;
-  background: rgba(16, 19, 26, 0.76);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
-  backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(16, 19, 26, 0.78);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
 }
 
 .maobu-player-playlist-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .maobu-player-rel {
@@ -441,9 +676,9 @@
 }
 
 .maobu-player-playlist-count {
-  color: var(--player-accent-fg);
-  background: var(--player-accent-soft);
-  border-color: var(--player-accent-border);
+  color: rgba(226, 232, 240, 0.85);
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
   font-variant-numeric: tabular-nums;
 }
 
@@ -453,19 +688,37 @@
 }
 
 .maobu-player-playlist-item.active {
-  background: var(--player-accent-soft);
-  border-color: var(--player-accent-border);
-  box-shadow: none;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
-.maobu-player-playlist-item.active .maobu-player-item-index,
+.maobu-player-playlist-item.active .maobu-player-item-badge {
+  background: var(--player-accent-soft);
+}
+
 .maobu-player-playlist-item.active .maobu-player-item-name {
-  color: var(--player-accent-fg);
+  color: #ffffff;
   text-shadow: none;
 }
 
 .maobu-player-item-btn {
   padding: 4px;
+}
+
+.maobu-player-item-btn-danger:hover,
+.maobu-player-playlist-clear-btn:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.3);
+  color: #fca5a5;
+}
+
+.maobu-player-playlist-clear-btn {
+  padding: 5px;
+}
+
+.maobu-player-playlist-footer-btn.active {
+  color: var(--player-accent-fg);
+  background: var(--player-accent-soft);
 }
 
 .maobu-player-playlist-empty {
@@ -498,6 +751,36 @@
   display: none;
 }
 
+.maobu-player-root.mini-mode.dock-full .maobu-player-skip-toast.intro,
+.maobu-player-root.mini-mode.dock-full .maobu-player-skip-toast.outro {
+  bottom: 80px;
+}
+
+.maobu-player-root.mini-mode.dock-full .maobu-player-skip-toast.intro {
+  left: 8px;
+}
+
+.maobu-player-root.mini-mode.dock-full .maobu-player-skip-toast.outro {
+  right: 8px;
+}
+
+.maobu-player-root.mini-mode:not(.dock-full) .maobu-player-skip-toast.intro,
+.maobu-player-root.mini-mode:not(.dock-full) .maobu-player-skip-toast.outro {
+  bottom: 12px;
+}
+
+.maobu-player-root.mini-mode .maobu-player-next-main,
+.maobu-player-root.mini-mode .maobu-player-next-cancel {
+  height: 30px;
+  border-radius: 7px;
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+.maobu-player-root.mini-mode .maobu-player-next-fill {
+  padding: 0 10px;
+}
+
 @media (max-width: 620px) {
   .maobu-player-controls-panel {
     left: 10px;
@@ -508,6 +791,14 @@
   .maobu-player-control-divider {
     display: none;
   }
+  .maobu-player-root.dock-full:not(.mini-mode) .maobu-player-skip-toast.intro {
+    left: 10px;
+    bottom: 94px;
+  }
+  .maobu-player-root.dock-full:not(.mini-mode) .maobu-player-skip-toast.outro {
+    right: 10px;
+    bottom: 94px;
+  }
 }
 
 @media (max-width: 420px) {
@@ -517,21 +808,37 @@
     bottom: 8px;
     padding: 7px 8px;
   }
+  .maobu-player-root.dock-full:not(.mini-mode) .maobu-player-skip-toast.intro {
+    left: 8px;
+    bottom: 92px;
+  }
+  .maobu-player-root.dock-full:not(.mini-mode) .maobu-player-skip-toast.outro {
+    right: 8px;
+    bottom: 92px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .maobu-player-titlebar,
   .maobu-player-controls-panel,
+  .maobu-player-peek-bar,
   .maobu-player-playlist-drawer,
   .maobu-player-icon-btn,
   .maobu-player-hud,
   .maobu-player-toast,
+  .maobu-player-hold-speed-pill,
   .maobu-player-popup-menu,
   .maobu-player-volume-popover,
   .maobu-player-sort-menu,
   .maobu-player-skip-toast,
+  .maobu-player-next-main,
+  .maobu-player-next-cancel,
   .maobu-player-wave-bar {
     animation: none !important;
     transition: none !important;
+  }
+  .maobu-player-next-fill {
+    animation: none !important;
+    clip-path: inset(0 calc((1 - var(--maobu-next-progress, 0)) * 100%) 0 0);
   }
 }
